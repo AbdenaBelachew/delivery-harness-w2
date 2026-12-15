@@ -53,7 +53,7 @@ def test_submit_order_accepts_once_and_runs_pipeline_once(env):
     c, _, runs = env
     a = call(c, "submit_order", ORDER)["structuredContent"]
     b = call(c, "submit_order", ORDER)["structuredContent"]
-    assert a["accepted"] and a["product_id"] == "prod-o1" and b["accepted"]
+    assert a == b and a["accepted"] and a["product_id"] == "prod-o1"   # repeat gives the identical answer
     assert runs == ["o1"]
     assert call(c, "order_status", {"order_id": "o1"})["structuredContent"]["state"] == "queued"
 

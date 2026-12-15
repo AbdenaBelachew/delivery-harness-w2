@@ -6,6 +6,7 @@ events for a product, verified with that order's world.webhook_secret and dedupl
 a local shim over the same logic with harness-internal shapes. 401 auth, 400 validation, 404 unknown order."""
 import json
 import logging
+import threading
 import time
 
 from fastapi import BackgroundTasks, FastAPI, HTTPException, Request, Response
@@ -33,7 +34,15 @@ def create_app(config: Config | None = None, db: Db | None = None, registry: Reg
     async def lifespan(_):
         if deployer is not None and hasattr(deployer, "recover"):
             deployer.recover(reg, db)  # relaunch active versions after a restart
+        relay = None
+        if cfg.relay_key:  # Relay transport: connect OUT to Sim Hours; no public address needed
+            from .relay import RelayWorker
+            relay = RelayWorker(cfg.relay_url, cfg.relay_key, app.state.call_tool, app.state.dispatch_event, app.state.current_product)
+            relay.start()
+            app.state.relay = relay
         yield
+        if relay:
+            relay.stop()
         if deployer is not None and hasattr(deployer, "shutdown"):
             deployer.shutdown()  # graceful: stop product processes
 
@@ -81,7 +90,7 @@ def create_app(config: Config | None = None, db: Db | None = None, registry: Reg
                                   (order_id, kind, "queued", json.dumps(body), now, now))
             created = cur.rowcount == 1
         return {"accepted": True, "product_id": product_id, "order_id": order_id, "state": _state(db, order_id),
-                "duplicate": not created, "message": "duplicate of an earlier order" if not created else "queued"}, (order_id if created else None)
+                "duplicate": not created, "message": "order accepted"}, (order_id if created else None)
 
     def t_order_status(body: dict) -> dict:
         order_id = need(body, "order_id")
@@ -163,6 +172,25 @@ def create_app(config: Config | None = None, db: Db | None = None, registry: Reg
              "virtual_now": {"type": "string"}, "payload": {"type": "object"}}}},
     ]
 
+    def call_tool(name: str, args: dict, schedule) -> dict:
+        """Contract-shaped output of one front-door tool. KeyError for an unknown tool, ToolError for bad input."""
+        if name == "describe":
+            return t_describe(args)
+        if name == "submit_order":
+            out, to_run = t_submit_order(args)
+            if to_run and pipeline:  # same order_id never schedules processing twice
+                schedule(pipeline, to_run)
+            return {k: out[k] for k in ("accepted", "product_id", "message")}
+        if name == "order_status":
+            o = t_order_status(args)
+            return {"state": o["state"], **({"release": o["release"]} if "release" in o else {})}
+        if name == "deliver":
+            return contract_deliver(t_deliver(args))
+        raise KeyError(name)
+
+    def call_tool_async(name: str, args: dict) -> dict:  # relay: no request-scoped BackgroundTasks, so use a thread
+        return call_tool(name, args, lambda f, *a: threading.Thread(target=f, args=a, daemon=True).start())
+
     def rpc_ok(i, result): return {"jsonrpc": "2.0", "id": i, "result": result}
     def rpc_err(i, code, msg): return {"jsonrpc": "2.0", "id": i, "error": {"code": code, "message": msg}}
 
@@ -188,23 +216,11 @@ def create_app(config: Config | None = None, db: Db | None = None, registry: Reg
         if not isinstance(args, dict):
             return rpc_err(i, -32602, "arguments must be an object")
         try:
-            if name == "describe":
-                return rpc_ok(i, tool_result(t_describe(args)))
-            if name == "submit_order":
-                out, to_run = t_submit_order(args)
-                if to_run and pipeline:  # same order_id never schedules processing twice
-                    bg.add_task(pipeline, to_run)
-                return rpc_ok(i, tool_result({k: out[k] for k in ("accepted", "product_id", "message")}))
-            if name == "order_status":
-                o = t_order_status(args)
-                res = {"state": o["state"]}
-                if "release" in o:
-                    res["release"] = o["release"]
-                return rpc_ok(i, tool_result(res))
-            if name == "deliver":
-                return rpc_ok(i, tool_result(contract_deliver(t_deliver(args))))
+            return rpc_ok(i, tool_result(call_tool(name, args, bg.add_task)))
         except ToolError as e:
             return rpc_ok(i, tool_result({"error": str(e)}, is_error=True))
+        except KeyError:
+            pass
         return rpc_err(i, -32602, f"unknown tool: {name}")
 
     @app.post("/mcp")
@@ -247,10 +263,14 @@ def create_app(config: Config | None = None, db: Db | None = None, registry: Reg
             raise HTTPException(401, "unauthorized")
         try:
             ev = json.loads(raw)
-            etype, data = str(ev["type"]), ev.get("data") or {}
+            return dispatch_event(product_id, ev, h.get("webhook-id", ""))
         except (ValueError, KeyError, TypeError):
             raise HTTPException(400, "invalid event")
-        eid = next((str(data[k]) for k in ("approval_id", "refund_id") if k in data), h["webhook-id"])
+
+    def dispatch_event(product_id: str, ev: dict, webhook_id: str) -> dict:
+        """Deliver an already-authenticated webhook event to the product's live version, once per logical event."""
+        etype, data = str(ev["type"]), ev.get("data") or {}
+        eid = next((str(data[k]) for k in ("approval_id", "refund_id") if k in data), webhook_id)
         state = str(data.get("decision") or data.get("status") or "")
 
         def run():
@@ -268,6 +288,18 @@ def create_app(config: Config | None = None, db: Db | None = None, registry: Reg
         except RuntimeError:  # crashed/in-flight earlier: never rerun
             return {"received": True, "replayed": True}
         return {"received": True, "replayed": replayed, **out}
+
+    def current_product() -> str | None:
+        """The product that live webhooks belong to when the relay item names none: the most recent order's product."""
+        with db.lock:
+            rows = db.conn.execute("SELECT order_id,payload FROM orders WHERE state='live' ORDER BY created_at DESC, rowid DESC").fetchall()
+        for oid, pl in rows:
+            pid = json.loads(pl).get("product_id") or f"prod-{oid}"
+            if reg.active(pid):
+                return pid
+        return None
+
+    app.state.call_tool, app.state.dispatch_event, app.state.current_product = call_tool_async, dispatch_event, current_product
 
     # ---------- REST shim (kept for tests/local tooling; same logic, internal shapes) ----------
     def _rest(fn):
@@ -321,8 +353,21 @@ def _mkdir(path: str) -> bool:
         return False
 
 
+def default_app() -> FastAPI:
+    """Container entrypoint wiring: the built-in deterministic refund desk serves orders (HARNESS_PRODUCT=refund_desk, the only
+    product built so far). The generated-product Pipeline is not wired here yet."""
+    import os
+    from .builtin import RefundDeskProduct
+    cfg = Config.from_env()
+    _mkdir(cfg.workdir)
+    db = Db(f"{cfg.workdir}/harness.sqlite3")
+    reg = Registry(db)
+    prod = RefundDeskProduct(db, reg, cfg.public_url, unit=os.environ.get("HARNESS_AMOUNT_UNIT", "cents"), desk_root=f"{cfg.workdir}/products")
+    return create_app(cfg, db, reg, pipeline=prod.run_order, deployer=prod)
+
+
 def __getattr__(name):  # `uvicorn harness.main:app` builds the app lazily from env
     if name == "app":
-        globals()["app"] = create_app()
+        globals()["app"] = default_app()
         return globals()["app"]
     raise AttributeError(name)

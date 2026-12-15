@@ -1,0 +1,103 @@
+import json, queue, threading, time, httpx, pytest
+from fastapi.testclient import TestClient
+from harness.builtin import RefundDeskProduct
+from harness.config import Config
+from harness.db import Db
+from harness.main import create_app
+from harness.registry import Registry
+from harness.relay import RelayWorker
+from harness.world import McpWorld
+from test_refund_desk import FakeWorld
+from test_builtin_e2e import W, order, CHANGE
+
+
+class FakeRelay:
+    """Plays Sim Hours' relay MCP server: a queue of items, ack claims, replies recorded."""
+    def __init__(self):
+        self.q, self.replies, self.acked, self.polls = queue.Queue(), {}, set(), 0
+        self.auth_seen, self.lost_first_reply = set(), False
+        self.http = httpx.Client(transport=httpx.MockTransport(self.handle))
+    def push(self, **it): self.q.put(it)
+    def handle(self, req):
+        self.auth_seen.add(req.headers.get("authorization"))
+        m = json.loads(req.content)
+        if "id" not in m: return httpx.Response(202)
+        if m["method"] == "initialize": return httpx.Response(200, json={"jsonrpc": "2.0", "id": m["id"], "result": {}})
+        name, a = m["params"]["name"], m["params"]["arguments"]; data = {}
+        if name == "endpoint_inbox_next":
+            self.polls += 1
+            try: data = {"item": self.q.get(timeout=0.05)}
+            except queue.Empty: data = {"item": None}
+        elif name == "endpoint_inbox_ack":
+            if a["message_id"] in self.acked and a.get("_dup"): return httpx.Response(200, json={"jsonrpc": "2.0", "id": m["id"], "result": {"isError": True, "structuredContent": {"error": "claimed"}}})
+            self.acked.add(a["message_id"])
+        elif name == "endpoint_reply":
+            self.replies.setdefault(a["message_id"], []).append(a)
+        return httpx.Response(200, json={"jsonrpc": "2.0", "id": m["id"], "result": {"structuredContent": data, "content": []}})
+    def wait_reply(self, mid, t=5):
+        end = time.time() + t
+        while time.time() < end:
+            if mid in self.replies: return self.replies[mid][-1]
+            time.sleep(0.02)
+        raise AssertionError(f"no reply for {mid}")
+
+@pytest.fixture
+def rig(tmp_path):
+    db, w = Db(), W(); reg = Registry(db)
+    prod = RefundDeskProduct(db, reg, "", world_for=lambda _: w, desk_root=str(tmp_path / "p"))
+    app = create_app(Config("", "", "", 0.0, "", "./workdir", 8080, "x"), db, reg, pipeline=prod.run_order, deployer=prod)
+    relay = FakeRelay()
+    worker = RelayWorker("https://sh/api/mcp/relay", "swrelay.v1.secret", app.state.call_tool, app.state.dispatch_event, app.state.current_product,
+                         client_factory=lambda: McpWorld("https://sh/api/mcp/relay", "swrelay.v1.secret", client=relay.http, sleep=lambda s: None),
+                         wait_s=0, sleep=lambda s: None)
+    worker.start(); yield relay, w, worker, db
+    worker.stop()
+
+def call(r, mid, tool, args): r.push(message_id=mid, kind="call", tool=tool, arguments=args); return r.wait_reply(mid)
+
+def test_health_and_probe_answer_describe(rig):
+    r, *_ = rig
+    r.push(message_id="m1", kind="health"); assert r.wait_reply("m1")["output"]["contract_version"] == "1"
+    r.push(message_id="m2", kind="probe"); assert "output" in r.wait_reply("m2")
+    assert r.auth_seen == {"Bearer swrelay.v1.secret"} and "m1" in r.acked
+
+def test_full_shift_over_relay_no_public_address(rig):
+    r, w, worker, db = rig
+    assert call(r, "m1", "submit_order", order())["output"]["accepted"]
+    end = time.time() + 5
+    while call(r, f"s{time.time()}", "order_status", {"order_id": "o1"})["output"]["state"] != "live" and time.time() < end: pass
+    assert w.built and "webhook_url" not in w.built[0][1]                      # relay: webhook_url is left out
+    w.order("O2", "Tent", 420, "2026-11-28"); w.ticket("T2", "return", order="O2")
+    d = call(r, "m3", "deliver", {"product_id": "prod-o1", "request_id": "r1", "kind": "ticket.created", "virtual_now": "2026-12-14T09:00:00Z", "payload": {"ticket_id": "T2"}})
+    assert d["output"]["status"] == "deferred" and d["output"]["served_by_version"] == "1.0.0"
+    r.push(message_id="m4", kind="webhook", body={"type": "approval.decided", "timestamp": "t", "data": {"approval_id": "ap1", "decision": "approved", "amount": 41200}})
+    assert r.wait_reply("m4")["output"]["replayed"] is False
+    r.push(message_id="m5", kind="webhook", body=json.dumps({"type": "approval.decided", "data": {"approval_id": "ap1", "decision": "approved", "amount": 41200}}))
+    assert r.wait_reply("m5")["output"]["replayed"] is True
+    assert [x[1]["amount"] for x in w.effects("payments_refund")] == [41200]
+
+def test_reoffered_item_is_not_rerun_and_gets_same_reply(rig):
+    r, w, worker, db = rig
+    call(r, "m1", "submit_order", order()); time.sleep(0.3)
+    w.order("O1", "Rain jacket", 180, "2026-12-01"); w.ticket("T1", "too big", order="O1")
+    args = {"product_id": "prod-o1", "request_id": "r1", "kind": "ticket.created", "virtual_now": "2026-12-14T09:00:00Z", "payload": {"ticket_id": "T1"}}
+    first = call(r, "m2", "deliver", args)
+    r.push(message_id="m2", kind="call", tool="deliver", arguments=args); time.sleep(0.3)     # same message_id offered again
+    assert len(r.replies["m2"]) >= 2 and r.replies["m2"][-1] == first and len(w.effects("payments_refund")) == 1
+    # same request under a new message id: front door replay, still one refund
+    call(r, "m3", "deliver", args); assert len(w.effects("payments_refund")) == 1
+
+def test_errors_become_error_replies_and_worker_survives(rig):
+    r, *_ = rig
+    assert "error" in call(r, "e1", "nope", {}); assert "error" in call(r, "e2", "deliver", {})
+    r.push(message_id="e3", kind="weird"); assert "unsupported" in r.wait_reply("e3")["error"]
+    r.push(message_id="e4", kind="webhook", body={"type": "x", "data": {}}); assert "error" in r.wait_reply("e4")   # no live product
+    assert call(r, "ok", "describe", {})["output"]["name"]
+
+def test_poll_failure_backs_off_without_dying():
+    n = {"i": 0}
+    def boom(req):
+        n["i"] += 1; return httpx.Response(503)
+    w = RelayWorker("u", "k", lambda *a: {}, lambda *a: {}, lambda: None, wait_s=0, sleep=lambda s: time.sleep(0.01),
+                    client_factory=lambda: McpWorld("u", "k", client=httpx.Client(transport=httpx.MockTransport(boom)), sleep=lambda s: None))
+    w.start(); time.sleep(0.3); assert all(t.is_alive() for t in w.threads) and w.stats["errors"] >= 2; w.stop()

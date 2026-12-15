@@ -89,3 +89,14 @@ NOT done / differs from the contract (must fix before any Sim Hours run):
 - No world MCP client (view, ask_person, mark_build_complete, report_change_live) and no scenario-service tools; no approval.decided / refund.settled webhook receiver at the release webhook_url.
 - Env vars for the sandbox image: SIMHOURS_MODEL_*; check config.py names. Docker image still not built (Docker Hub 429).
 - Deduplicate on webhook-id (SeenIds) not yet wired; deliver deadline 120s; Friday commits must be dated after Friday 06:00 UTC.
+
+## Built-in deterministic refund desk (done)
+- `services.py` (typed access to helpdesk/payments/teamchat tools), `refund_desk.py` (RefundDesk: policy.decide on order facts, approvals, idempotent side effects, prompt-injection-safe interpreter), `builtin.py` (provisioning: v1, change orders parsed from the request text, recover after restart), wired as the container default (`main.default_app`).
+- 27 new tests (E1-E10, approval flow incl. duplicate/rejected/mismatched events, 503 defer then resend, injection, change order cutover, concurrency, full shift through the MCP door).
+- UNVERIFIED guesses to confirm against the real world's `tools/list` schemas: ticket.created payload shape (ticket_id), ticket/order/line field names, amount unit (dollars default, HARNESS_AMOUNT_UNIT=cents), tool argument names, approval channel arg.
+- Not a generated product: no commit/repo; release record sent without commit_sha. Must be disclosed in CLAIMS.md.
+
+## Relay transport (done, unverified against real relay)
+- `relay.py` RelayWorker: outbound long-poll (endpoint_inbox_next -> endpoint_inbox_ack -> endpoint_reply), kinds call/health/probe/webhook, 2 pollers + 8 workers, re-offered message_id gets the same stored reply (no rerun), 64 KiB output cap, backoff on relay errors, key never logged. Enabled by `HARNESS_RELAY_URL` (https://<host>/api/mcp/relay) + `HARNESS_RELAY_KEY` (swrelay.v1...); HTTPS door still works alongside.
+- main.py now exposes one tool dispatcher and one webhook dispatcher shared by /mcp, /webhooks and the relay.
+- UNVERIFIED: relay item field names/envelope (tool|name, arguments|input|args, body|payload|event, product_id) and run_webhook_send arguments.

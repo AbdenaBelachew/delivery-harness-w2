@@ -14,6 +14,8 @@ class Config:
     port: int
     registration_secret: str
     public_url: str = ""
+    relay_url: str = ""    # https://<sim-hours-host>/api/mcp/relay
+    relay_key: str = ""    # swrelay.v1.… (secret; never logged)
 
     @classmethod
     def from_env(cls) -> "Config":
@@ -28,4 +30,6 @@ class Config:
             port=int(e.get("PORT", "8080")),
             registration_secret=e.get("HARNESS_REGISTRATION_SECRET", ""),
             public_url=e.get("HARNESS_PUBLIC_URL", ""),
+            relay_url=e.get("HARNESS_RELAY_URL", "") or e.get("SIMHOURS_RELAY_URL", ""),
+            relay_key=e.get("HARNESS_RELAY_KEY", "") or e.get("SIMHOURS_RELAY_KEY", ""),
         )

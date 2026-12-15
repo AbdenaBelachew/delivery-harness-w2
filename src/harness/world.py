@@ -14,7 +14,10 @@ import httpx
 
 class World(Protocol):
     def brief(self, order_id: str) -> dict:
-        """-> {"client": str, "summary": str, "people": [{"id": str, "name": str, "role": str}]}"""
+        v = self.view()
+        b = v.get("brief") or (v.get("scenario") if isinstance(v.get("scenario"), str) else None)
+        summary = b if isinstance(b, str) else json.dumps(b) if b else ""
+        return {"client": str(v.get("client") or v.get("client_name") or ""), "summary": summary, "people": _people(v), "raw": v}
 
     def ask(self, order_id: str, person_id: str, question: str) -> str: ...
 
@@ -22,7 +25,9 @@ class World(Protocol):
 
 
 class WorldError(Exception):
-    pass
+    def __init__(self, msg: str, code: str = ""):
+        super().__init__(msg)
+        self.code = code
 
 
 class McpWorld:
@@ -96,6 +101,8 @@ class McpWorld:
         return m.get("result") or {}
 
     def call_tool(self, name: str, args: dict | None = None) -> dict:
+        """Call a world tool. The world wraps every result as {"ok","data","error":{"code","message"},"grade"}: return `data`,
+        raise WorldError(code=...) on ok=false or isError."""
         res = self._rpc("tools/call", {"name": name, "arguments": args or {}})
         data = res.get("structuredContent")
         if data is None:
@@ -104,9 +111,27 @@ class McpWorld:
                 data = json.loads(text)
             except ValueError:
                 data = {"text": text}
-        if res.get("isError"):
-            raise WorldError(f"{name} failed: {json.dumps(data)[:300]}")
+        for _ in range(3):  # envelopes nest: {"ok","data":{"status","response","tool"}}
+            if isinstance(data, dict) and "ok" in data and ("data" in data or "error" in data):
+                if data.get("ok") is False or res.get("isError"):
+                    e = data.get("error") or {}
+                    raise WorldError(f"{name} failed: {e.get('code')}: {str(e.get('message'))[:200]}", str(e.get("code") or ""))
+                data = data.get("data")
+            elif isinstance(data, dict) and "response" in data and "tool" in data:  # scenario-service envelope
+                r = data["response"]
+                if str(data.get("status", "ok")) != "ok" or res.get("isError"):
+                    code = r.get("error") if isinstance(r, dict) else None
+                    raise WorldError(f"{name} failed: {code or data.get('status')}", str(code or data.get("status")))
+                data = r
+            else:
+                break
+        if res.get("isError") and not isinstance(data, dict):
+            raise WorldError(f"{name} failed")
         return data if isinstance(data, dict) else {"value": data}
+
+    def list_tools(self) -> list[dict]:
+        """Dynamic tool discovery: the tools (and schemas) this token can call."""
+        return self._rpc("tools/list").get("tools", [])
 
     # ---------- world tools ----------
     def view(self) -> dict:
@@ -136,12 +161,13 @@ class McpWorld:
 
 def _people(v: dict) -> list[dict]:
     raw = v.get("people") or v.get("personas") or []
+    raw = list(raw.values()) if isinstance(raw, dict) else raw
     out = []
     for p in raw if isinstance(raw, list) else []:
         if isinstance(p, dict):
             pid = p.get("id") or p.get("persona_id")
             if pid:
-                out.append({"id": str(pid), "name": str(p.get("name", "")), "role": str(p.get("role", ""))})
+                out.append({"id": str(pid), "name": str(p.get("name") or p.get("display_name") or ""), "role": " ".join(str(x) for x in (p.get("role", ""), p.get("display_name", "")) if x).replace("-", " ")})
     return out
 
 
