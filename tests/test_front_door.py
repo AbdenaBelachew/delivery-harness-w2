@@ -10,8 +10,7 @@ CFG = Config("", "", "", 0.0, "", "./workdir", 8080, S)
 
 def post(c, path, body, secret=S, ts=None, bearer=None):
     raw = json.dumps(body).encode(); ts = ts or int(time.time())
-    sig = hmac.new(secret.encode(), f"{ts}.".encode() + raw, hashlib.sha256).hexdigest()
-    return c.post(path, content=raw, headers={"Authorization": f"Bearer {bearer or S}", "X-SimHours-Signature": f"t={ts},v1={sig}"})
+    return c.post(path, content=raw, headers=__import__("sw").headers(secret, raw, ts))
 
 @pytest.fixture
 def env():
@@ -23,7 +22,7 @@ def test_auth_failures(env):
     assert c.post("/describe", content=b"{}").status_code == 401
     assert post(c, "/describe", {}, secret="wrong").status_code == 401
     assert post(c, "/describe", {}, ts=1).status_code == 401
-    assert post(c, "/describe", {}, bearer="x").status_code == 401
+    assert post(c, "/describe", {}, secret="x").status_code == 401
     assert post(c, "/describe", {}).status_code == 200
 
 def test_describe(env):

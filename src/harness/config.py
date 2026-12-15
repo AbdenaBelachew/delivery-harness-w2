@@ -13,6 +13,7 @@ class Config:
     workdir: str
     port: int
     registration_secret: str
+    public_url: str = ""
 
     @classmethod
     def from_env(cls) -> "Config":
@@ -26,4 +27,5 @@ class Config:
             workdir=e.get("SIMHOURS_WORKDIR", "./workdir"),
             port=int(e.get("PORT", "8080")),
             registration_secret=e.get("HARNESS_REGISTRATION_SECRET", ""),
+            public_url=e.get("HARNESS_PUBLIC_URL", ""),
         )

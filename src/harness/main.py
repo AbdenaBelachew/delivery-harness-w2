@@ -1,11 +1,15 @@
-"""Factory Front Door. ALL request/response shapes below are ASSUMPTIONS (official Factory contract v1 not available):
-POST /describe, /submit_order, /order_status, /deliver with JSON bodies; every call authenticated (bearer + HMAC).
-Status codes: 401 auth, 400 validation, 404 unknown order, 200 otherwise (delivery outcome is in body.status)."""
+"""Factory front door (Factory contract v1).
+
+POST /mcp: MCP JSON-RPC over Streamable HTTP (JSON responses, no server stream) with tools describe, submit_order,
+order_status, deliver. Every call is Standard Webhooks signed. POST /webhooks/{product_id}: approval.decided / refund.settled
+events for a product, verified with that order's world.webhook_secret and deduplicated. The REST routes (/describe, ...) are
+a local shim over the same logic with harness-internal shapes. 401 auth, 400 validation, 404 unknown order."""
 import json
 import logging
 import time
 
-from fastapi import BackgroundTasks, FastAPI, HTTPException, Request
+from fastapi import BackgroundTasks, FastAPI, HTTPException, Request, Response
+from fastapi.responses import JSONResponse
 
 from .auth import AuthError, verify
 from .config import Config
@@ -36,70 +40,70 @@ def create_app(config: Config | None = None, db: Db | None = None, registry: Reg
     app = FastAPI(title="Verified Delivery Harness", lifespan=lifespan)
     app.state.db, app.state.registry, app.state.store = db, reg, store
 
-    async def authed_json(request: Request) -> dict:
-        raw = await request.body()
+    def _authenticate(request: Request, raw: bytes) -> None:
         try:  # never log header values
-            verify(cfg.registration_secret, request.headers.get("authorization", ""), request.headers.get("x-simhours-signature", ""), raw)
+            h = request.headers
+            verify(cfg.registration_secret, h.get("webhook-id", ""), h.get("webhook-timestamp", ""), h.get("webhook-signature", ""), raw)
         except AuthError as e:
             db.conn.execute("INSERT INTO audit_events (kind,ref,detail,created_at) VALUES ('auth_failed',NULL,?,?)", (str(e), utcnow()))
             raise HTTPException(401, "unauthorized")
-        try:
-            body = json.loads(raw or b"{}")
-        except ValueError:
-            raise HTTPException(400, "invalid json")
-        if not isinstance(body, dict):
-            raise HTTPException(400, "body must be an object")
-        return body
-
-    def need(body: dict, field: str) -> str:
-        v = body.get(field)
-        if not isinstance(v, str) or not v.strip():
-            raise HTTPException(400, f"{field} required")
-        return v
 
     @app.get("/healthz")
     def healthz():
         return {"status": "ok"}
 
-    @app.post("/describe")
-    async def describe(request: Request):
-        await authed_json(request)
-        return {"contract": "factory-v1", "tools": ["describe", "submit_order", "order_status", "deliver"],
-                "order_states": list(ORDER_STATES), "delivery_statuses": list(DELIVERY_STATUSES), "order_kinds": ["new", "change"]}
+    # ---------- tool implementations (shared by the MCP front door and the REST shim) ----------
+    class ToolError(Exception):
+        def __init__(self, status: int, msg: str):
+            super().__init__(msg); self.status = status
 
-    @app.post("/submit_order")
-    async def submit_order(request: Request, bg: BackgroundTasks):
-        body = await authed_json(request)
+    def need(body: dict, field: str) -> str:
+        v = body.get(field)
+        if not isinstance(v, str) or not v.strip():
+            raise ToolError(400, f"{field} required")
+        return v
+
+    def t_describe(_: dict) -> dict:
+        return {"contract_version": "1", "name": "verified-delivery-harness", "version": "0.1.0",
+                "tools": ["describe", "submit_order", "order_status", "deliver"]}
+
+    def t_submit_order(body: dict) -> tuple[dict, str | None]:
         order_id = need(body, "order_id")
-        kind = body.get("kind", "new")
-        if kind not in ("new", "change"):
-            raise HTTPException(400, "kind must be new|change")
+        kind = {"new_product": "new", "new": "new", "change": "change"}.get(body.get("kind", "new_product"))
+        if kind is None:
+            raise ToolError(400, "kind must be new_product|change")
         if kind == "change":
             need(body, "product_id")
+        product_id = body.get("product_id") or f"prod-{order_id}"
         now = utcnow()
         with db.lock:
             cur = db.conn.execute("INSERT OR IGNORE INTO orders (order_id,kind,state,payload,created_at,updated_at) VALUES (?,?,?,?,?,?)",
                                   (order_id, kind, "queued", json.dumps(body), now, now))
             created = cur.rowcount == 1
-        if created and pipeline:  # same order_id never schedules processing twice
-            bg.add_task(pipeline, order_id)
-        return {"order_id": order_id, "state": _state(db, order_id), "duplicate": not created}
+        return {"accepted": True, "product_id": product_id, "order_id": order_id, "state": _state(db, order_id),
+                "duplicate": not created, "message": "duplicate of an earlier order" if not created else "queued"}, (order_id if created else None)
 
-    @app.post("/order_status")
-    async def order_status(request: Request):
-        body = await authed_json(request)
+    def t_order_status(body: dict) -> dict:
         order_id = need(body, "order_id")
         with db.lock:
-            r = db.conn.execute("SELECT kind,state,created_at,updated_at FROM orders WHERE order_id=?", (order_id,)).fetchone()
-        if not r:
-            raise HTTPException(404, "unknown order")
-        return {"order_id": order_id, "kind": r[0], "state": r[1], "created_at": r[2], "updated_at": r[3]}
+            r = db.conn.execute("SELECT kind,state,created_at,updated_at,payload FROM orders WHERE order_id=?", (order_id,)).fetchone()
+            if not r:
+                raise ToolError(404, "unknown order")
+            pid = json.loads(r[4]).get("product_id") or f"prod-{order_id}"
+            rel = db.conn.execute("SELECT version FROM releases WHERE product_id=? ORDER BY created_at DESC, rowid DESC LIMIT 1", (pid,)).fetchone()
+        out = {"order_id": order_id, "kind": r[0], "state": r[1], "created_at": r[2], "updated_at": r[3]}
+        if rel:
+            out["release"] = _contract_version(rel[0])
+        return out
 
-    @app.post("/deliver")
-    async def deliver(request: Request):
-        body = await authed_json(request)
+    def t_deliver(body: dict) -> dict:
         product_id, request_id = need(body, "product_id"), need(body, "request_id")
-        payload = body.get("payload", {})
+        payload = dict(body.get("payload") or {}) if isinstance(body.get("payload", {}), dict) else {}
+        payload.setdefault("request_id", request_id)
+        if body.get("kind"):
+            payload.setdefault("kind", body["kind"])
+        if body.get("virtual_now"):
+            payload.setdefault("virtual_now", body["virtual_now"])
 
         def run():
             t0 = time.monotonic()
@@ -121,7 +125,7 @@ def create_app(config: Config | None = None, db: Db | None = None, registry: Reg
                                 (request_id, product_id, out["version"], out["status"], json.dumps(out), utcnow()))
             return out
 
-        run_id = body.get("run_id") if isinstance(body.get("run_id"), str) else None  # ASSUMPTION: field name
+        run_id = body.get("run_id") if isinstance(body.get("run_id"), str) else None
         def event(version, status, replayed):
             with db.lock:
                 db.conn.execute("INSERT INTO delivery_events (request_id,product_id,simhours_run_id,serving_version,status,replayed,at) VALUES (?,?,?,?,?,?,?)",
@@ -135,9 +139,172 @@ def create_app(config: Config | None = None, db: Db | None = None, registry: Reg
         event(out.get("version"), out["status"], replayed)
         return {"request_id": request_id, "product_id": product_id, "replayed": replayed, **out}
 
+    def contract_deliver(r: dict) -> dict:
+        """Internal result -> Factory contract v1 deliver output."""
+        detail = r.get("body") if r.get("body") is not None else r.get("reason", "")
+        summary = detail if isinstance(detail, str) else json.dumps(detail, sort_keys=True)
+        out = {"request_id": r["request_id"], "status": r["status"], "summary": summary[:2000]}
+        if r.get("version"):
+            out["served_by_version"] = _contract_version(r["version"])
+        return out
+
+    # ---------- MCP front door: JSON-RPC over Streamable HTTP (POST, JSON responses) ----------
+    TOOLS = [
+        {"name": "describe", "description": "Health check and contract version.", "inputSchema": {"type": "object", "properties": {}}},
+        {"name": "submit_order", "description": "Place a new_product or change order.",
+         "inputSchema": {"type": "object", "required": ["order_id", "kind", "request_text"], "properties": {
+             "order_id": {"type": "string"}, "run_id": {"type": "string"}, "kind": {"type": "string", "enum": ["new_product", "change"]},
+             "product_id": {"type": "string"}, "client_name": {"type": "string"}, "request_text": {"type": "string"},
+             "world": {"type": "object"}, "virtual_now": {"type": "string"}, "model_gateway": {"type": "object"}}}},
+        {"name": "order_status", "description": "State of an order.", "inputSchema": {"type": "object", "required": ["order_id"], "properties": {"order_id": {"type": "string"}}}},
+        {"name": "deliver", "description": "Pass a live request to the product's live version.",
+         "inputSchema": {"type": "object", "required": ["product_id", "request_id", "kind"], "properties": {
+             "product_id": {"type": "string"}, "request_id": {"type": "string"}, "kind": {"type": "string"},
+             "virtual_now": {"type": "string"}, "payload": {"type": "object"}}}},
+    ]
+
+    def rpc_ok(i, result): return {"jsonrpc": "2.0", "id": i, "result": result}
+    def rpc_err(i, code, msg): return {"jsonrpc": "2.0", "id": i, "error": {"code": code, "message": msg}}
+
+    def tool_result(data: dict, is_error=False) -> dict:
+        return {"content": [{"type": "text", "text": json.dumps(data)}], "structuredContent": data, "isError": is_error}
+
+    def handle_rpc(msg, bg: BackgroundTasks):
+        if not isinstance(msg, dict) or msg.get("jsonrpc") != "2.0" or "method" not in msg:
+            return rpc_err(msg.get("id") if isinstance(msg, dict) else None, -32600, "invalid request")
+        i, method, params = msg.get("id"), msg["method"], msg.get("params") or {}
+        if "id" not in msg:  # notification
+            return None
+        if method == "initialize":
+            return rpc_ok(i, {"protocolVersion": params.get("protocolVersion", "2025-03-26"), "capabilities": {"tools": {}},
+                              "serverInfo": {"name": "verified-delivery-harness", "version": "0.1.0"}})
+        if method == "ping":
+            return rpc_ok(i, {})
+        if method == "tools/list":
+            return rpc_ok(i, {"tools": TOOLS})
+        if method != "tools/call":
+            return rpc_err(i, -32601, f"method not found: {method}")
+        name, args = params.get("name"), params.get("arguments") or {}
+        if not isinstance(args, dict):
+            return rpc_err(i, -32602, "arguments must be an object")
+        try:
+            if name == "describe":
+                return rpc_ok(i, tool_result(t_describe(args)))
+            if name == "submit_order":
+                out, to_run = t_submit_order(args)
+                if to_run and pipeline:  # same order_id never schedules processing twice
+                    bg.add_task(pipeline, to_run)
+                return rpc_ok(i, tool_result({k: out[k] for k in ("accepted", "product_id", "message")}))
+            if name == "order_status":
+                o = t_order_status(args)
+                res = {"state": o["state"]}
+                if "release" in o:
+                    res["release"] = o["release"]
+                return rpc_ok(i, tool_result(res))
+            if name == "deliver":
+                return rpc_ok(i, tool_result(contract_deliver(t_deliver(args))))
+        except ToolError as e:
+            return rpc_ok(i, tool_result({"error": str(e)}, is_error=True))
+        return rpc_err(i, -32602, f"unknown tool: {name}")
+
+    @app.post("/mcp")
+    async def mcp(request: Request, bg: BackgroundTasks):
+        raw = await request.body()
+        _authenticate(request, raw)
+        try:
+            msg = json.loads(raw or b"null")
+        except ValueError:
+            return JSONResponse(rpc_err(None, -32700, "parse error"), status_code=400)
+        if isinstance(msg, list):
+            outs = [o for o in (handle_rpc(m, bg) for m in msg) if o is not None]
+            return JSONResponse(outs) if outs else Response(status_code=202)
+        out = handle_rpc(msg, bg)
+        return Response(status_code=202) if out is None else JSONResponse(out)
+
+    @app.get("/mcp")
+    def mcp_get():  # no server-initiated stream
+        return Response(status_code=405, headers={"Allow": "POST"})
+
+    # ---------- webhooks to the product (approval.decided, refund.settled) ----------
+    def _world_secret(product_id: str) -> str | None:
+        with db.lock:
+            rows = db.conn.execute("SELECT order_id,payload FROM orders ORDER BY created_at DESC, rowid DESC").fetchall()
+        for oid, pl in rows:
+            d = json.loads(pl)
+            if (d.get("product_id") or f"prod-{oid}") == product_id and isinstance(d.get("world"), dict):
+                return d["world"].get("webhook_secret")
+        return None
+
+    @app.post("/webhooks/{product_id}")
+    async def webhook(product_id: str, request: Request):
+        raw = await request.body()
+        secret = _world_secret(product_id)
+        h = request.headers
+        try:
+            verify(secret or "", h.get("webhook-id", ""), h.get("webhook-timestamp", ""), h.get("webhook-signature", ""), raw)
+        except AuthError as e:
+            db.conn.execute("INSERT INTO audit_events (kind,ref,detail,created_at) VALUES ('webhook_auth_failed',?,?,?)", (product_id, str(e), utcnow()))
+            raise HTTPException(401, "unauthorized")
+        try:
+            ev = json.loads(raw)
+            etype, data = str(ev["type"]), ev.get("data") or {}
+        except (ValueError, KeyError, TypeError):
+            raise HTTPException(400, "invalid event")
+        eid = next((str(data[k]) for k in ("approval_id", "refund_id") if k in data), h["webhook-id"])
+        state = str(data.get("decision") or data.get("status") or "")
+
+        def run():
+            res = reg.resolve(product_id)
+            if not res:
+                return {"status": "rejected", "reason": "no active version"}
+            version, handler = res
+            r = handler({"kind": "webhook", "type": etype, "data": data, "timestamp": ev.get("timestamp"),
+                         "request_id": f"webhook:{etype}:{eid}:{state}"}) or {}
+            return {"status": r.get("status", "handled"), "version": version}
+
+        # one key per logical event: the same event can arrive twice under different webhook-ids
+        try:
+            out, replayed = store.run_once(f"webhook-event:{etype}:{eid}:{state}", run)
+        except RuntimeError:  # crashed/in-flight earlier: never rerun
+            return {"received": True, "replayed": True}
+        return {"received": True, "replayed": replayed, **out}
+
+    # ---------- REST shim (kept for tests/local tooling; same logic, internal shapes) ----------
+    def _rest(fn):
+        async def wrapper(request: Request, bg: BackgroundTasks):
+            raw = await request.body()
+            _authenticate(request, raw)
+            try:
+                body = json.loads(raw or b"{}")
+            except ValueError:
+                raise HTTPException(400, "invalid json")
+            if not isinstance(body, dict):
+                raise HTTPException(400, "body must be an object")
+            try:
+                return fn(body, bg)
+            except ToolError as e:
+                raise HTTPException(e.status, str(e))
+        return wrapper
+
+    def _rest_submit(body, bg):
+        out, to_run = t_submit_order(body)
+        if to_run and pipeline:
+            bg.add_task(pipeline, to_run)
+        return out
+
+    app.post("/describe")(_rest(lambda b, bg: {**t_describe(b), "contract": "factory-v1", "order_kinds": ["new", "change"],
+                                               "order_states": list(ORDER_STATES), "delivery_statuses": list(DELIVERY_STATUSES)}))
+    app.post("/submit_order")(_rest(_rest_submit))
+    app.post("/order_status")(_rest(lambda b, bg: t_order_status(b)))
+    app.post("/deliver")(_rest(lambda b, bg: t_deliver(b)))
+
     if pipeline is None:
         log.warning("no build pipeline configured: orders stay 'queued'")
     return app
+
+
+def _contract_version(v: str) -> str:
+    return f"{v.lstrip('v')}.0.0" if v.lstrip("v").isdigit() else v
 
 
 def _state(db: Db, order_id: str) -> str:

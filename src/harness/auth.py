@@ -1,32 +1,47 @@
-"""Sim Hours request authentication (brief section: Authorization bearer + X-SimHours-Signature).
+"""Sim Hours request authentication: Standard Webhooks (official Factory contract v1).
 
-Header format (from master prompt): X-SimHours-Signature: t=<unix seconds>,v1=<hex HMAC-SHA256>
-ASSUMPTION (UNVERIFIED against official brief): the signed message is "<t>.<raw body>".
-Confirm against the official brief before relying on it.
+Headers: webhook-id, webhook-timestamp, webhook-signature = "v1,<base64 HMAC-SHA256 of '<id>.<timestamp>.<raw body>'>".
+Key: the whsec_... secret (base64 payload after the prefix; a secret without the prefix is used as raw bytes).
+Reject a timestamp more than 5 minutes off. Never act twice on the same webhook-id (see SeenIds).
 """
+import base64
 import hashlib
 import hmac
 import time
 
-MAX_SKEW_SECONDS = 300  # assumption; confirm in brief
+MAX_SKEW_SECONDS = 300
 
 
 class AuthError(Exception):
     pass
 
 
-def verify(secret: str, authorization: str, signature: str, raw_body: bytes, now: float | None = None) -> None:
+def _key(secret: str) -> bytes:
+    if secret.startswith("whsec_"):
+        try:
+            return base64.b64decode(secret[6:], validate=True)
+        except ValueError:
+            raise AuthError("malformed secret")
+    return secret.encode()
+
+
+def sign(secret: str, webhook_id: str, timestamp: int, raw_body: bytes) -> str:
+    mac = hmac.new(_key(secret), f"{webhook_id}.{timestamp}.".encode() + raw_body, hashlib.sha256).digest()
+    return "v1," + base64.b64encode(mac).decode()
+
+
+def verify(secret: str, webhook_id: str, timestamp: str, signature: str, raw_body: bytes, now: float | None = None) -> None:
     if not secret:
         raise AuthError("server secret not configured")
-    if not hmac.compare_digest(authorization or "", f"Bearer {secret}"):
-        raise AuthError("bad authorization")
+    if not webhook_id or not timestamp or not signature:
+        raise AuthError("missing webhook headers")
     try:
-        parts = dict(p.split("=", 1) for p in (signature or "").split(","))
-        ts, v1 = int(parts["t"]), parts["v1"]
-    except (KeyError, ValueError):
-        raise AuthError("malformed signature header")
+        ts = int(timestamp)
+    except ValueError:
+        raise AuthError("malformed timestamp")
     if abs((now if now is not None else time.time()) - ts) > MAX_SKEW_SECONDS:
         raise AuthError("stale timestamp")
-    expected = hmac.new(secret.encode(), f"{ts}.".encode() + raw_body, hashlib.sha256).hexdigest()
-    if not hmac.compare_digest(expected, v1):
+    expected = sign(secret, webhook_id, ts, raw_body)
+    # the header may carry several space-separated signatures (key rotation)
+    if not any(hmac.compare_digest(expected, c) for c in signature.split()):
         raise AuthError("bad signature")

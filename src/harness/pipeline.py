@@ -19,6 +19,11 @@ from .repo import ProductRepo, RepoError
 from .routing import Router
 
 
+def contract_version(v: str) -> str:
+    """Internal 'v3' -> contract release string '3.0.0'."""
+    return f"{v.lstrip('v')}.0.0" if v.lstrip('v').isdigit() else v
+
+
 class BudgetExceeded(Exception):
     pass
 
@@ -40,6 +45,8 @@ class Pipeline:
     max_stage_retries: int = 2
     test_command: tuple[str, ...] = (sys.executable, "-m", "pytest", "-q")
     sleep: object = time.sleep
+    world_factory: object = None               # payload -> World (per-order world credentials from submit_order)
+    public_url: str = ""                       # externally reachable base URL of the front door (for release webhook_url)
     _pend: dict = field(default_factory=dict)  # per (order, stage) agent result awaiting its ledger row
 
     # ---------- helpers ----------
@@ -121,12 +128,13 @@ class Pipeline:
             self._set_state(order_id, "failed")
 
     def _run(self, order_id, kind, payload, product_id, run_id):
-        request_text = str(payload.get("brief") or payload.get("request") or "")
+        world = self.world_factory(payload) if self.world_factory else self.world
+        request_text = str(payload.get("request_text") or payload.get("brief") or payload.get("request") or "")
         prior = self._latest_mold(product_id) if kind == "change" else None
         if kind == "change" and not prior:
             raise RuntimeError(f"change order for unknown product {product_id}")
         t0 = time.monotonic()
-        mold = discover(self.db, self.world, order_id, product_id, request_text, prior, conv_dir=str(Path(self.workdir, "conversations")), sleep=self.sleep)
+        mold = discover(self.db, world, order_id, product_id, request_text, prior, conv_dir=str(Path(self.workdir, "conversations")), sleep=self.sleep)
         errs = mold.validate()
         if errs:
             raise RuntimeError(f"invalid mold: {errs}")
@@ -215,9 +223,20 @@ class Pipeline:
             self.db.conn.execute("INSERT INTO releases (release_id,product_id,version,commit_sha,repo,simhours_run_id,created_at) VALUES (?,?,?,?,?,?,?)",
                                  (f"{product_id}:{version}", product_id, version, release_sha, self.git_remote or str(repo.path), run_id, utcnow()))
         self._ledger(order_id, product_id, "RELEASE", run_id, agent="release", outcome="live", sha=release_sha)
+        if kind != "change" and hasattr(world, "mark_build_complete"):
+            pub = self.public_url.rstrip("/")
+            rel = {"version": contract_version(version), "product_id": product_id, "commit_sha": release_sha,
+                   "notes": f"built by harness; mold v{mold.version}; run {run_id}"}
+            if self.git_remote:
+                rel["repo_url"] = self.git_remote
+            if pub:
+                rel["webhook_url"] = f"{pub}/webhooks/{product_id}"
+                rel["endpoints"] = {"health": f"{pub}/healthz"}
+            world.mark_build_complete(order_id, rel)
+            self._audit("build_marked_complete", order_id, f"{product_id} {version}")
         self._set_state(order_id, "live")
         if kind == "change":
-            self.world.report_change_live(order_id, product_id, version, release_sha)
+            world.report_change_live(order_id, product_id, contract_version(version), release_sha)
             self._audit("change_reported_live", order_id, f"{product_id} {version} {release_sha}")
 
     def _kind(self, order_id):

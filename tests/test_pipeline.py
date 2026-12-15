@@ -20,6 +20,7 @@ class FakeWorld:
         self.asked.append((pid, q))
         return self.answers.get(pid, "Detailed answer: refunds within 30 days require the receipt and manager approval above $250.")
     def report_change_live(self, *a): self.live.append(a)
+    def mark_build_complete(self, oid, rel): self.marked = getattr(self, 'marked', []) + [(oid, rel)]
 
 
 def mkorder(db, oid, kind="new", **extra):
@@ -192,10 +193,20 @@ def test_change_order_bluegreen_and_report_live(tmp_path):
     w = FakeWorld(); p, db, reg = mkpipe(tmp_path, world=w); mkorder(db, "o1"); p.run_order("o1")
     mkorder(db, "o2", "change", product_id="prod-o1", brief="holiday policy"); p.run_order("o2")
     assert state(db, "o2") == "live" and reg.active("prod-o1") == "v2"
-    assert len(w.live) == 1 and w.live[0][:3] == ("o2", "prod-o1", "v2")
+    assert len(w.live) == 1 and w.live[0][:3] == ("o2", "prod-o1", "2.0.0")
     assert w.live[0][3] == db.conn.execute("SELECT commit_sha FROM releases WHERE version='v2'").fetchone()[0]
     assert reg.rollback("prod-o1") and reg.active("prod-o1") == "v1"
 
 def test_change_order_unknown_product_fails(tmp_path):
     p, db, _ = mkpipe(tmp_path); mkorder(db, "o2", "change", product_id="nope"); p.run_order("o2")
     assert state(db, "o2") == "failed"
+
+
+def test_new_order_marks_build_complete_with_release_record(tmp_path):
+    w = FakeWorld(); p, db, reg = mkpipe(tmp_path, world=w); p.public_url = "https://h.example"
+    mkorder(db, "o1"); p.run_order("o1")
+    (oid, rel), = w.marked
+    sha = db.conn.execute("SELECT commit_sha FROM releases").fetchone()[0]
+    assert oid == "o1" and rel["version"] == "1.0.0" and rel["product_id"] == "prod-o1" and rel["commit_sha"] == sha
+    assert rel["webhook_url"] == "https://h.example/webhooks/prod-o1" and rel["endpoints"]["health"] == "https://h.example/healthz"
+    assert state(db, "o1") == "live"

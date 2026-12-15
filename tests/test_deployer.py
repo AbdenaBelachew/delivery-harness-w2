@@ -25,8 +25,7 @@ def dep(tmp_path):
 S = "sekret"; CFG = Config("", "", "", 0.0, "", "./workdir", 8080, S)
 def post(c, path, body):
     raw = json.dumps(body).encode(); ts = int(time.time())
-    sig = hmac.new(S.encode(), f"{ts}.".encode() + raw, hashlib.sha256).hexdigest()
-    return c.post(path, content=raw, headers={"Authorization": f"Bearer {S}", "X-SimHours-Signature": f"t={ts},v1={sig}"})
+    return c.post(path, content=raw, headers=__import__("sw").headers(S, raw, ts))
 
 
 def test_runs_as_separate_process_and_is_healthy(tmp_path, dep):

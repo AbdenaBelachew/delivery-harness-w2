@@ -11,8 +11,7 @@ from test_pipeline import mkpipe, mkorder, FakeWorld, FakeAgent
 S = "sekret"; CFG = Config("", "", "", 0.0, "", "./workdir", 8080, S)
 def post(c, body):
     raw = json.dumps(body).encode(); ts = int(time.time())
-    sig = hmac.new(S.encode(), f"{ts}.".encode() + raw, hashlib.sha256).hexdigest()
-    return c.post("/deliver", content=raw, headers={"Authorization": f"Bearer {S}", "X-SimHours-Signature": f"t={ts},v1={sig}"}).json()
+    return c.post("/deliver", content=raw, headers=__import__("sw").headers(S, raw, ts)).json()
 
 def world(tmp_path):
     p, db, reg = mkpipe(tmp_path)
