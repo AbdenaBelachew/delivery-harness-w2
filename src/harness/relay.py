@@ -59,7 +59,26 @@ class RelayWorker:
         return c
 
     # ---------- lifecycle ----------
+    def _warm(self, n: int):
+        """Open an MCP session in every worker thread now, so the first real item is not delayed by the initialize handshake
+        (Sim Hours' health check allows about 5 s)."""
+        gate = threading.Barrier(n, timeout=30)
+        def task():
+            try:
+                self.client()._rpc("ping")
+                gate.wait()
+            except Exception as e:
+                log.warning("relay warm-up failed: %s", type(e).__name__)
+        for f in [self.pool.submit(task) for _ in range(n)]:
+            f.result(timeout=60)
+
     def start(self):
+        def warm():  # in the background: never block startup, and the pollers are already serving
+            try:
+                self._warm(self.pool._max_workers)
+            except Exception as e:
+                log.warning("relay warm-up skipped: %s", type(e).__name__)
+        threading.Thread(target=warm, name="relay-warm", daemon=True).start()
         for i in range(POLLERS):
             t = threading.Thread(target=self._poll_loop, name=f"relay-poll-{i}", daemon=True)
             t.start(); self.threads.append(t)
@@ -83,11 +102,13 @@ class RelayWorker:
                 self.sleep(min(backoff, 10)); backoff *= 2
 
     def poll_once(self) -> bool:
+        self.stats['polls'] = self.stats.get('polls', 0) + 1
         """One poll. True if an item was received."""
         it = _item(self.client().call_tool("endpoint_inbox_next", {"wait_s": self.wait_s}))
         if not it:
             return False
         mid = str(it["message_id"])
+        print(f"{time.strftime('%H:%M:%S')} relay item {mid[:12]} kind={it.get('kind')} tool={it.get('tool') or it.get('name')}", flush=True)  # no args, no key
         with self._lock:
             if mid in self.replied:  # offered again although we already answered (our reply may have been lost)
                 prior = self.replied[mid]
@@ -128,6 +149,7 @@ class RelayWorker:
             try:
                 self.client().call_tool("endpoint_reply", reply)
                 self.stats["replied"] += 1
+                print(f"{time.strftime('%H:%M:%S')} relay reply sent {mid[:12]}", flush=True)
                 return
             except WorldError as e:
                 log.warning("endpoint_reply failed (%s)", type(e).__name__)
