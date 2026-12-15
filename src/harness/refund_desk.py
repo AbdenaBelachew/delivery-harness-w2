@@ -94,6 +94,7 @@ CREATE TABLE IF NOT EXISTS events (key TEXT PRIMARY KEY, at TEXT NOT NULL);""")
             self.c.commit()
 
 
+AMBIGUOUS = object()
 TERMINAL = ("done", "pending_approval")
 
 
@@ -156,13 +157,13 @@ class RefundDesk:
             return self._to_person(tid, f"{why}", pol)
         returns = self.svc.customer_returns(order.customer or t.customer, 90)
         line, parts_hit = self._pick_line(order, t.text)
-        if line is None:
+        if line is None or parts_hit is AMBIGUOUS:
             self.svc.reply(tid, f"Which item from order {order.id} would you like to return? {SIGNATURE}", k("reply", "which"))
             self.svc.set_status(tid, "waiting_on_customer", k("status", "which"))
             return self._finish(tid, "awaiting_customer", "handled", {"action": "clarify_item", "order_id": order.id})
 
         kit = {}
-        if parts_hit and line.parts:
+        if parts_hit is not None and line.parts:
             kit = dict(kit_price_cents=line.paid_cents, kit_part_cents=parts_hit.list_cents, kit_parts_total_cents=sum(p.list_cents for p in line.parts))
         pt = Ticket(delivered_on=order.delivered_on or (opened or now).date(), opened_on=(opened or now).date(),
                     amount_cents=line.paid_cents, identified=True, injury_or_safety=False, returns_90d=returns,
@@ -180,7 +181,7 @@ class RefundDesk:
         if oid:
             o = self.svc.get_order(oid)
             return (o, "") if o else (None, "order")
-        emails = list(dict.fromkeys(e.lower() for e in [*self.EMAIL.findall(t.text), *([t.customer] if "@" in t.customer else [])]))
+        emails = list(dict.fromkeys(e.lower() for e in [*([t.email] if t.email else []), *self.EMAIL.findall(t.text), *([t.customer] if "@" in t.customer else [])]))
         found = {}
         for e in emails:
             for i in self.svc.find_orders(e):
@@ -198,8 +199,19 @@ class RefundDesk:
             best = order.lines[0]
         elif best is None or score(best) == 0:
             return None, None
-        hit = next((p for p in best.parts if p.name and p.name.lower() in low), None)
-        return best, hit
+        return best, self._returned_part(best, text)
+
+    KEEP = re.compile(r"\b(keep|keeping|kept|not returning|not sending|don'?t want to return|staying)\b", re.I)
+
+    def _returned_part(self, line, text: str):
+        """R12: which kit part is coming back. None = no part named (whole item); AMBIGUOUS = cannot tell, ask the customer."""
+        sentences = re.split(r"(?<=[.!?])\s+|\n", text)
+        names = lambda p: {x.lower() for x in (p.name, p.sku) if x}
+        mentioned = [p for p in line.parts if any(n and re.search(rf"\b{re.escape(n)}\b", sn.lower()) for sn in sentences for n in names(p))]
+        if not mentioned:
+            return None
+        back = [p for p in mentioned if any(re.search(rf"\b{re.escape(n)}\b", sn.lower()) and not self.KEEP.search(sn) for sn in sentences for n in names(p))]
+        return back[0] if len(back) == 1 else AMBIGUOUS
 
     # ---------- acting on the decision ----------
     def _apply(self, tid, t, order, line, out: Outcome, pol: Policy, k):

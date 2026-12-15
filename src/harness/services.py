@@ -67,6 +67,7 @@ class TicketInfo:
     order_id: str
     created_at: str
     status: str = ""
+    email: str = ""
 
 
 class Services:
@@ -96,8 +97,9 @@ class Services:
     def get_ticket(self, ticket_id: str) -> TicketInfo:
         r = self._call("helpdesk_get_ticket", {"ticket_id": ticket_id})
         t = r.get("ticket") if isinstance(r.get("ticket"), dict) else r
-        return TicketInfo(ticket_id, str(_g(t, "text", "body", "message", default="")).strip(), str(_g(t, "customer", "customer_id", "customer_email", default="")),
-                          str(_g(t, "order_id", "order", default="") or ""), str(_g(t, "created_at", "opened_at", default="")), str(_g(t, "status", default="")))
+        return TicketInfo(ticket_id, str(_g(t, "text", "body", "message", default=_g(r, "text", default=""))).strip(), str(_g(t, "customer", "customer_id", default="")),
+                          str(_g(t, "order_id", "order", default="") or ""), str(_g(t, "created_at", "opened_at", default="")), str(_g(t, "status", default="")),
+                          str(_g(t, "email", "customer_email", default="")).lower())
 
     def customer_returns(self, customer: str, days: int = 90) -> int:
         r = self._call("helpdesk_customer_returns", {"customer": customer, "days": days})
@@ -118,11 +120,13 @@ class Services:
             raise
         o = r.get("order") if isinstance(r.get("order"), dict) else r
         raw = _g(o, "lines", "items")
+        raw = list(raw.values()) if isinstance(raw, dict) else raw  # real worlds key lines by line_id
         if not o or not raw:
             return None
         lines, ship = [], 0
         for i, l in enumerate(raw):
             lid = str(_g(l, "line_id", "id", default=i))
+            l = dict(l)
             if lid == "SHIP":  # the shipping fee is a line of its own
                 ship = self.cents(_g(l, "paid", "price_paid", default=0))
                 continue

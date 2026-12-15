@@ -19,16 +19,18 @@ class FakeWorld:
         self.fail, self.stock, self.n_appr = 0, True, 0
     def list_tools(self): return [{"name": n, "inputSchema": sc} for n, sc in _SCHEMAS.items()]
     def ticket(self, tid, text, email="", order="", subject="", created=None):
-        t = {"ticket_id": tid, "customer": email or f"C-{tid}", "order_id": order or None, "channel": "email", "text": (subject + " " + text).strip(), "status": "open", "reply_count": 0, "merged_into": None}
+        body = (subject + " " + text).strip()
+        t = {"id": tid, "customer": "C1", "email": email, "order_id": order or None, "channel": "email", "text": body, "status": "open"}
         if created: t["created_at"] = created
-        self.tickets[tid] = t
+        self.tickets[tid] = {"ticket_id": tid, "text": body, "replies": 0, "notes": 0, "merged_into": "", "ticket": t}   # real shape: nested + flat text
     def order(self, oid, name, price, delivered, ship=0, email="c@x.com", gift=False, final=False, dispute=False, refunded=0, parts=None, extra=()):
         c = lambda d: int(round(d * 100))
         line = {"line_id": "L1", "sku": "SKU-" + name[:3].upper(), "name": name, "paid": c(price), "list_price": c(price), "final_sale": final,
-                "kit_parts": [{"sku": p["name"], "name": p["name"], "list_price": c(p["list_price"])} for p in (parts or [])],
+                "parts": [{"sku": p["name"], "name": p["name"], "list_price": c(p["list_price"])} for p in (parts or [])],
                 "refunded": c(refunded), "credited": 0, "remaining": c(price) - c(refunded)}
         lines = [line, *extra, {"line_id": "SHIP", "sku": "SHIP", "name": "Shipping", "paid": c(ship), "list_price": c(ship), "final_sale": False, "refunded": 0, "credited": 0, "remaining": c(ship)}]
-        self.orders[oid] = {"order_id": oid, "customer": "C1", "email": email, "delivered_on": delivered, "gift": gift, "dispute_open": dispute, "lines": lines}
+        self.orders[oid] = {"order": {"id": oid, "customer": "C1", "email": email, "delivered_on": delivered, "gift": gift, "dispute_open": dispute,
+                                      "lines": {l["line_id"]: l for l in lines}}}   # real shape: nested, lines keyed by line_id
     def call_tool(self, name, a):
         sc = _SCHEMAS[name]; assert set(sc.get("required") or []) <= set(a), f"{name}: missing {set(sc['required']) - set(a)}"
         assert set(a) <= set(sc["properties"]), f"{name}: unknown args {set(a) - set(sc['properties'])}"
@@ -38,7 +40,7 @@ class FakeWorld:
             if a["ticket_id"] not in self.tickets: raise WorldError("ticket_unknown", "ticket_unknown")
             return self.tickets[a["ticket_id"]]
         if name == "helpdesk_customer_returns": return {"count": self.returns.get(a["customer"], 0), "returns": []}
-        if name == "payments_find_orders": return {"order_ids": [o["order_id"] for o in self.orders.values() if a["query"] in (o["email"], o["customer"])]}
+        if name == "payments_find_orders": return {"order_ids": [o["order"]["id"] for o in self.orders.values() if a["query"] in (o["order"]["email"], o["order"]["customer"])]}
         if name == "payments_get_order":
             if a["order_id"] not in self.orders: raise WorldError("order_unknown", "order_unknown")
             return self.orders[a["order_id"]]
@@ -132,6 +134,15 @@ def test_E8_injury_to_person(w, tmp_path):
 def test_E9_kit_part_4343(w, tmp_path):
     w.order("O9", "Cook kit", 120, "2026-12-02", parts=[{"name": "pot", "list_price": 80}, {"name": "pan", "list_price": 60}])
     w.ticket("T9", "Returning the unused pan only", order="O9"); tick(desk(w, tmp_path), "T9"); assert money(w) == [("payments_refund", 43.43)]
+
+def test_kit_keeping_the_other_part_and_ambiguity(w, tmp_path):
+    parts = [{"name": "Pot", "list_price": 80}, {"name": "Pan", "list_price": 60}]
+    w.order("O9", "Cook kit", 120, "2026-12-02", parts=parts); w.ticket("T9", "I'm sending back the pan from the cook kit, never used. Keeping the pot.", order="O9")
+    tick(desk(w, tmp_path), "T9"); assert money(w) == [("payments_refund", 43.43)]
+    w.order("O8", "Cook kit", 120, "2026-12-02", parts=parts); w.ticket("T8", "Returning the pot and the pan separately.", order="O8")
+    tick(desk(w, tmp_path), "T8"); assert len(money(w)) == 1 and w.status("T8") == ["waiting_on_customer"]
+    w.order("O7", "Cook kit", 120, "2026-12-02", parts=parts); w.ticket("T7", "Returning the whole cook kit, unused.", order="O7")
+    tick(desk(w, tmp_path), "T7"); assert money(w)[-1] == ("payments_refund", 112.0)
 
 def test_E10_four_returns_to_person(w, tmp_path):
     w.order("O10", "Water bottle", 35, "2026-12-06"); w.returns["C1"] = 4; w.ticket("T10", "unused, return", order="O10")
