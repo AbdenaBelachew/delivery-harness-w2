@@ -1,9 +1,9 @@
 import json, pytest
 from pathlib import Path
 from datetime import datetime, timezone
-from harness.refund_desk import RefundDesk, KeywordInterpreter, SIGNATURE
-from harness.services import Services
-from harness.world import WorldError
+from harness.product.refund_desk import RefundDesk, KeywordInterpreter, SIGNATURE
+from harness.product.services import Services
+from harness.world.client import WorldError
 
 NOW = "2026-12-14T09:00:00Z"
 
@@ -176,7 +176,7 @@ def test_awaiting_customer_resend_repeats_nothing(w, tmp_path):
     assert len(w.replies("T3")) == 1
 
 def test_change_order_applies_only_to_tickets_opened_after(w, tmp_path):
-    from harness.policy import POLICY_V1, replace
+    from harness.product.policy import POLICY_V1, replace
     v2 = replace(POLICY_V1, version=2, approval_threshold_cents=15000, late_credit_bonus_pct=10, holiday_window_days=45)
     d = desk(w, tmp_path, new_policy=v2, change_effective=datetime(2026, 12, 14, 12, tzinfo=timezone.utc))
     w.order("O1", "Rain jacket", 180, "2026-12-01"); w.ticket("A", "too big", order="O1", created="2026-12-14T10:00:00Z")      # before

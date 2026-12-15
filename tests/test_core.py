@@ -1,9 +1,9 @@
 import threading, pytest
-from harness.idempotency import IdempotencyStore
-from harness.approvals import Approvals
-from harness.db import Db
-from harness.mold import *
-from harness.routing import *
+from harness.core.idempotency import IdempotencyStore
+from harness.core.approvals import Approvals
+from harness.core.db import Db
+from harness.delivery.mold import *
+from harness.delivery.routing import *
 
 def test_idempotent_concurrent():
     s, n = IdempotencyStore(), []

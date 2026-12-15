@@ -1,9 +1,9 @@
 import hashlib, hmac, json, time, threading
 import pytest
 from fastapi.testclient import TestClient
-from harness.config import Config
-from harness.db import Db
-from harness.main import create_app
+from harness.core.config import Config
+from harness.core.db import Db
+from harness.api.main import create_app
 
 S = "sekret"
 CFG = Config("", "", "", 0.0, "", "./workdir", 8080, S)

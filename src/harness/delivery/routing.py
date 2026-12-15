@@ -37,7 +37,7 @@ class Router:
 
 def _persist(self, db) -> int:
     """Store routing changes not yet saved. Returns how many were written."""
-    from .db import utcnow
+    from harness.core.db import utcnow
     new = self.changes[self._saved:]
     with db.lock:
         for c in new:

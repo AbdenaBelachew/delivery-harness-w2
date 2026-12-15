@@ -1,11 +1,11 @@
 import base64, json, pytest
 from fastapi.testclient import TestClient
-from harness.builtin import RefundDeskProduct, parse_change
-from harness.config import Config
-from harness.db import Db
-from harness.main import create_app
-from harness.policy import POLICY_V1
-from harness.registry import Registry
+from harness.product.builtin import RefundDeskProduct, parse_change
+from harness.core.config import Config
+from harness.core.db import Db
+from harness.api.main import create_app
+from harness.product.policy import POLICY_V1
+from harness.core.registry import Registry
 from sw import headers
 from test_refund_desk import FakeWorld
 

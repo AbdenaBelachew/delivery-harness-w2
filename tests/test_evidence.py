@@ -1,11 +1,11 @@
 import csv, json, subprocess, time, hashlib, hmac
 from pathlib import Path
 from fastapi.testclient import TestClient
-from harness.config import Config
-from harness.db import Db
-from harness.evidence import generate, validate
-from harness.main import create_app
-from harness.routing import Router
+from harness.core.config import Config
+from harness.core.db import Db
+from harness.verification.evidence import generate, validate
+from harness.api.main import create_app
+from harness.delivery.routing import Router
 from test_pipeline import mkpipe, mkorder, FakeWorld, FakeAgent
 
 S = "sekret"; CFG = Config("", "", "", 0.0, "", "./workdir", 8080, S)

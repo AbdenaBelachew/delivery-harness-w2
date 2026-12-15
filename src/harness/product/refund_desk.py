@@ -16,9 +16,9 @@ from dataclasses import dataclass, replace
 from datetime import datetime, timezone
 from pathlib import Path
 
-from .policy import POLICY_V1, POLICY_V2, Outcome, Policy, Ticket, decide
-from .services import Order, Services
-from .world import WorldError
+from harness.product.policy import POLICY_V1, POLICY_V2, Outcome, Policy, Ticket, decide
+from harness.product.services import Order, Services
+from harness.world.client import WorldError
 
 CHANNEL = "#refund-approvals"
 SIGNATURE = "Halden Trail Support"

@@ -1,12 +1,12 @@
 import json, subprocess, httpx, pytest
-from harness.db import Db
-from harness.discovery import discover, MAX_QUESTIONS, TOPICS
-from harness.mold import Mold
-from harness.agents import StageResult, ModelAgent, BadOutput
-from harness.examiner import CheckResult, release_gate, sanitize, assert_isolated
-from harness.pipeline import Pipeline
-from harness.registry import Registry
-from harness.repo import ProductRepo, RepoError
+from harness.core.db import Db
+from harness.delivery.discovery import discover, MAX_QUESTIONS, TOPICS
+from harness.delivery.mold import Mold
+from harness.delivery.agents import StageResult, ModelAgent, BadOutput
+from harness.verification.examiner import CheckResult, release_gate, sanitize, assert_isolated
+from harness.delivery.pipeline import Pipeline
+from harness.core.registry import Registry
+from harness.delivery.repo import ProductRepo, RepoError
 
 
 class FakeWorld:
@@ -91,7 +91,7 @@ def test_model_agent_gateway_parsing_cost_and_bad_output():
 
 def test_gate_rules():
     m = Mold("p", 1, ())
-    from harness.mold import Requirement
+    from harness.delivery.mold import Requirement
     m = Mold("p", 1, (Requirement("R1", "t", "business_policies", evidence=("qa:1",)),))
     good = [CheckResult("c1", "functional", ("R1",), True), CheckResult("s1", "security", (), True), CheckResult("m1", "money", (), True, runs=2)]
     assert release_gate(m, good).approved

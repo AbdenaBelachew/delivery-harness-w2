@@ -1,6 +1,6 @@
 import base64
 import pytest
-from harness.auth import verify, sign, AuthError
+from harness.core.auth import verify, sign, AuthError
 
 S = "sekret"; BODY = b'{"a":1}'
 WS = "whsec_" + base64.b64encode(b"0123456789abcdef").decode()

@@ -11,13 +11,13 @@ import threading
 from dataclasses import replace
 from datetime import datetime, timezone
 
-from .db import Db, utcnow
-from .pipeline import contract_version
-from .policy import POLICY_V1, Policy
-from .refund_desk import RefundDesk, _when
-from .registry import Registry
-from .services import Services
-from .world import McpWorld
+from harness.core.db import Db, utcnow
+from harness.delivery.pipeline import contract_version
+from harness.product.policy import POLICY_V1, Policy
+from harness.product.refund_desk import RefundDesk, _when
+from harness.core.registry import Registry
+from harness.product.services import Services
+from harness.world.client import McpWorld
 
 
 def parse_change(text: str, base: Policy) -> Policy:

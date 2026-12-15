@@ -15,8 +15,8 @@ from pathlib import Path
 
 import httpx
 
-from .db import Db
-from .independent_examiner import _clean_env
+from harness.core.db import Db
+from harness.verification.independent_examiner import _clean_env
 
 SERVER = r'''
 import sys, json, os, signal, threading, importlib

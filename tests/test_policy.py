@@ -1,5 +1,5 @@
 from datetime import date, timedelta
-from harness.policy import *
+from harness.product.policy import *
 
 D = date(2026, 3, 1)
 def T(days=5, amt=10000, **k): return Ticket(D, D + timedelta(days=days), amt, **k)

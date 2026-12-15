@@ -1,6 +1,6 @@
 """Product version registry with blue-green activation. Handlers are in-process callables (ASSUMPTION: the real system will
 proxy to a separately started version process). Active pointer is persisted; the old version stays registered for rollback."""
-from .db import Db, utcnow
+from harness.core.db import Db, utcnow
 
 
 class Registry:

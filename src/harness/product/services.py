@@ -7,7 +7,7 @@ accessors try aliases for the ones that are not (kit part keys, ticket/customer 
 from dataclasses import dataclass, field
 from datetime import date
 
-from .world import WorldError
+from harness.world.client import WorldError
 
 
 def _g(d, *names, default=None):

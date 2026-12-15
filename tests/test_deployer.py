@@ -1,14 +1,14 @@
 import hashlib, hmac, json, os, subprocess, threading, time, httpx, pytest
 from fastapi.testclient import TestClient
-from harness.config import Config
-from harness.db import Db
-from harness.main import create_app
-from harness.process_deployer import ProcessDeployer, DeployError
-from harness.registry import Registry
-from harness.pipeline import Pipeline
+from harness.core.config import Config
+from harness.core.db import Db
+from harness.api.main import create_app
+from harness.delivery.process_deployer import ProcessDeployer, DeployError
+from harness.core.registry import Registry
+from harness.delivery.pipeline import Pipeline
 from test_examiner import ImplAgent, AllCovering, GOOD_CASES, APP
 from test_pipeline import FakeWorld, mkorder, state
-from harness.independent_examiner import IndependentExaminer
+from harness.verification.independent_examiner import IndependentExaminer
 
 def code(ver, extra=""):
     return (f'import os, time, json\nVER = "{ver}"\n'

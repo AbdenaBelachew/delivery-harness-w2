@@ -14,7 +14,7 @@ import threading
 import time
 from concurrent.futures import ThreadPoolExecutor
 
-from .world import McpWorld, WorldError
+from harness.world.client import McpWorld, WorldError
 
 log = logging.getLogger("harness.relay")
 MAX_OUTPUT = 64 * 1024

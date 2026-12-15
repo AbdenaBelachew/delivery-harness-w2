@@ -15,4 +15,4 @@ USER harness
 EXPOSE 8080
 HEALTHCHECK --interval=10s --timeout=3s --start-period=5s CMD python -c "import os,urllib.request;urllib.request.urlopen('http://127.0.0.1:'+os.environ.get('PORT','8080')+'/healthz',timeout=2)"
 # Listens on $PORT; durable files go under $SIMHOURS_WORKDIR. exec form via sh so $PORT expands and SIGTERM reaches uvicorn.
-CMD ["sh", "-c", "exec uvicorn harness.main:app --host 0.0.0.0 --port ${PORT:-8080}"]
+CMD ["sh", "-c", "exec uvicorn harness.api.main:app --host 0.0.0.0 --port ${PORT:-8080}"]

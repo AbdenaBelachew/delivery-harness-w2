@@ -3,8 +3,8 @@ operation, exactly once (event-level dedupe via PK, operation-level via Idempote
 import json
 from datetime import datetime
 
-from .db import Db, utcnow
-from .idempotency import IdempotencyStore
+from harness.core.db import Db, utcnow
+from harness.core.idempotency import IdempotencyStore
 
 
 class Approvals:

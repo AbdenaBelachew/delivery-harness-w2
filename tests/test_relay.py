@@ -1,12 +1,12 @@
 import json, queue, threading, time, httpx, pytest
 from fastapi.testclient import TestClient
-from harness.builtin import RefundDeskProduct
-from harness.config import Config
-from harness.db import Db
-from harness.main import create_app
-from harness.registry import Registry
-from harness.relay import RelayWorker
-from harness.world import McpWorld
+from harness.product.builtin import RefundDeskProduct
+from harness.core.config import Config
+from harness.core.db import Db
+from harness.api.main import create_app
+from harness.core.registry import Registry
+from harness.world.relay import RelayWorker
+from harness.world.client import McpWorld
 from test_refund_desk import FakeWorld
 from test_builtin_e2e import W, order, CHANGE
 

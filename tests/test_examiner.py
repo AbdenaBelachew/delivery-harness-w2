@@ -1,14 +1,14 @@
 import json, os, subprocess, httpx, pytest
 from pathlib import Path
-from harness import mutation
-from harness.agents import ModelAgent, StageResult
-from harness.db import Db
-from harness.examiner import release_gate, sanitize
-from harness.independent_examiner import IndependentExaminer, ModelSpecSource, validate_case, CheckStore
-from harness.mold import Mold, Requirement
-from harness.pipeline import Pipeline
-from harness.registry import Registry
-from harness.repo import ProductRepo
+from harness.verification import mutation
+from harness.delivery.agents import ModelAgent, StageResult
+from harness.core.db import Db
+from harness.verification.examiner import release_gate, sanitize
+from harness.verification.independent_examiner import IndependentExaminer, ModelSpecSource, validate_case, CheckStore
+from harness.delivery.mold import Mold, Requirement
+from harness.delivery.pipeline import Pipeline
+from harness.core.registry import Registry
+from harness.delivery.repo import ProductRepo
 from test_pipeline import FakeWorld, FakeAgent, mkorder, state
 
 APP = '''

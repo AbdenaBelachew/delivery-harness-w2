@@ -1,6 +1,6 @@
 """Evidence generators: RELEASES.md, RESULTS.md and deliveries/<run>.csv are produced ONLY from database rows (and git/conversation
 files for cross-checks). Nothing is estimated or filled in; empty tables yield explicit 'none recorded' text. validate() returns a
-list of inconsistencies, which are also printed in the generated files. CLI: python -m harness.evidence --db X --workdir W --out O"""
+list of inconsistencies, which are also printed in the generated files. CLI: python -m harness.verification.evidence --db X --workdir W --out O"""
 import argparse
 import csv
 import json
@@ -8,7 +8,7 @@ import subprocess
 from datetime import datetime, timezone
 from pathlib import Path
 
-from .db import Db
+from harness.core.db import Db
 
 FAILED = ("error", "failed", "blocked", "push_failed", "unhealthy", "deploy_failed")
 

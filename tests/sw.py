@@ -2,7 +2,7 @@
 import itertools
 import time
 
-from harness.auth import sign
+from harness.core.auth import sign
 
 _n = itertools.count(1)
 

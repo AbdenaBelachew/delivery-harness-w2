@@ -6,8 +6,8 @@ import re
 import time
 from pathlib import Path
 
-from .db import Db, utcnow
-from .mold import Default, Mold, Requirement
+from harness.core.db import Db, utcnow
+from harness.delivery.mold import Default, Mold, Requirement
 
 MAX_QUESTIONS = 60
 # topic -> (substantive answers needed, role keywords, question variants). Order = priority (policies/money/approval first).

@@ -3,7 +3,7 @@ repo/service); builders only ever see sanitize(results) = id/category/passed. Th
 from dataclasses import dataclass, field
 from typing import Protocol
 
-from .mold import Mold
+from harness.delivery.mold import Mold
 
 MONEY_MIN_RUNS = 2  # money-moving checks must have been run at least twice
 

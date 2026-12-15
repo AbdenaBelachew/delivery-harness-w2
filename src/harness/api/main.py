@@ -12,11 +12,11 @@ import time
 from fastapi import BackgroundTasks, FastAPI, HTTPException, Request, Response
 from fastapi.responses import JSONResponse
 
-from .auth import AuthError, verify
-from .config import Config
-from .db import Db, utcnow
-from .idempotency import IdempotencyStore
-from .registry import Registry
+from harness.core.auth import AuthError, verify
+from harness.core.config import Config
+from harness.core.db import Db, utcnow
+from harness.core.idempotency import IdempotencyStore
+from harness.core.registry import Registry
 
 log = logging.getLogger("harness")
 ORDER_STATES = ("queued", "discovering", "building", "testing", "deploying", "live", "failed")
@@ -36,7 +36,7 @@ def create_app(config: Config | None = None, db: Db | None = None, registry: Reg
             deployer.recover(reg, db)  # relaunch active versions after a restart
         relay = None
         if cfg.relay_key:  # Relay transport: connect OUT to Sim Hours; no public address needed
-            from .relay import RelayWorker
+            from harness.world.relay import RelayWorker
             relay = RelayWorker(cfg.relay_url, cfg.relay_key, app.state.call_tool, app.state.dispatch_event, app.state.current_product)
             relay.start()
             app.state.relay = relay
@@ -357,7 +357,7 @@ def default_app() -> FastAPI:
     """Container entrypoint wiring: the built-in deterministic refund desk serves orders (HARNESS_PRODUCT=refund_desk, the only
     product built so far). The generated-product Pipeline is not wired here yet."""
     import os
-    from .builtin import RefundDeskProduct
+    from harness.product.builtin import RefundDeskProduct
     cfg = Config.from_env()
     _mkdir(cfg.workdir)
     db = Db(f"{cfg.workdir}/harness.sqlite3")

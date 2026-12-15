@@ -8,15 +8,15 @@ import time
 from dataclasses import dataclass, field
 from pathlib import Path
 
-from .agents import Agent, BadOutput
-from .contract import PRODUCT_CONTRACT
-from .db import Db, utcnow
-from .discovery import discover
-from .examiner import Examiner, release_gate, sanitize
-from .mold import Mold
-from .registry import Registry
-from .repo import ProductRepo, RepoError
-from .routing import Router
+from harness.delivery.agents import Agent, BadOutput
+from harness.delivery.contract import PRODUCT_CONTRACT
+from harness.core.db import Db, utcnow
+from harness.delivery.discovery import discover
+from harness.verification.examiner import Examiner, release_gate, sanitize
+from harness.delivery.mold import Mold
+from harness.core.registry import Registry
+from harness.delivery.repo import ProductRepo, RepoError
+from harness.delivery.routing import Router
 
 
 def contract_version(v: str) -> str:

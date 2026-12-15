@@ -1,7 +1,7 @@
 """Durable exactly-once execution. A request_id's side effect runs once; replays return the stored result."""
 import json
 
-from .db import Db, utcnow
+from harness.core.db import Db, utcnow
 
 
 class IdempotencyStore:

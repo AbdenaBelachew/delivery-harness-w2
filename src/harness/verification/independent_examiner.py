@@ -12,12 +12,12 @@ import tempfile
 from dataclasses import dataclass, field
 from pathlib import Path
 
-from . import mutation
-from .agents import ModelAgent
-from .contract import PRODUCT_CONTRACT
-from .examiner import CheckResult, assert_isolated
-from .mold import Mold
-from .repo import ProductRepo
+from harness.verification import mutation
+from harness.delivery.agents import ModelAgent
+from harness.delivery.contract import PRODUCT_CONTRACT
+from harness.verification.examiner import CheckResult, assert_isolated
+from harness.delivery.mold import Mold
+from harness.delivery.repo import ProductRepo
 
 CATEGORIES = {"functional", "security", "money", "boundary", "negative", "duplicate", "regression", "integration"}
 EXPECT_KEYS = {"status", "status_in", "body", "body_absent", "identical_to_step"}
