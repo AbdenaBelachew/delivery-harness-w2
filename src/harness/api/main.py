@@ -130,7 +130,7 @@ def create_app(config: Config | None = None, db: Db | None = None, registry: Reg
                     out = {"status": "deferred", "reason": f"handler_error:{type(e).__name__}", "version": version}
             out["duration_ms"] = int((time.monotonic() - t0) * 1000)
             with db.lock:
-                db.conn.execute("INSERT OR IGNORE INTO deliveries (request_id,product_id,serving_version,status,response,created_at) VALUES (?,?,?,?,?,?)",
+                db.conn.execute("INSERT OR REPLACE INTO deliveries (request_id,product_id,serving_version,status,response,created_at) VALUES (?,?,?,?,?,?)",
                                 (request_id, product_id, out["version"], out["status"], json.dumps(out), utcnow()))
             return out
 
@@ -145,6 +145,11 @@ def create_app(config: Config | None = None, db: Db | None = None, registry: Reg
             event(None, "deferred", True)
             return {"request_id": request_id, "product_id": product_id, "replayed": True, "status": "deferred",
                     "reason": "in_progress_or_unreconciled", "version": None}
+        if out.get("status") == "deferred" and not replayed and "service unavailable" in json.dumps(out.get("body") or ""):
+            # a clean outage deferral (the desk's steps all carry idempotency keys) is not final: a re-send of this request_id runs again.
+            # A handler that RAISED stays cached: its state is unknown and it must not be repeated blindly.
+            with db.lock:
+                db.conn.execute("DELETE FROM idem WHERE key=? AND state='done'", (f"deliver:{product_id}:{request_id}",))
         event(out.get("version"), out["status"], replayed)
         return {"request_id": request_id, "product_id": product_id, "replayed": replayed, **out}
 

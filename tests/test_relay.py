@@ -101,3 +101,46 @@ def test_poll_failure_backs_off_without_dying():
     w = RelayWorker("u", "k", lambda *a: {}, lambda *a: {}, lambda: None, wait_s=0, sleep=lambda s: time.sleep(0.01),
                     client_factory=lambda: McpWorld("u", "k", client=httpx.Client(transport=httpx.MockTransport(boom)), sleep=lambda s: None))
     w.start(); time.sleep(0.3); assert all(t.is_alive() for t in w.threads) and w.stats["errors"] >= 2; w.stop()
+
+
+def test_health_and_order_status_are_answered_on_the_poller_thread_slow_calls_on_the_pool(rig):
+    r, w, worker, db = rig
+    seen = {}
+    orig = worker._build
+    def spy(it): seen[it["message_id"]] = threading.current_thread().name; return orig(it)
+    worker._build = spy
+    r.push(message_id="h1", kind="health"); r.wait_reply("h1")
+    call(r, "s1", "order_status", {"order_id": "nope"})
+    call(r, "d1", "deliver", {"product_id": "p", "request_id": "x", "kind": "ticket.created"})
+    assert seen["h1"].startswith("relay-poll") and seen["s1"].startswith("relay-poll") and seen["d1"].startswith("relay-work")
+
+
+def test_cheap_items_are_answered_before_the_ack_and_acked_afterwards(rig):
+    r, *_ = rig
+    r.push(message_id="f1", kind="health"); assert r.wait_reply("f1")["output"]["contract_version"] == "1"
+    for _ in range(100):
+        if "f1" in r.acked: break
+        time.sleep(0.02)
+    assert "f1" in r.acked and len(r.replies["f1"]) == 1
+
+def test_if_the_relay_refuses_an_unacked_reply_we_ack_then_reply(tmp_path):
+    relay = FakeRelay(); refused = []
+    orig = relay.handle
+    def handle(req):
+        m = json.loads(req.content)
+        if "id" in m and m["method"] == "tools/call" and m["params"]["name"] == "endpoint_reply" and m["params"]["arguments"]["message_id"] not in relay.acked:
+            refused.append(1)
+            return httpx.Response(200, json={"jsonrpc": "2.0", "id": m["id"], "result": {"isError": True, "structuredContent": {"ok": False, "error": {"code": "not_claimed", "message": "ack first"}}}})
+        return orig(req)
+    relay.http = httpx.Client(transport=httpx.MockTransport(handle))
+    db, w = Db(), W(); reg = Registry(db)
+    prod = RefundDeskProduct(db, reg, "", world_for=lambda _: w, desk_root=str(tmp_path / "p"))
+    app = create_app(Config("", "", "", 0.0, "", "./workdir", 8080, "x"), db, reg, pipeline=prod.run_order, deployer=prod)
+    worker = RelayWorker("https://sh/api/mcp/relay", "swrelay.v1.secret", app.state.call_tool, app.state.dispatch_event, app.state.current_product,
+                         client_factory=lambda: McpWorld("https://sh/api/mcp/relay", "swrelay.v1.secret", client=relay.http, sleep=lambda s: None), wait_s=0, sleep=lambda s: None)
+    worker.start()
+    try:
+        relay.push(message_id="g1", kind="health"); assert relay.wait_reply("g1")["output"]["contract_version"] == "1"
+        assert refused and "g1" in relay.acked
+    finally:
+        worker.stop()

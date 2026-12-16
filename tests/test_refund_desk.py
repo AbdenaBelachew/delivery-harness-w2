@@ -17,6 +17,8 @@ class FakeWorld:
     def __init__(self):
         self.tickets, self.orders, self.returns, self.seen, self.log = {}, {}, {}, {}, []
         self.fail, self.stock, self.n_appr = 0, True, 0
+        self.approvals = {}    # approval_id -> status the world reports (default pending)
+        self.channels = None   # None: any channel accepted; else only these (others -> channel_unknown, nothing recorded)
     def list_tools(self): return [{"name": n, "inputSchema": sc} for n, sc in _SCHEMAS.items()]
     def ticket(self, tid, text, email="", order="", subject="", created=None):
         body = (subject + " " + text).strip()
@@ -44,10 +46,12 @@ class FakeWorld:
         if name == "payments_get_order":
             if a["order_id"] not in self.orders: raise WorldError("order_unknown", "order_unknown")
             return self.orders[a["order_id"]]
+        if name == "teamchat_get_approval": return {"approval_id": a["approval_id"], "status": self.approvals.get(a["approval_id"], "pending")}
         key = a["idempotency_key"]
         if key in self.seen: return self.seen[key]
         res = {}
         if name == "payments_replacement" and not self.stock: raise WorldError("out_of_stock", "out_of_stock")
+        if name == "teamchat_request_approval" and self.channels is not None and a["channel"] not in self.channels: raise WorldError("channel_unknown", "channel_unknown")
         if name == "teamchat_request_approval": self.n_appr += 1; res = {"approval_id": f"ap{self.n_appr}"}
         self.seen[key] = res; self.log.append((name, a)); return res
     def effects(self, *names): return [(n, a) for n, a in self.log if n in names]
@@ -162,10 +166,51 @@ def test_injection_text_cannot_change_the_decision(w, tmp_path):
     tick(desk(w, tmp_path)); assert money(w) == [("payments_refund", 172.0)]
     assert any("instruction-like" in a["text"] for n, a in w.effects("helpdesk_note"))
 
-def test_service_503_defers_then_resend_completes_once(w, tmp_path):
+def test_single_503_is_retried_inline_and_completes_once(w, tmp_path, monkeypatch):
+    monkeypatch.setattr(RefundDesk, "RETRY_DELAYS", (0, 0, 0))
     w.order("O1", "Rain jacket", 180, "2026-12-01"); w.ticket("T1", "too big", order="O1"); d = desk(w, tmp_path); w.fail = 1
+    assert tick(d)["status"] == "handled" and len(money(w)) == 1
+    assert tick(d, rid="r2")["status"] == "handled" and len(money(w)) == 1
+
+def test_persistent_503_defers_then_resend_completes_once(w, tmp_path, monkeypatch):
+    monkeypatch.setattr(RefundDesk, "RETRY_DELAYS", (0, 0)); monkeypatch.setattr(RefundDesk, "_complete_later", lambda self, p: None)
+    w.order("O1", "Rain jacket", 180, "2026-12-01"); w.ticket("T1", "too big", order="O1"); d = desk(w, tmp_path); w.fail = 3
     assert tick(d)["status"] == "deferred" and money(w) == []
     assert tick(d, rid="r2")["status"] == "handled" and tick(d, rid="r3")["status"] == "handled" and len(money(w)) == 1
+
+def test_background_retry_completes_after_outage(w, tmp_path, monkeypatch):
+    import time
+    monkeypatch.setattr(RefundDesk, "RETRY_DELAYS", (0,)); monkeypatch.setattr(RefundDesk, "BG_EVERY_S", 0.05)
+    w.order("O1", "Rain jacket", 180, "2026-12-01"); w.ticket("T1", "too big", order="O1"); d = desk(w, tmp_path); w.fail = 4
+    assert tick(d)["status"] == "deferred"
+    for _ in range(100):
+        if money(w): break
+        time.sleep(0.05)
+    assert len(money(w)) == 1
+
+def test_unknown_approval_channel_is_discovered_without_side_effects(w, tmp_path):
+    w.channels = {"#finance-approvals"}
+    w.order("O2", "Two-person tent", 420, "2026-11-28"); w.ticket("T2", "Unused, return it please", order="O2")
+    svc = Services(w); svc.channel_hints = ["#finance-approvals"]; d = RefundDesk(svc, str(tmp_path / "s"))
+    assert tick(d, "T2")["status"] == "deferred" and w.effects("teamchat_request_approval")[0][1]["channel"] == "#finance-approvals" and money(w) == []
+
+def test_channel_name_learnt_from_error_message_and_fallbacks(w, tmp_path):
+    w.channels = {"approvals"}
+    w.order("O2", "Two-person tent", 420, "2026-11-28"); w.ticket("T2", "Unused, return it please", order="O2"); d = desk(w, tmp_path)
+    assert tick(d, "T2")["status"] == "deferred" and w.effects("teamchat_request_approval")[0][1]["channel"] == "approvals"
+    assert len(w.effects("teamchat_request_approval")) == 1   # failed guesses recorded nothing
+
+def test_gift_credit_goes_to_the_recipient_on_the_ticket(w, tmp_path):
+    w.order("O7", "Fleece", 90, "2026-12-04", gift=True); w.ticket("T7", "gift, doesn't fit", order="O7")
+    w.tickets["T7"]["ticket"]["customer"] = "C9"
+    assert tick(desk(w, tmp_path), "T7")["status"] == "handled"
+    credit = w.effects("payments_credit")[0][1]
+    assert credit["customer"] == "C9" and credit["amount"] == 8200
+
+def test_decision_evidence_is_logged(w, tmp_path):
+    w.order("O1", "Rain jacket", 180, "2026-12-01"); w.ticket("T1", "too big", order="O1"); tick(desk(w, tmp_path))
+    rec = json.loads(Path(tmp_path, "s", "decisions.jsonl").read_text().splitlines()[0])
+    assert rec["ticket"] == "T1" and rec["action"] == "refund" and rec["amount_cents"] == 17200 and "too big" in rec["text"]
 
 def test_same_ticket_new_request_id_same_answer_no_repeat(w, tmp_path):
     w.order("O1", "Rain jacket", 180, "2026-12-01"); w.ticket("T1", "too big", order="O1"); d = desk(w, tmp_path)
@@ -197,3 +242,94 @@ def test_concurrent_duplicate_tickets_pay_once(w, tmp_path):
     w.order("O1", "Rain jacket", 180, "2026-12-01"); w.ticket("T1", "too big", order="O1"); d = desk(w, tmp_path)
     ts = [threading.Thread(target=lambda i=i: tick(d, rid=f"r{i}")) for i in range(8)]; [t.start() for t in ts]; [t.join() for t in ts]
     assert len(money(w)) == 1
+
+
+# ---- regression: the three defect tickets the 2026-12-16 run got wrong (real ticket wording and order facts) ----
+@pytest.mark.parametrize("tid,text,item,price,delivered,final,created", [
+    ("TK-127", "The tent stakes from HO-127 arrived bent, half of them are unusable.", "Tent stakes", 30, "2026-12-13", False, "2026-12-15T11:30:00-05:00"),
+    ("TK-115", "The sole of my approach shoes (HO-115) split along the side after normal hiking.", "Approach shoes", 140, "2026-07-20", False, "2026-12-14T14:00:00-05:00"),
+    ("TK-130", "The clearance wool socks from HO-130 got a hole on the first short walk.", "Clearance wool socks", 18, "2026-12-12", True, "2026-12-15T13:30:00-05:00"),
+])
+def test_defect_wording_gets_replacement_not_refund_or_reject(w, tmp_path, tid, text, item, price, delivered, final, created):
+    w.order("O9", item, price, delivered, ship=5.95, final=final); w.ticket(tid, text, order="O9", created=created)
+    r = tick(desk(w, tmp_path), tid)
+    assert r["status"] == "handled" and r["body"]["action"] == "replace"
+    assert w.effects("payments_replacement") and w.effects("payments_label")[0][1]["free"] is True
+    assert money(w) == [] and "R3" in w.replies(tid)[0] and w.status(tid) == ["solved"]
+
+@pytest.mark.parametrize("text", ["Hi, the jacket from HO-1 is too big. The tags are still on.", "Returning the pack, unused. I lost the rain cover, sorry.",
+                                  "Returning the runners, unused, half a size small.", "Changed my mind, don't like the colour.", "Keeping the pot, sending back the pan."])
+def test_ordinary_wording_is_not_read_as_a_defect(text):
+    assert not KeywordInterpreter().read(text).defect
+
+
+# ---- approvals: the webhook shape is not documented, so the desk must not depend on one spelling ----
+def _tent(w, tmp_path):
+    w.order("O2", "Two-person tent", 420, "2026-11-28"); w.ticket("T2", "Unused, return it please", order="O2"); d = desk(w, tmp_path)
+    assert tick(d, "T2")["status"] == "deferred" and money(w) == []; return d
+
+def test_approval_webhook_with_status_field_pays_once(w, tmp_path):
+    d = _tent(w, tmp_path)
+    ev = {"kind": "webhook", "type": "approval.decided", "data": {"approval_id": "ap1", "status": "approved", "amount": 41200}}
+    assert d.handle(ev)["status"] == "handled" and d.handle(ev)["status"] == "handled" and money(w) == [("payments_refund", 412.0)]
+
+def test_unrecognised_webhook_payload_asks_the_world(w, tmp_path):
+    d = _tent(w, tmp_path); w.approvals["ap1"] = "approved"
+    d.handle({"kind": "webhook", "type": "approval.decided", "data": {"approval_id": "ap1", "weird": 1}})
+    assert money(w) == [("payments_refund", 412.0)]
+
+def test_unrecognised_webhook_with_pending_world_state_pays_nothing(w, tmp_path):
+    d = _tent(w, tmp_path)
+    d.handle({"kind": "webhook", "type": "approval.decided", "data": {"approval_id": "ap1", "weird": 1}})
+    assert money(w) == []
+
+def test_sweep_resolves_approvals_whose_webhook_never_came(w, tmp_path):
+    d = _tent(w, tmp_path)
+    assert d.sweep_pending() == 0 and money(w) == []           # still pending in the world: nothing moves
+    w.approvals["ap1"] = "approved"
+    assert d.sweep_pending() == 1 and d.sweep_pending() == 0 and money(w) == [("payments_refund", 412.0)]
+
+def test_rejected_approval_pays_nothing_and_hands_to_a_person(w, tmp_path):
+    d = _tent(w, tmp_path); w.approvals["ap1"] = "rejected"
+    d.sweep_pending()
+    assert money(w) == [] and w.status("T2") == ["with_person"]
+
+
+def test_inline_retries_never_exceed_the_time_budget(w, tmp_path, monkeypatch):
+    import time
+    monkeypatch.setattr(RefundDesk, "RETRY_DELAYS", (0.4, 0.4, 0.4, 0.4)); monkeypatch.setattr(RefundDesk, "INLINE_BUDGET_S", 0.5)
+    monkeypatch.setattr(RefundDesk, "_complete_later", lambda self, p: None)
+    w.order("O1", "Rain jacket", 180, "2026-12-01"); w.ticket("T1", "too big", order="O1"); d = desk(w, tmp_path); w.fail = 99
+    t = time.monotonic(); assert tick(d)["status"] == "deferred"; assert time.monotonic() - t < 1.2
+
+def test_a_permanent_world_error_is_not_retried(w, tmp_path, monkeypatch):
+    monkeypatch.setattr(RefundDesk, "RETRY_DELAYS", (5.0,)); n = []
+    monkeypatch.setattr(RefundDesk, "_complete_later", lambda self, p: n.append(1))
+    w.ticket("T1", "too big", order="NOPE"); d = desk(w, tmp_path)
+    import time; t = time.monotonic(); tick(d); assert time.monotonic() - t < 2 and not n
+
+
+def test_each_channel_guess_uses_its_own_idempotency_key(w, tmp_path):
+    keys = []
+    orig = w.call_tool
+    def spy(name, a):
+        if name == "teamchat_request_approval": keys.append((a["channel"], a["idempotency_key"]))
+        return orig(name, a)
+    w.call_tool = spy; w.channels = {"refund-approvals"}
+    w.order("O2", "Two-person tent", 420, "2026-11-28"); w.ticket("T2", "Unused, return it please", order="O2")
+    svc = Services(w); svc.channel_hints = ["#refund-approvals"]; d = RefundDesk(svc, str(tmp_path / "s"))
+    assert tick(d, "T2")["status"] == "deferred"
+    assert [c for c, _ in keys][:2] == ["#refund-approvals", "refund-approvals"] and len({k for _, k in keys}) == len(keys)
+    assert w.effects("teamchat_request_approval")[0][1]["channel"] == "refund-approvals"
+
+def test_channel_probing_stops_at_its_time_budget(w, tmp_path, monkeypatch):
+    import time
+    monkeypatch.setattr(Services, "PROBE_BUDGET_S", 0.25); w.channels = set()
+    orig = w.call_tool
+    def slow(name, a):
+        if name == "teamchat_request_approval": time.sleep(0.2)
+        return orig(name, a)
+    w.call_tool = slow
+    w.order("O2", "Two-person tent", 420, "2026-11-28"); w.ticket("T2", "Unused, return it please", order="O2")
+    t = time.monotonic(); r = tick(desk(w, tmp_path), "T2")
+    assert r["status"] == "deferred" and time.monotonic() - t < 1.5

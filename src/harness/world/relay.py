@@ -79,6 +79,15 @@ class RelayWorker:
             except Exception as e:
                 log.warning("relay warm-up skipped: %s", type(e).__name__)
         threading.Thread(target=warm, name="relay-warm", daemon=True).start()
+
+        def keepalive():  # idle connections go stale (a reconnect costs seconds): ping every worker thread's session now and then
+            while not self.stop_ev.wait(self.KEEPALIVE_S):
+                for _ in range(self.pool._max_workers):  # plain pings, no barrier: never hold a worker waiting for the others
+                    try:
+                        self.pool.submit(lambda: self.client()._rpc("ping"))
+                    except Exception:
+                        break
+        threading.Thread(target=keepalive, name="relay-keepalive", daemon=True).start()
         for i in range(POLLERS):
             t = threading.Thread(target=self._poll_loop, name=f"relay-poll-{i}", daemon=True)
             t.start(); self.threads.append(t)
@@ -120,6 +129,8 @@ class RelayWorker:
         if prior is not None:
             self._send_reply(mid, prior)
             return True
+        if self._fast(it) and self._reply_first(it, mid):
+            return True
         try:
             self.client().call_tool("endpoint_inbox_ack", {"message_id": mid})
         except WorldError:  # claimed elsewhere (or expired): not ours to handle
@@ -127,11 +138,44 @@ class RelayWorker:
                 self.inflight.discard(mid)
             return True
         self.stats["items"] += 1
-        self.pool.submit(self.process, it)
+        if self._fast(it):  # health/describe/order_status: answer on this poller thread, whose connection is always warm
+            self.process(it)
+        else:
+            self.pool.submit(self.process, it)
         return True
 
+    def _reply_first(self, it: dict, mid: str) -> bool:
+        """Cheap items: answer at once and ack afterwards. Every relay round trip costs 1-2 s on a slow link and Sim Hours' health check
+        allows about 5 s. If the relay refuses an unacked reply, return False and let the normal ack-then-reply path run."""
+        reply = self._build(it)
+        try:
+            self.client().call_tool("endpoint_reply", reply)
+        except WorldError:
+            return False
+        with self._lock:
+            self.replied[mid] = reply
+            self.inflight.discard(mid)
+        self.stats["items"] += 1; self.stats["replied"] += 1
+        print(f"{time.strftime('%H:%M:%S')} relay reply sent {mid[:12]}", flush=True)
+
+        def late_ack():  # tidy up so the relay does not re-offer it; an error here changes nothing
+            try:
+                self.client().call_tool("endpoint_inbox_ack", {"message_id": mid})
+            except Exception:
+                pass
+        self.pool.submit(late_ack)
+        return True
+
+    KEEPALIVE_S = 25.0
+    FAST_TOOLS = ("describe", "order_status")
+
+    def _fast(self, it: dict) -> bool:
+        """Cheap, world-free items. A pool thread's connection may have gone stale while idle (a reconnect + TLS costs seconds
+        and Sim Hours' health check allows about 5 s); the poller thread is on the wire all the time."""
+        return str(it.get("kind") or "") == "health" or str(it.get("tool") or it.get("name") or "") in self.FAST_TOOLS
+
     # ---------- handling ----------
-    def process(self, it: dict):
+    def _build(self, it: dict) -> dict:
         mid = str(it["message_id"])
         try:
             reply = {"message_id": mid, "output": self.handle(it)}
@@ -139,6 +183,11 @@ class RelayWorker:
                 reply = {"message_id": mid, "error": "output exceeds 64 KiB"}
         except Exception as e:
             reply = {"message_id": mid, "error": f"{type(e).__name__}: {str(e)[:300]}"}
+        return reply
+
+    def process(self, it: dict):
+        mid = str(it["message_id"])
+        reply = self._build(it)
         with self._lock:
             self.replied[mid] = reply
             self.inflight.discard(mid)

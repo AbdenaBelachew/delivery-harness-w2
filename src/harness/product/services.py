@@ -4,6 +4,9 @@ Tool names and ARGUMENTS are taken from the world's own tools/list schemas (test
 Halden Trail practice world); amounts are integer cents. Result FIELD NAMES are only partly documented (tool descriptions): the
 accessors try aliases for the ones that are not (kit part keys, ticket/customer fields) - UNVERIFIED until a real ticket is read.
 """
+import json
+import re
+import time
 from dataclasses import dataclass, field
 from datetime import date
 
@@ -75,6 +78,9 @@ class Services:
         if unit not in ("dollars", "cents"):
             raise ValueError("unit")
         self.world, self.unit = world, unit
+        self.channel: str | None = None        # the approvals channel the world accepted (cached)
+        self.channel_hints: list[str] = []     # names learnt from discovery answers / schemas, tried first
+        self._bad_channels: set[str] = set()
 
     # ---------- money ----------
     def cents(self, v) -> int:
@@ -163,9 +169,52 @@ class Services:
     def label(self, order_id, line_id, free, key):
         return self._call("payments_label", {"order_id": order_id, "line_id": line_id, "free": free, "idempotency_key": key})
 
+    def get_approval(self, approval_id: str) -> str:
+        """The world's own record of one approval: 'pending' | 'approved' | 'rejected' (as the world words it, lower-cased)."""
+        r = self._call("teamchat_get_approval", {"approval_id": approval_id})
+        a = r.get("approval") if isinstance(r.get("approval"), dict) else r
+        return str(_g(a, "status", "decision", "state", default="")).lower()
+
+    CHANNEL_FALLBACKS = ("#approvals", "approvals", "#refund-approvals", "refund-approvals", "#returns-approvals", "#refunds", "#returns",
+                         "#finance", "#finance-approvals", "#approval", "#managers", "#ops", "#support", "#team", "#general")
+
+    def _channel_candidates(self, preferred: str) -> list[str]:
+        """Cached good name first, then names learnt from the client (both spellings), then the guess, then common names."""
+        names = [self.channel]
+        for h in self.channel_hints:
+            names += [h, h.lstrip("#") if h.startswith("#") else "#" + h]
+        names += [preferred, *self.CHANNEL_FALLBACKS]
+        out: list[str] = []
+        for c in names:
+            if c and c not in out and c not in self._bad_channels:
+                out.append(c)
+        return out
+
+    PROBE_BUDGET_S = 12.0   # most one ticket waits while guessing channel names (each world call can take several seconds)
+
     def request_approval(self, channel, subject, cents, reason, key) -> str:
-        r = self._call("teamchat_request_approval", {"channel": channel, "subject": subject, "amount": self.amount(cents), "reason": reason, "idempotency_key": key})
-        aid = _g(r, "approval_id", "id")
-        if not aid:
-            raise RuntimeError("approval request returned no id")
-        return str(aid)
+        """Ask for approval. A wrong channel name is refused with channel_unknown BEFORE anything is recorded, so trying the next
+        candidate is side-effect free; the one that works is cached. Each candidate gets its OWN idempotency key: with one shared key
+        a world that remembers the first answer for a key would replay that first channel_unknown for every later guess."""
+        last, t0 = None, time.monotonic()
+        for n, ch in enumerate(self._channel_candidates(channel)):
+            if n and time.monotonic() - t0 > self.PROBE_BUDGET_S:
+                break  # the remaining names are tried on the next ticket
+            try:
+                r = self._call("teamchat_request_approval", {"channel": ch, "subject": subject, "amount": self.amount(cents), "reason": reason,
+                                                             "idempotency_key": f"{key}@{ch}"})
+            except WorldError as e:
+                if e.code == "channel_unknown":
+                    self._bad_channels.add(ch)
+                    for h in re.findall(r"#[\w-]+", str(e)):  # an error message may name the valid channels
+                        if h not in self.channel_hints and h not in self._bad_channels:
+                            self.channel_hints.insert(0, h)
+                    last = e
+                    continue
+                raise
+            self.channel = ch
+            aid = _g(r, "approval_id", "id")
+            if not aid:
+                raise RuntimeError("approval request returned no id")
+            return str(aid)
+        raise last or WorldError("no approval channel accepted", "channel_unknown")
