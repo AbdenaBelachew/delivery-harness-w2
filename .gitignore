@@ -4,3 +4,8 @@ __pycache__/
 .venv/
 workdir/
 *.sqlite3
+
+# runtime state of local runs: SQLite files can hold order payloads with world credentials
+workdir*/
+*.sqlite3*
+!conversations/
