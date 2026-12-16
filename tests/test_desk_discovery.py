@@ -48,3 +48,47 @@ def test_change_order_round_is_short_and_world_failures_never_raise(tmp_path):
     dd.run(db, w, "c1", "change", "approval limit drops to $150", sleep=lambda s: None)
     assert 4 <= len(w.asked) <= 12
     assert dd.run(db, W(fail=True), "o9", "new_product", "x", sleep=lambda s: None) == ["#returns-approvals"]  # people down: policy page still helps
+
+
+class Four:
+    """Four personas shaped like the real Halden world: Rosa deflects policy detail, the specialists know their own area."""
+    PEOPLE = [
+        {"id": "rosa", "role": "head of customer operations", "hints": ["How do you measure success?", "Which tickets should come to your team?"]},
+        {"id": "tomas", "role": "finance lead", "hints": ["Which refunds need your approval?"]},
+        {"id": "ivy", "role": "support team lead", "hints": ["How do we handle late returns?", "How should replies read?"]},
+        {"id": "sam", "role": "it engineer", "hints": ["What errors should we expect?"]},
+    ]
+    def __init__(self): self.asked = []
+    def brief(self, oid): return {"client": "Halden", "summary": "", "people": self.PEOPLE}
+    def ask(self, oid, pid, q):
+        self.asked.append((pid, q))
+        if pid == "rosa" and "success" not in q.lower() and "come to your team" not in q.lower() and "channel" not in q.lower():
+            return "I can’t confirm that. I want routine tickets closed without my team. Ask me about success or what comes to a person."
+        return f"{pid} here: the rule is thirty days from delivery, and I can give exact figures for that if you need them."
+    def call_tool(self, name, a=None): raise KeyError(name)
+
+
+def test_a_deflecting_answer_moves_on_to_the_next_best_person(tmp_path):
+    class Two(Four):
+        PEOPLE = [{"id": "rosa", "role": "head of customer operations", "hints": []}, {"id": "ivy", "role": "support team lead", "hints": []}]
+    db = mkdb(tmp_path, "o1"); w = Two()
+    dd.run(db, w, "o1", "new_product", "refund desk", sleep=lambda s: None)
+    rows = db.conn.execute("select topic,person_id,answer from discovery_log where order_id='o1' and topic!='policy_page'").fetchall()
+    by_topic = {}
+    for t, p, a in rows: by_topic.setdefault(t, []).append((p, dd.useful(a)))
+    for topic, got in by_topic.items(): assert any(u for _, u in got), topic        # every topic ends with a useful answer
+
+def test_each_persona_is_first_asked_what_the_world_says_they_cover(tmp_path):
+    db = mkdb(tmp_path, "o1"); w = Four()
+    dd.run(db, w, "o1", "new_product", "x", sleep=lambda s: None)
+    intro = [(p, q) for p, q in w.asked[:6]]
+    assert ("tomas", "Which refunds need your approval?") in intro and ("ivy", "How do we handle late returns?") in intro
+    first_by_topic = {}
+    for t, p in db.conn.execute("select topic,person_id from discovery_log where order_id='o1' order by id"): first_by_topic.setdefault(t, p)
+    assert first_by_topic["approval_limit"] == "tomas"        # finance lead, not the operations head
+    assert first_by_topic["late_returns"] == "ivy"            # support lead says late returns are theirs
+
+def test_deflection_detector():
+    assert not dd.useful("I can’t confirm the return window. Ask me about success.")
+    assert not dd.useful("I don't know about that, sorry about it all.")
+    assert dd.useful("Customers have 30 days from delivery; day 30 is still inside the window.")

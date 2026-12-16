@@ -110,7 +110,8 @@ class RefundDeskProduct:
             self._audit("discovery_failed", order_id, type(e).__name__)
 
     def _provision(self, order_id, kind, payload, product_id):
-        self._discover(order_id, kind, payload)
+        if kind != "change":
+            self._discover(order_id, kind, payload)   # change orders go live first: discovery must never delay a cutover
         self._set(order_id, "building")
         if kind == "change":
             prev = self.reg.active(product_id)
@@ -131,6 +132,7 @@ class RefundDeskProduct:
             payload_w = self.admin_for(payload.get("world") or {})
             payload_w.report_change_live(order_id, product_id, contract_version(version), "")
             self._audit("change_reported_live", order_id, f"{product_id} {version} effective {effective.isoformat()}")
+            threading.Thread(target=self._discover, args=(order_id, kind, payload), daemon=True).start()
             return
         self._install(product_id, order_id, payload, POLICY_V1, POLICY_V1, None, "v1")
         self._set(order_id, "deploying")

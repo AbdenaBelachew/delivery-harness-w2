@@ -12,7 +12,7 @@ import time
 from pathlib import Path
 
 from harness.core.db import Db, utcnow
-from harness.delivery.discovery import _ask_with_retry, _norm, _pick_person, substantive
+from harness.delivery.discovery import _ask_with_retry, _norm, substantive
 
 log = logging.getLogger("harness.desk_discovery")
 
@@ -27,7 +27,7 @@ NEW_ORDER = [
     ("approval_limit", APPROVER, "What is the exact refund amount above which a refund needs approval? Does an amount exactly equal to the limit need approval? Does the limit apply to store credit too?"),
     ("approval_pending", APPROVER, "While an approval is pending, what should the customer be told and what should happen if it is rejected or nobody answers?"),
     ("return_window", OPS, "How many days do customers have to return an item for a full refund, counted from which date? Is the last day still inside the window?"),
-    ("late_returns", OPS, "After the return window closes, until which day can a customer still get store credit or an exchange, and when do we refuse the return completely?"),
+    ("late_returns", OPS, "For late returns (after the return window closes): until which day can a customer still get store credit or an exchange, and when do we refuse the return completely?"),
     ("defects", OPS, "How are defective items handled: replacement first or refund? For how long after delivery? What if the replacement is out of stock or declined?"),
     ("final_sale", OPS, "Can final-sale items ever be returned, for example when they arrive defective or wrong?"),
     ("shipping_fees", OPS, "Who pays shipping and the return label fee, how much is the fee, is the original shipping refunded, and in which cases is the fee waived (for example our mistake)?"),
@@ -53,6 +53,26 @@ CHANGE = [
     ("change_limit", APPROVER, "For the new approval limit: is an amount exactly equal to the limit still allowed without approval, and does it also apply to store credit and to tickets that are already waiting for approval?"),
     ("change_rest", OWNER, "Which rules stay exactly the same after this change? Please list anything else that changes."),
 ]
+
+
+DEFLECT = re.compile(r"can'?t confirm|cannot confirm|can'?t say|unable to|not able to|ask me about|not my (area|department|call)|not something i|you('d| would) (need to|have to) ask|better (asked|placed)", re.I)
+
+
+def useful(answer: str | None) -> bool:
+    """A real answer: substantive, not 'I don't know', and not a deflection to somebody else's topic."""
+    return substantive(answer) and not DEFLECT.search(answer or "")
+
+
+def rank_people(people: list[dict], keywords, question: str, asked: set[str]) -> list[dict]:
+    """Best-suited first. Score = role keywords (x2) + words the persona's own suggested questions share with this question, so an
+    unfamiliar client's people are matched by what the world says each of them covers; people not yet asked this topic come first."""
+    stems = lambda text: {w[:5] for w in re.findall(r"[a-z]{4,}", text.lower())}   # "return" ~ "returns", "approve" ~ "approval"
+    qstems = stems(question)
+    def score(p):
+        role = p["role"].lower()
+        hint = " ".join(p.get("hints") or [])
+        return 2 * sum(k in role for k in keywords) + 3 * len(qstems & stems(hint))   # what the world says they cover outweighs generic title words
+    return sorted(people, key=lambda p: (p["id"] in asked, -score(p)))
 
 
 def _log(db: Db, order_id, topic, pid, q, ans, err):
@@ -85,7 +105,7 @@ def hints_from_db(db: Db, order_ids: list[str]) -> list[str]:
         rows = db.conn.execute(f"SELECT topic,answer FROM discovery_log WHERE order_id IN ({marks}) AND answer IS NOT NULL ORDER BY id", order_ids).fetchall()
     out: list[str] = []
     for topic, ans in sorted(rows, key=lambda r: r[0] != "approval_channel"):
-        if topic in ("approval_channel", "approval_pending", "policy_page", "approval_limit"):
+        if topic in ("approval_channel", "approval_pending", "policy_page", "approval_limit", "persona_intro"):
             for c in _channels(ans):
                 if c not in out:
                     out.append(c)
@@ -116,7 +136,7 @@ def _read_policy_pages(db: Db, world, order_id: str, rows: list):
 
 
 def run(db: Db, world, order_id: str, kind: str, request_text: str, conv_dir: str | None = None, budget_s: float = 420.0,
-        max_questions: int = 40, sleep=time.sleep) -> list[str]:
+        max_questions: int = 70, sleep=time.sleep) -> list[str]:
     """Returns approval-channel hints. Never raises."""
     t0 = time.monotonic()
     rows: list = []
@@ -130,6 +150,14 @@ def run(db: Db, world, order_id: str, kind: str, request_text: str, conv_dir: st
             _read_policy_pages(db, world, order_id, rows)
         asked_by: dict[str, set[str]] = {}
         n = 0
+        if kind != "change":
+            for person in people:
+                for hq in (person.get("hints") or [])[:2]:
+                    if _norm(hq) in seen or time.monotonic() - t0 > budget_s:
+                        continue
+                    ans, err = _ask_with_retry(world, order_id, person["id"], hq, sleep=sleep)
+                    rid = _log(db, order_id, "persona_intro", person["id"], hq, ans, err)
+                    rows.append((rid, "persona_intro", person["id"], hq, ans)); seen.add(_norm(hq)); n += 1
         for topic, keywords, q in (CHANGE if kind == "change" else NEW_ORDER):
             if n >= max_questions or time.monotonic() - t0 > budget_s or not people:
                 break
@@ -137,17 +165,18 @@ def run(db: Db, world, order_id: str, kind: str, request_text: str, conv_dir: st
                 continue
             if kind == "change":
                 q = f"{q} (Context: {request_text[:300]})"
-            person = _pick_person(people, keywords, asked_by.get(topic, set()))
-            ans, err = _ask_with_retry(world, order_id, person["id"], q, sleep=sleep)
-            rid = _log(db, order_id, topic, person["id"], q, ans, err)
-            rows.append((rid, topic, person["id"], q, ans)); seen.add(_norm(q)); n += 1
-            asked_by.setdefault(topic, set()).add(person["id"])
-            if not substantive(ans) and len(people) > 1 and time.monotonic() - t0 < budget_s:  # one more person for the same question
-                other = _pick_person(people, keywords, asked_by[topic])
-                if other["id"] != person["id"]:
-                    ans2, err2 = _ask_with_retry(world, order_id, other["id"], q + " ", sleep=sleep)
-                    rid2 = _log(db, order_id, topic, other["id"], q + " ", ans2, err2)
-                    rows.append((rid2, topic, other["id"], q + " ", ans2)); n += 1
+            ranked = rank_people(people, keywords, q, asked_by.get(topic, set()))
+            for k, person in enumerate(ranked[:3]):  # a deflection ("I can't confirm...", "ask me about...") moves to the next-best person
+                if k and time.monotonic() - t0 > budget_s:
+                    break
+                qq = q if k == 0 else q + " " * k  # distinct text per person (the log is unique on person+question)
+                ans, err = _ask_with_retry(world, order_id, person["id"], qq, sleep=sleep)
+                rid = _log(db, order_id, topic, person["id"], qq, ans, err)
+                rows.append((rid, topic, person["id"], qq, ans)); n += 1
+                asked_by.setdefault(topic, set()).add(person["id"])
+                if useful(ans):
+                    break
+            seen.add(_norm(q))
         if conv_dir:
             Path(conv_dir).mkdir(parents=True, exist_ok=True)
             Path(conv_dir, f"{order_id}.json").write_text(json.dumps(

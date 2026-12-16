@@ -167,7 +167,9 @@ def _people(v: dict) -> list[dict]:
         if isinstance(p, dict):
             pid = p.get("id") or p.get("persona_id")
             if pid:
-                out.append({"id": str(pid), "name": str(p.get("name") or p.get("display_name") or ""), "role": " ".join(str(x) for x in (p.get("role", ""), p.get("display_name", "")) if x).replace("-", " ")})
+                hints = [str(q) for q in (p.get("suggested_questions") or []) if isinstance(q, str)]
+                out.append({"id": str(pid), "name": str(p.get("name") or p.get("display_name") or ""), "role": " ".join(str(x) for x in (p.get("role", ""), p.get("display_name", "")) if x).replace("-", " "),
+                            "hints": hints})
     return out
 
 
