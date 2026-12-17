@@ -1,0 +1,6 @@
+# Testing
+```powershell
+$env:PYTHONPATH = ".\src"
+py -m pytest -q -p no:cacheprovider --basetemp=.pt_tmp
+```
+(`--basetemp` avoids a Windows temp-symlink permission error seen on this machine.) Focused: test_world_contract.py, test_gateway_budget.py, test_compose.py, test_front_door.py, test_examiner.py, test_deployer.py, test_pipeline.py, test_refund_desk.py, test_relay.py. All use fakes or `httpx.MockTransport`; none proves live Sim Hours behaviour.
