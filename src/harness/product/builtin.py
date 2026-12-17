@@ -37,12 +37,24 @@ def parse_change(text: str, base: Policy) -> Policy:
     return replace(base, version=base.version + 1, **ch)
 
 
+def app_world(w: dict) -> McpWorld:
+    """Live-scenario services are called with the order's app token. There is deliberately no fallback to the factory token."""
+    if not w.get("app_token"):
+        raise ValueError("order carries no app_token: live services cannot be called (the factory token is never used for them)")
+    return McpWorld(w["mcp_url"], w["app_token"])
+
+
+def factory_world(w: dict) -> McpWorld:
+    """Discovery, people, policy pages, mark_build_complete, report_change_live: the FACTORY token only."""
+    return McpWorld(w["mcp_url"], w["factory_token"])
+
+
 class RefundDeskProduct:
     def __init__(self, db: Db, registry: Registry, public_url: str = "", unit: str = "cents", world_for=None, admin_for=None, desk_root: str = "./workdir/products"):
         self.db, self.reg, self.public_url, self.unit, self.root = db, registry, public_url.rstrip("/"), unit, desk_root
-        self.world_for = world_for or (lambda w: McpWorld(w["mcp_url"], w.get("app_token") or w["factory_token"]))
+        self.world_for = world_for or app_world   # live services: the APP token only, never the factory token
         # mark_build_complete / report_change_live need the FACTORY token (the app token is refused: tool_not_allowed)
-        self.admin_for = admin_for or (world_for if world_for else (lambda w: McpWorld(w["mcp_url"], w["factory_token"])))
+        self.admin_for = admin_for or (world_for if world_for else factory_world)
         self._lock = threading.Lock()
         self.pol: dict = {}  # (product, version) -> policy in force for that version's newest tickets
 

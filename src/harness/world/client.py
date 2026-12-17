@@ -133,6 +133,11 @@ class McpWorld:
         """Dynamic tool discovery: the tools (and schemas) this token can call."""
         return self._rpc("tools/list").get("tools", [])
 
+    def verify_tools(self) -> list[str]:
+        """tools/list -> problems (empty when every tool the factory flow needs exists)."""
+        from harness.world.contract import check_tools
+        return check_tools(self.list_tools())
+
     # ---------- world tools ----------
     def view(self) -> dict:
         return self.call_tool("view")
