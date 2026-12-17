@@ -1,0 +1,36 @@
+import pytest
+
+from harness.compose import ConfigError, build, product_mode
+from harness.core.config import Config
+
+
+def cfg(tmp_path, **kw):
+    base = dict(openai_base_url="", anthropic_base_url="", model_api_key="", budget_usd=0.0, git_remote="", workdir=str(tmp_path), port=8080, registration_secret="s")
+    return Config(**{**base, **kw})
+
+
+def test_default_mode_is_refund_desk(tmp_path):
+    k = build(cfg(tmp_path), env={})
+    assert k["mode"] == "refund_desk" and k["pipeline"].__qualname__.endswith("RefundDeskProduct.run_order")
+
+
+def test_unknown_mode_rejected():
+    with pytest.raises(ConfigError): product_mode({"HARNESS_PRODUCT_MODE": "magic"})
+
+
+def test_legacy_env_name(): assert product_mode({"HARNESS_PRODUCT": "generated"}) == "generated"
+
+
+def test_generated_mode_needs_credentials_and_model_ids(tmp_path):
+    with pytest.raises(ConfigError) as e: build(cfg(tmp_path), env={"HARNESS_PRODUCT_MODE": "generated"})
+    assert "SIMHOURS_MODEL_API_KEY" in str(e.value) and "HARNESS_MODEL_STRONG" in str(e.value)
+
+
+def test_generated_mode_wires_the_generic_pipeline(tmp_path):
+    env = {"HARNESS_PRODUCT_MODE": "generated", "HARNESS_MODEL_STRONG": "m-strong", "HARNESS_MODEL_CHEAP": "m-cheap"}
+    k = build(cfg(tmp_path, anthropic_base_url="http://gw", model_api_key="k"), env=env)
+    from harness.delivery.pipeline import Pipeline
+    from harness.delivery.process_deployer import ProcessDeployer
+    assert k["mode"] == "generated" and isinstance(k["deployer"], ProcessDeployer)
+    assert k["pipeline"].__self__.__class__ is Pipeline and k["pipeline"].__self__.models == {"strong": "m-strong", "cheap": "m-cheap"}
+    k["deployer"].shutdown()

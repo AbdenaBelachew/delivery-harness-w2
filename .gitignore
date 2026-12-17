@@ -9,3 +9,4 @@ workdir/
 workdir*/
 *.sqlite3*
 !conversations/
+.pt_tmp/

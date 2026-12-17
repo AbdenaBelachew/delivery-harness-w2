@@ -359,16 +359,12 @@ def _mkdir(path: str) -> bool:
 
 
 def default_app() -> FastAPI:
-    """Container entrypoint wiring: the built-in deterministic refund desk serves orders (HARNESS_PRODUCT=refund_desk, the only
-    product built so far). The generated-product Pipeline is not wired here yet."""
-    import os
-    from harness.product.builtin import RefundDeskProduct
-    cfg = Config.from_env()
-    _mkdir(cfg.workdir)
-    db = Db(f"{cfg.workdir}/harness.sqlite3")
-    reg = Registry(db)
-    prod = RefundDeskProduct(db, reg, cfg.public_url, unit=os.environ.get("HARNESS_AMOUNT_UNIT", "cents"), desk_root=f"{cfg.workdir}/products")
-    return create_app(cfg, db, reg, pipeline=prod.run_order, deployer=prod)
+    """Container entrypoint: harness.compose picks the product mode explicitly (refund_desk | generated)."""
+    from harness.compose import build
+    k = build()
+    mode = k.pop("mode")
+    log.info("product mode: %s", mode)
+    return create_app(k["config"], k["db"], k["registry"], pipeline=k["pipeline"], deployer=k["deployer"])
 
 
 def __getattr__(name):  # `uvicorn harness.main:app` builds the app lazily from env
