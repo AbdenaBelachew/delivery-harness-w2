@@ -333,3 +333,47 @@ def test_channel_probing_stops_at_its_time_budget(w, tmp_path, monkeypatch):
     w.order("O2", "Two-person tent", 420, "2026-11-28"); w.ticket("T2", "Unused, return it please", order="O2")
     t = time.monotonic(); r = tick(desk(w, tmp_path), "T2")
     assert r["status"] == "deferred" and time.monotonic() - t < 1.5
+
+
+# ---- approval integration: failure modes (the real world answered channel_unknown for #refund-approvals; its cause is unverified) ----
+def test_no_channel_accepted_pays_nothing_and_keeps_the_ticket_open(w, tmp_path):
+    w.channels = set()
+    w.order("O2", "Two-person tent", 420, "2026-11-28"); w.ticket("T2", "Unused, return it please", order="O2"); d = desk(w, tmp_path)
+    r = tick(d, "T2")
+    assert r["status"] == "deferred" and money(w) == [] and w.effects("teamchat_request_approval") == []
+    assert w.effects("payments_refund", "payments_credit", "payments_replacement") == []
+    assert d.store.c.execute("SELECT COUNT(*) FROM pending").fetchone()[0] == 0     # nothing recorded as awaiting an approval that does not exist
+
+
+def test_a_refused_channel_is_retried_after_its_cool_off(w, tmp_path):
+    w.channels = set()
+    w.order("O2", "Two-person tent", 420, "2026-11-28"); w.ticket("T2", "Unused, return it please", order="O2")
+    now = [1000.0]; svc = Services(w); svc.clock = lambda: now[0]; d = RefundDesk(svc, str(tmp_path / "s"))
+    assert tick(d, "T2")["status"] == "deferred"
+    w.channels = {"#refund-approvals"}                    # the world starts accepting the channel the client named
+    assert tick(d, "T2", rid="r2")["status"] == "deferred" and w.effects("teamchat_request_approval") == []    # still cooling off
+    now[0] += Services.BAD_CHANNEL_TTL_S + 1
+    assert tick(d, "T2", rid="r3")["status"] == "deferred" and len(w.effects("teamchat_request_approval")) == 1
+
+
+def test_approval_service_outage_pays_nothing_and_later_resend_asks_once(w, tmp_path, monkeypatch):
+    monkeypatch.setattr(RefundDesk, "RETRY_DELAYS", ()); monkeypatch.setattr(RefundDesk, "_complete_later", lambda self, p: None)
+    w.order("O2", "Two-person tent", 420, "2026-11-28"); w.ticket("T2", "Unused, return it please", order="O2"); d = desk(w, tmp_path)
+    w.fail = 1
+    assert tick(d, "T2")["status"] == "deferred" and money(w) == []
+    assert tick(d, "T2", rid="r2")["status"] == "deferred" and len(w.effects("teamchat_request_approval")) == 1 and money(w) == []
+
+
+def test_amount_above_limit_is_never_settled_without_a_decision(w, tmp_path):
+    w.order("O2", "Two-person tent", 420, "2026-11-28"); w.ticket("T2", "Unused, return it please", order="O2"); d = desk(w, tmp_path)
+    for rid in ("a", "b", "c"): tick(d, "T2", rid=rid)
+    d.sweep_pending()                                   # world still says pending
+    assert money(w) == [] and len(w.effects("teamchat_request_approval")) == 1
+
+
+def test_duplicate_conflicting_decisions_settle_at_most_once(w, tmp_path):
+    w.order("O2", "Two-person tent", 420, "2026-11-28"); w.ticket("T2", "Unused, return it please", order="O2"); d = desk(w, tmp_path); tick(d, "T2")
+    ok = {"kind": "webhook", "type": "approval.decided", "data": {"approval_id": "ap1", "decision": "approved", "amount": 41200}}
+    no = {"kind": "webhook", "type": "approval.decided", "data": {"approval_id": "ap1", "decision": "rejected"}}
+    d.handle(ok); d.handle(no); d.handle(ok)
+    assert money(w) == [("payments_refund", 412.0)]

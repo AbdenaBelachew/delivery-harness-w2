@@ -80,7 +80,8 @@ class Services:
         self.world, self.unit = world, unit
         self.channel: str | None = None        # the approvals channel the world accepted (cached)
         self.channel_hints: list[str] = []     # names learnt from discovery answers / schemas, tried first
-        self._bad_channels: set[str] = set()
+        self._bad_until: dict[str, float] = {}   # channel -> monotonic time until which it is skipped (a refusal is not forever)
+        self.clock = time.monotonic
 
     # ---------- money ----------
     def cents(self, v) -> int:
@@ -186,9 +187,14 @@ class Services:
         names += [preferred, *self.CHANNEL_FALLBACKS]
         out: list[str] = []
         for c in names:
-            if c and c not in out and c not in self._bad_channels:
+            if c and c not in out and not self._is_bad(c):
                 out.append(c)
         return out
+
+    BAD_CHANNEL_TTL_S = 60.0
+
+    def _is_bad(self, ch: str) -> bool:
+        return self._bad_until.get(ch, 0.0) > self.clock()
 
     PROBE_BUDGET_S = 12.0   # most one ticket waits while guessing channel names (each world call can take several seconds)
 
@@ -205,9 +211,9 @@ class Services:
                                                              "idempotency_key": f"{key}@{ch}"})
             except WorldError as e:
                 if e.code == "channel_unknown":
-                    self._bad_channels.add(ch)
+                    self._bad_until[ch] = self.clock() + self.BAD_CHANNEL_TTL_S
                     for h in re.findall(r"#[\w-]+", str(e)):  # an error message may name the valid channels
-                        if h not in self.channel_hints and h not in self._bad_channels:
+                        if h not in self.channel_hints and not self._is_bad(h):
                             self.channel_hints.insert(0, h)
                     last = e
                     continue

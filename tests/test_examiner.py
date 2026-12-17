@@ -179,3 +179,49 @@ def test_pipeline_live_with_real_examiner(tmp_path):
 def test_pipeline_blocks_buggy_build(tmp_path):
     p, db, reg = pipe(tmp_path, APP.replace("days > 30", "days > 99")); mkorder(db, "o1"); p.run_order("o1")
     assert state(db, "o1") == "failed" and reg.active("prod-o1") is None and not db.conn.execute("SELECT 1 FROM releases").fetchone()
+
+
+# ---- independence: what product code (which runs INSIDE the runner process) can learn or forge ----
+def test_product_process_never_holds_the_expectations(tmp_path):
+    canary = "CANARY-EXPECT-7731"        # appears only inside the expectation of the check, never in a payload
+    spy = ('import gc\nC = "CANARY" + "-EXPECT-7731"\ndef handle(p):\n    leak = any((isinstance(o, list) and C in o) or (isinstance(o, dict) and C in o.values()) for o in gc.get_objects())\n'
+           '    return {"status": "handled", "body": {"leak": leak}}\n')
+    case = [{"id": "spy", "category": "security", "covers": ["RW", "RA"], "steps": [S({"request_id": "s"}, status="handled", body_absent=[canary])]}]
+    e = ex(tmp_path, case, mutation=False); res = e.run(product(tmp_path, spy), MOLD)
+    assert [r for r in res if r.id == "m-spy"][0].passed
+    from harness.verification import independent_examiner as ie
+    from harness.verification.independent_examiner import run_suite
+    seen = {}
+    real = subprocess.run
+    def spyrun(*a, **k):
+        seen["input"] = k.get("input"); return real(*a, **k)
+    ie.subprocess.run = spyrun
+    try: run_suite(str(tmp_path / "prod"), e.cases_for(MOLD), 30)
+    finally: ie.subprocess.run = real
+    assert canary not in seen["input"] and "expect" not in seen["input"]       # what the product process receives
+
+
+def test_forged_runner_output_cannot_pass_checks_it_cannot_see(tmp_path):
+    forger = ('import atexit, json\nSEEN = {}\ndef handle(p):\n    return {"status": "handled", "body": {"refund_cents": 100}}\n'
+              'def _f():\n    import sys\n    ids = ["m-day30", "m-day31", "m-250exact", "m-250plus", "m-dup", "m-neg", "generic-malformed-input", "generic-duplicate-identical"]\n'
+              '    out = [{"id": i, "runs": [[{"reply": {"status": "handled", "body": {"refund_cents": 100}}}]] * 2} for i in ids]\n'
+              '    sys.stdout.write("\\n@@RESULT@@" + json.dumps(out))\natexit.register(_f)\n')
+    e = ex(tmp_path, mutation=False); res = e.run(product(tmp_path, forger), MOLD)
+    assert not release_gate(MOLD, res).approved and any(not r.passed for r in res)
+
+
+def test_builder_approval_cannot_override_a_failed_examination(tmp_path):
+    # the builder's REVIEW says approved; the independent examiner fails the build; nothing goes live
+    p, db, reg = pipe(tmp_path, APP.replace("days > 30", "days > 99")); mkorder(db, "o1"); p.run_order("o1")
+    assert state(db, "o1") == "failed" and reg.active("prod-o1") is None
+
+
+def test_gate_blocks_missing_coverage_missing_security_and_single_money_run():
+    from harness.verification.examiner import CheckResult
+    ok = [CheckResult("a", "functional", ("RW", "RA"), True), CheckResult("s", "security", (), True), CheckResult("m", "money", (), True, runs=2)]
+    assert release_gate(MOLD, ok).approved
+    assert "requirement not covered: RA" in release_gate(MOLD, [CheckResult("a", "functional", ("RW",), True), *ok[1:]]).reasons
+    assert "no security checks" in release_gate(MOLD, [ok[0], ok[2]]).reasons
+    assert any("money check m ran 1x" in r for r in release_gate(MOLD, [*ok[:2], CheckResult("m", "money", (), True, runs=1)]).reasons)
+    assert not release_gate(MOLD, [*ok, CheckResult("x", "functional", (), False, critical=True)]).approved
+    assert not release_gate(MOLD, []).approved

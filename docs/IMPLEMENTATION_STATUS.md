@@ -1,13 +1,13 @@
 # IMPLEMENTATION STATUS
 Labels: **VERIFIED** (observed against the real Sim Hours service) · **TESTED LOCALLY** (automated tests, fakes/mocks) · **IMPLEMENTED** (code exists, no meaningful test) · **ASSUMED** (shape guessed, isolated) · **MISSING**.
-Test suite: 221 passing (`PYTHONPATH=src py -m pytest -q -p no:cacheprovider --basetemp=.pt_tmp`).
+Test suite: 253 passing (`PYTHONPATH=src py -m pytest -q -p no:cacheprovider --basetemp=.pt_tmp`).
 
 | Area | Status | Evidence / limits |
 |---|---|---|
 | Factory contract v1 front door (describe/submit_order/order_status/deliver), MCP + REST | VERIFIED | Official `factory-contract-check` scored 100 (relay transport). tests/test_front_door.py, test_mcp_front_door.py |
 | Relay worker (inbox_next / ack / reply, reply-first, keepalive) | VERIFIED | Ran live against swan.10academy.org; tests/test_relay.py |
 | Idempotent submit_order / deliver, durable | VERIFIED + TESTED LOCALLY | live runs; tests |
-| Halden Trail via built-in RefundDesk (policy v1/v2, approvals, retries, discovery) | VERIFIED (score 79, user-reported; axis breakdown not captured) | tests/test_refund_desk.py, test_policy.py, test_desk_discovery.py. Known live weakness: approval posts to `#refund-approvals` failed `channel_unknown` for several tickets (cause unknown) |
+| Halden Trail via built-in RefundDesk (policy v1/v2, approvals, retries, discovery) | VERIFIED (score 79, user-reported; axis breakdown not captured) | tests/test_refund_desk.py, test_policy.py, test_desk_discovery.py. Known live weakness: approval posts to `#refund-approvals` failed `channel_unknown` for several tickets (cause unknown; every failing request in the 64 run used exactly `#refund-approvals`, the name in policy R10 and from the support lead; the world gives no channel list) |
 | Product-mode composition (`refund_desk` default / `generated`) | TESTED LOCALLY | src/harness/compose.py, tests/test_compose.py. `generated` has never served a real order |
 | Generic Pipeline (discover→mold→model stages→examiner→release→deploy) | TESTED LOCALLY (fake agent/world) | tests/test_pipeline.py, test_examiner.py |
 | Per-order model gateway | TESTED LOCALLY, field names **ASSUMED** | `agent_from_gateway` accepts `{base_url, api_key, protocol=anthropic_messages, expires_at}`. No real order has ever carried a `model_gateway`; the official schema is unknown (only `{"type":"object"}`). Unsupported protocols are rejected, never guessed |

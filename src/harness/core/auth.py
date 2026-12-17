@@ -43,5 +43,7 @@ def verify(secret: str, webhook_id: str, timestamp: str, signature: str, raw_bod
         raise AuthError("stale timestamp")
     expected = sign(secret, webhook_id, ts, raw_body)
     # the header may carry several space-separated signatures (key rotation)
-    if not any(hmac.compare_digest(expected, c) for c in signature.split()):
+    exp = expected.encode()
+    # compare as bytes: compare_digest raises TypeError (-> HTTP 500) on a non-ASCII str, which an attacker controls
+    if not any(hmac.compare_digest(exp, c.encode("utf-8", "replace")) for c in signature.split()):
         raise AuthError("bad signature")

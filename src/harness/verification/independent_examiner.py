@@ -26,21 +26,26 @@ SAFE_ENV = ("PATH", "SYSTEMROOT", "TEMP", "TMP", "LANG", "HOME", "USERPROFILE") 
 
 RUNNER = r'''
 import sys, json, os, importlib, tempfile
-spec = json.load(sys.stdin); sys.path.insert(0, spec["repo"]); out = []
-for case in spec["cases"]:
-    runs = []
-    for _ in range(case["runs"]):
-        for m in [m for m in sys.modules if m == "app" or m.startswith("app.")]: del sys.modules[m]
-        os.environ["PRODUCT_STATE_DIR"] = tempfile.mkdtemp(); replies = []
-        try:
-            app = importlib.import_module("app")
-            for st in case["steps"]:
-                try: replies.append({"reply": app.handle(json.loads(json.dumps(st["payload"])))})
-                except Exception as e: replies.append({"error": type(e).__name__})
-        except BaseException as e: replies = [{"error": "import:" + type(e).__name__}]
-        runs.append(replies)
-    out.append({"id": case["id"], "runs": runs})
-sys.stdout.write("\n@@RESULT@@" + json.dumps(out, default=str))
+
+def main():
+    # Only payloads reach this process (product code runs inside it): expectations, categories and requirement ids stay with the examiner.
+    spec = json.load(sys.stdin); sys.path.insert(0, spec["repo"]); out = []
+    for case in spec["cases"]:
+        runs = []
+        for _ in range(case["runs"]):
+            for m in [m for m in sys.modules if m == "app" or m.startswith("app.")]: del sys.modules[m]
+            os.environ["PRODUCT_STATE_DIR"] = tempfile.mkdtemp(); replies = []
+            try:
+                app = importlib.import_module("app")
+                for st in case["steps"]:
+                    try: replies.append({"reply": app.handle(json.loads(json.dumps(st["payload"])))})
+                    except Exception as e: replies.append({"error": type(e).__name__})
+            except BaseException as e: replies = [{"error": "import:" + type(e).__name__}]
+            runs.append(replies)
+        out.append({"id": case["id"], "runs": runs})
+    sys.stdout.write("\n@@RESULT@@" + json.dumps(out, default=str))
+
+main()
 '''
 
 GENERIC = [
@@ -172,7 +177,8 @@ def run_suite(dirpath: str, cases: list[dict], timeout: float, python=sys.execut
     """Run all cases against the product in `dirpath` in ONE sandboxed subprocess. Returns id -> (passed, message, runs)."""
     fail = lambda msg: {c["id"]: (False, msg, 0) for c in cases}
     try:
-        p = subprocess.run([python, "-I", "-c", RUNNER], input=json.dumps({"repo": dirpath, "cases": cases}), cwd=dirpath,
+        slim = [{"id": c["id"], "runs": c["runs"], "steps": [{"payload": st["payload"]} for st in c["steps"]]} for c in cases]
+        p = subprocess.run([python, "-I", "-c", RUNNER], input=json.dumps({"repo": dirpath, "cases": slim}), cwd=dirpath,
                            capture_output=True, text=True, timeout=timeout, env=_clean_env())
     except subprocess.TimeoutExpired:
         return fail("timeout")

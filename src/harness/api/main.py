@@ -264,13 +264,19 @@ def create_app(config: Config | None = None, db: Db | None = None, registry: Reg
         try:
             verify(secret or "", h.get("webhook-id", ""), h.get("webhook-timestamp", ""), h.get("webhook-signature", ""), raw)
         except AuthError as e:
-            db.conn.execute("INSERT INTO audit_events (kind,ref,detail,created_at) VALUES ('webhook_auth_failed',?,?,?)", (product_id, str(e), utcnow()))
+            with db.lock:
+                db.conn.execute("INSERT INTO audit_events (kind,ref,detail,created_at) VALUES ('webhook_auth_failed',?,?,?)", (product_id[:100], str(e), utcnow()))
             raise HTTPException(401, "unauthorized")
         try:
             ev = json.loads(raw)
-            return dispatch_event(product_id, ev, h.get("webhook-id", ""))
+            if not isinstance(ev, dict) or not isinstance(ev.get("type"), str) or not isinstance(ev.get("data") or {}, dict):
+                raise ValueError("event must be an object with a string type and an object data")
+            out = dispatch_event(product_id, ev, h.get("webhook-id", ""))
         except (ValueError, KeyError, TypeError):
             raise HTTPException(400, "invalid event")
+        if out.get("status") == "deferred":    # not applied yet: a non-2xx makes the sender retry (+5 s, +30 s, +2 min)
+            raise HTTPException(503, "temporarily unable to apply the event; retry")
+        return out
 
     def dispatch_event(product_id: str, ev: dict, webhook_id: str) -> dict:
         """Deliver an already-authenticated webhook event to the product's live version, once per logical event."""
@@ -288,10 +294,15 @@ def create_app(config: Config | None = None, db: Db | None = None, registry: Reg
             return {"status": r.get("status", "handled"), "version": version}
 
         # one key per logical event: the same event can arrive twice under different webhook-ids
+        key = f"webhook-event:{etype}:{eid}:{state}"
         try:
-            out, replayed = store.run_once(f"webhook-event:{etype}:{eid}:{state}", run)
+            out, replayed = store.run_once(key, run)
         except RuntimeError:  # crashed/in-flight earlier: never rerun
             return {"received": True, "replayed": True}
+        if out.get("status") == "deferred" and not replayed:
+            # the product could not apply it (e.g. world outage): caching that answer would make every retry of this event a no-op
+            with db.lock:
+                db.conn.execute("DELETE FROM idem WHERE key=? AND state='done'", (key,))
         return {"received": True, "replayed": replayed, **out}
 
     def current_product() -> str | None:
