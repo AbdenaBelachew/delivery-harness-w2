@@ -4,11 +4,12 @@ Retries are bounded; each order is claimed atomically so it is never processed t
 import json
 import subprocess
 import sys
+import threading
 import time
 from dataclasses import dataclass, field
 from pathlib import Path
 
-from harness.delivery.agents import Agent, BadOutput
+from harness.delivery.agents import Agent, BadOutput, redact
 from harness.delivery.contract import PRODUCT_CONTRACT
 from harness.core.db import Db, utcnow
 from harness.delivery.discovery import discover
@@ -47,7 +48,13 @@ class Pipeline:
     sleep: object = time.sleep
     world_factory: object = None               # payload -> World (per-order world credentials from submit_order)
     public_url: str = ""                       # externally reachable base URL of the front door (for release webhook_url)
+    agent_for: object = None                   # payload -> Agent: per-order model gateway (falls back to self.agent when None)
     _pend: dict = field(default_factory=dict)  # per (order, stage) agent result awaiting its ledger row
+    examiner_for: object = None                # (payload, agent) -> Examiner bound to this order's gateway
+    _examiners: dict = field(default_factory=dict)
+    _agents: dict = field(default_factory=dict)      # order_id -> Agent (an order's gateway never serves another order)
+    _reserved: dict = field(default_factory=dict)    # budget key -> cost reserved for in-flight model calls
+    _blk: object = field(default_factory=threading.Lock)
 
     # ---------- helpers ----------
     def _set_state(self, order_id, state):
@@ -58,9 +65,45 @@ class Pipeline:
         with self.db.lock:
             self.db.conn.execute("INSERT INTO audit_events (kind,ref,detail,created_at) VALUES (?,?,?,?)", (kind, ref, str(detail)[:1000], utcnow()))
 
-    def spent(self) -> float:
+    def spent(self, order_id=None, run_id=None) -> float:
+        """Spend of ONE run (by Sim Hours run id, else by order); no arguments = whole ledger (reporting only, never a budget check)."""
         with self.db.lock:
-            return self.db.conn.execute("SELECT COALESCE(SUM(cost_usd),0) FROM stage_ledger").fetchone()[0]
+            if run_id:
+                q, a = "SELECT COALESCE(SUM(cost_usd),0) FROM stage_ledger WHERE simhours_run_id=?", (run_id,)
+            elif order_id:
+                q, a = "SELECT COALESCE(SUM(cost_usd),0) FROM stage_ledger WHERE order_id=?", (order_id,)
+            else:
+                q, a = "SELECT COALESCE(SUM(cost_usd),0) FROM stage_ledger", ()
+            return self.db.conn.execute(q, a).fetchone()[0]
+
+    def remote_for(self, product_id: str) -> str:
+        """One remote cannot hold several unrelated product histories on `main`; a `{product_id}` placeholder in the configured remote
+        gives each product its own repository. Without the placeholder the remote is used as given (single-product setups)."""
+        return self.git_remote.replace("{product_id}", product_id) if self.git_remote else ""
+
+    def _key(self, order_id, run_id): return run_id or order_id
+
+    def _agent(self, order_id) -> Agent:
+        return self._agents.get(order_id) or self.agent
+
+    def _reserve(self, order_id, run_id, stage, model, payload) -> float:
+        """Atomically check run spend + in-flight reservations against the budget, then reserve this call's worst-case cost."""
+        if self.budget_usd <= 0:
+            return 0.0
+        est = getattr(self._agent(order_id), "estimate", None)
+        est = float(est(stage, model, payload)) if est else 0.0
+        with self._blk:
+            k = self._key(order_id, run_id)
+            if self.spent(order_id, run_id) + self._reserved.get(k, 0.0) + est > self.budget_usd:
+                raise BudgetExceeded(f"budget {self.budget_usd} exhausted before {stage}")
+            self._reserved[k] = self._reserved.get(k, 0.0) + est
+        return est
+
+    def _release(self, order_id, run_id, est):
+        if est:
+            with self._blk:
+                k = self._key(order_id, run_id)
+                self._reserved[k] = max(0.0, self._reserved.get(k, 0.0) - est)
 
     def _ledger(self, order_id, product_id, stage, run_id, *, agent, model="", label="", tin=0, tout=0, cost=0.0, dur=0, outcome, sha=None,
                 retry=0, error=None, inref=None, outref=None):
@@ -81,27 +124,28 @@ class Pipeline:
         for retry in range(self.max_stage_retries + 1):
             label = self.router.route("code", stage, criticality, retry)
             model = self.models.get(label, label)
-            if self.budget_usd > 0 and self.spent() >= self.budget_usd:
-                raise BudgetExceeded(f"budget {self.budget_usd} exhausted before {stage}")
+            est = self._reserve(order_id, run_id, stage, model, payload)
             t0 = time.monotonic()
             try:
-                res = self.agent.run(stage, model, payload)
+                res = self._agent(order_id).run(stage, model, payload)
             except Exception as e:  # BadOutput, timeouts, 5xx
                 last = e
-                self._ledger(order_id, product_id, stage, run_id, agent=type(self.agent).__name__, model=model, label=label,
-                             dur=int((time.monotonic() - t0) * 1000), outcome="error", retry=retry, error=f"{type(e).__name__}: {e}")
+                self._ledger(order_id, product_id, stage, run_id, agent=type(self._agent(order_id)).__name__, model=model, label=label,
+                             dur=int((time.monotonic() - t0) * 1000), outcome="error", retry=retry, error=redact(f"{type(e).__name__}: {e}"))
+                self._release(order_id, run_id, est)
                 self.sleep(0.2 * 2 ** retry)
                 continue
+            self._release(order_id, run_id, est)
             self._pend[(order_id, stage)] = (label, res, int((time.monotonic() - t0) * 1000), retry, model)
             return res.output
         raise RuntimeError(f"{stage} failed after retries: {last}")
 
     def _record_model(self, order_id, product_id, stage, run_id, outcome, sha=None):
         label, res, dur, retry, model = self._pend.pop((order_id, stage))
-        self._ledger(order_id, product_id, stage, run_id, agent=type(self.agent).__name__, model=model, label=label, tin=res.tokens_in,
+        self._ledger(order_id, product_id, stage, run_id, agent=type(self._agent(order_id)).__name__, model=model, label=label, tin=res.tokens_in,
                      tout=res.tokens_out, cost=res.cost_usd, dur=dur, outcome=outcome, sha=sha, retry=retry)
-        if self.budget_usd > 0 and self.spent() > self.budget_usd:
-            raise BudgetExceeded(f"budget exceeded after {stage}: {self.spent():.4f} > {self.budget_usd}")
+        if self.budget_usd > 0 and self.spent(order_id, run_id) > self.budget_usd:
+            raise BudgetExceeded(f"budget exceeded after {stage}: {self.spent(order_id, run_id):.4f} > {self.budget_usd}")
 
     def _evaluate(self, repo: ProductRepo) -> tuple[bool, str]:
         """Builder-visible tests (the product's own). Skipped (passes) if it ships none."""
@@ -122,10 +166,17 @@ class Pipeline:
         product_id = payload.get("product_id") or f"prod-{order_id}"
         run_id = payload.get("run_id")
         try:
+            if self.agent_for:
+                self._agents[order_id] = self.agent_for(payload)
+                if self.examiner_for:
+                    self._examiners[order_id] = self.examiner_for(payload, self._agents[order_id])   # raises GatewayError on a bad/unsupported gateway: order fails cleanly
             self._run(order_id, kind, payload, product_id, run_id)
         except Exception as e:
-            self._audit("order_failed", order_id, f"{type(e).__name__}: {e}")
+            self._audit("order_failed", order_id, redact(f"{type(e).__name__}: {e}"))
             self._set_state(order_id, "failed")
+        finally:
+            self._agents.pop(order_id, None)
+            self._examiners.pop(order_id, None)
 
     def _run(self, order_id, kind, payload, product_id, run_id):
         world = self.world_factory(payload) if self.world_factory else self.world
@@ -145,7 +196,7 @@ class Pipeline:
                      outref=f"mold:{product_id}:{mold.version}")
 
         self._set_state(order_id, "building")
-        repo = ProductRepo(str(Path(self.workdir, "products", product_id)), self.git_remote)
+        repo = ProductRepo(str(Path(self.workdir, "products", product_id)), self.remote_for(product_id))
         repo.init()
         repo.write_files({"mold.json": mold.to_json()})
         repo.commit(f"mold {version}", product_id=product_id, version=version, stage="MOLD", run_id=run_id)
@@ -175,22 +226,23 @@ class Pipeline:
                 continue
             self._set_state(order_id, "testing")
             t0 = time.monotonic()
-            results = self.examiner.run(str(repo.path), mold)
+            ex = self._examiners.get(order_id) or self.examiner
+            results = ex.run(str(repo.path), mold)
             gate = release_gate(mold, results)
             with self.db.lock:
                 for r in results:
                     self.db.conn.execute("INSERT INTO verification_records (order_id,product_id,version,check_id,category,passed,run_no,created_at) VALUES (?,?,?,?,?,?,?,?)",
                                          (order_id, product_id, version, r.id, r.category, int(r.passed), r.runs, utcnow()))
-            use = getattr(self.examiner, "usage", None) or {}
+            use = getattr(ex, "usage", None) or {}
             with self.db.lock:
-                for m in getattr(self.examiner, "mutations", None) or []:
+                for m in getattr(ex, "mutations", None) or []:
                     self.db.conn.execute("INSERT INTO mutation_records (order_id,product_id,version,file,line,planted_bug,planted,expected,killed,detected_by,created_at) VALUES (?,?,?,?,?,?,?,?,?,?,?)",
                                          (order_id, product_id, version, m["file"], m["line"], m["planted_bug"], int(m["planted"]), m["expected"], int(m["killed"]), m["detected_by"], utcnow()))
             self._ledger(order_id, product_id, "VERIFY", run_id, agent="independent-examiner", model=use.get("model", ""), tin=use.get("tokens_in", 0),
                          tout=use.get("tokens_out", 0), cost=use.get("cost_usd", 0.0), dur=int((time.monotonic() - t0) * 1000),
                          outcome="approved" if gate.approved else "blocked", sha=sha, error="; ".join(gate.reasons)[:500] or None)
-            if self.budget_usd > 0 and self.spent() > self.budget_usd:
-                raise BudgetExceeded(f"budget exceeded after VERIFY: {self.spent():.4f} > {self.budget_usd}")
+            if self.budget_usd > 0 and self.spent(order_id, run_id) > self.budget_usd:
+                raise BudgetExceeded(f"budget exceeded after VERIFY: {self.spent(order_id, run_id):.4f} > {self.budget_usd}")
             if gate.approved:
                 approved_sha = sha
                 break
@@ -221,14 +273,14 @@ class Pipeline:
         getattr(self.deployer, "retire", lambda *a: None)(product_id, {version, *([previous] if previous else [])})
         with self.db.lock:
             self.db.conn.execute("INSERT INTO releases (release_id,product_id,version,commit_sha,repo,simhours_run_id,created_at) VALUES (?,?,?,?,?,?,?)",
-                                 (f"{product_id}:{version}", product_id, version, release_sha, self.git_remote or str(repo.path), run_id, utcnow()))
+                                 (f"{product_id}:{version}", product_id, version, release_sha, repo.remote or str(repo.path), run_id, utcnow()))
         self._ledger(order_id, product_id, "RELEASE", run_id, agent="release", outcome="live", sha=release_sha)
         if kind != "change" and hasattr(world, "mark_build_complete"):
             pub = self.public_url.rstrip("/")
             rel = {"version": contract_version(version), "product_id": product_id, "commit_sha": release_sha,
                    "notes": f"built by harness; mold v{mold.version}; run {run_id}"}
-            if self.git_remote:
-                rel["repo_url"] = self.git_remote
+            if repo.remote:
+                rel["repo_url"] = repo.remote
             if pub:
                 rel["webhook_url"] = f"{pub}/webhooks/{product_id}"
                 rel["endpoints"] = {"health": f"{pub}/healthz"}

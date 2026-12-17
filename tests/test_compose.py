@@ -21,9 +21,9 @@ def test_unknown_mode_rejected():
 def test_legacy_env_name(): assert product_mode({"HARNESS_PRODUCT": "generated"}) == "generated"
 
 
-def test_generated_mode_needs_credentials_and_model_ids(tmp_path):
+def test_generated_mode_needs_model_ids(tmp_path):
     with pytest.raises(ConfigError) as e: build(cfg(tmp_path), env={"HARNESS_PRODUCT_MODE": "generated"})
-    assert "SIMHOURS_MODEL_API_KEY" in str(e.value) and "HARNESS_MODEL_STRONG" in str(e.value)
+    assert "HARNESS_MODEL_STRONG" in str(e.value)   # env gateway is optional: each order may carry its own model_gateway
 
 
 def test_generated_mode_wires_the_generic_pipeline(tmp_path):

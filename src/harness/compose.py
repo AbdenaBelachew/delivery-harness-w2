@@ -37,16 +37,21 @@ def build_generated(cfg: Config, db: Db, reg: Registry, env):
     from harness.delivery.process_deployer import ProcessDeployer
     from harness.verification.independent_examiner import IndependentExaminer, ModelSpecSource
     from harness.world.client import world_factory
-    missing = [n for n, v in (("SIMHOURS_MODEL_ANTHROPIC_BASE_URL", cfg.anthropic_base_url), ("SIMHOURS_MODEL_API_KEY", cfg.model_api_key),
-                              ("HARNESS_MODEL_STRONG", env.get("HARNESS_MODEL_STRONG")), ("HARNESS_MODEL_CHEAP", env.get("HARNESS_MODEL_CHEAP"))) if not v]
+    env_gw = bool(cfg.anthropic_base_url and cfg.model_api_key)       # optional fallback; an order's own model_gateway always wins
+    missing = [n for n, v in (("HARNESS_MODEL_STRONG", env.get("HARNESS_MODEL_STRONG")), ("HARNESS_MODEL_CHEAP", env.get("HARNESS_MODEL_CHEAP"))) if not v]
     if missing:
         raise ConfigError("generated mode needs: " + ", ".join(missing))   # model ids are never invented
     strong, cheap = env["HARNESS_MODEL_STRONG"], env["HARNESS_MODEL_CHEAP"]
-    agent = ModelAgent(cfg.anthropic_base_url, cfg.model_api_key)
-    examiner = IndependentExaminer(f"{cfg.workdir}/examiner_checks", ModelSpecSource(agent, env.get("HARNESS_MODEL_EXAMINER") or strong))
+    agent = ModelAgent(cfg.anthropic_base_url, cfg.model_api_key) if env_gw else None
+    from harness.delivery.agents import agent_from_gateway
+    agent_for = lambda payload: agent_from_gateway(payload.get("model_gateway"), agent)   # noqa: E731 (per-order; no cross-order sharing)
+    exam_model = env.get("HARNESS_MODEL_EXAMINER") or strong
+    mk_exam = lambda ag: IndependentExaminer(f"{cfg.workdir}/examiner_checks", ModelSpecSource(ag, exam_model))   # noqa: E731
+    examiner = mk_exam(agent or ModelAgent("", ""))                       # fallback only; real orders use examiner_for
+    examiner_for = lambda payload, ag: mk_exam(ag)                        # noqa: E731 (per order: usage/mutation state and gateway never shared)
     deployer = ProcessDeployer(f"{cfg.workdir}/deploy")
     pipe = Pipeline(db, cfg.workdir, None, agent, examiner, reg, deployer, models={"strong": strong, "cheap": cheap},
-                    git_remote=cfg.git_remote, budget_usd=cfg.budget_usd, world_factory=world_factory(), public_url=cfg.public_url)
+                    git_remote=cfg.git_remote, budget_usd=cfg.budget_usd, world_factory=world_factory(), public_url=cfg.public_url, agent_for=agent_for, examiner_for=examiner_for)
     return pipe.run_order, deployer
 
 
