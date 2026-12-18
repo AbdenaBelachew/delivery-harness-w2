@@ -5,6 +5,21 @@ from harness.core.db import Db
 from harness.delivery.mold import *
 from harness.delivery.routing import *
 
+def test_concurrent_callers_wait_instead_of_raising():
+    s, n, errors = IdempotencyStore(), [], []
+
+    def call():
+        try:
+            s.run_once("r1", lambda: n.append(1) or {"ok": 1})
+        except Exception as exc:
+            errors.append(type(exc).__name__)
+
+    ts = [threading.Thread(target=call) for _ in range(20)]
+    [t.start() for t in ts]
+    [t.join() for t in ts]
+    assert errors == [] and len(n) == 1
+
+
 def test_idempotent_concurrent():
     s, n = IdempotencyStore(), []
     ts = [threading.Thread(target=lambda: s.run_once("r1", lambda: n.append(1) or {"ok": 1})) for _ in range(20)]

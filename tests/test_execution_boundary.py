@@ -9,6 +9,7 @@ import socket
 import subprocess
 import sys
 import textwrap
+import threading
 import time
 from pathlib import Path
 
@@ -130,6 +131,9 @@ def test_real_pytest_cannot_see_harness_secrets_and_cleans_up(tmp_path, monkeypa
     assert result.workspace and not Path(result.workspace).exists()
     if os.name == "nt":
         assert result.limits["kind"] == "windows-job" and result.limits["assigned"] is True
+    else:
+        assert result.limits["kind"] == "posix-rlimit" and result.limits["assigned"] is True
+        assert result.limits["cpu_rate_applied"] is False
 
 
 def test_product_test_cannot_write_outside_or_rewrite_source(tmp_path):
@@ -215,7 +219,7 @@ def test_examiner_product_cannot_write_outside_its_tree(tmp_path):
     assert not outside.exists()
 
 
-@pytest.mark.skipif(os.name != "nt", reason="job objects are the Windows control; POSIX rlimits are not executed on this host")
+@pytest.mark.skipif(os.name != "nt", reason="job objects are the Windows control")
 def test_windows_job_rejects_a_second_process():
     code = "import subprocess,sys\ntry:\n subprocess.run([sys.executable,'-c','print(1)'],check=True,timeout=10)\n print('SPAWNED')\nexcept Exception as e:\n print(type(e).__name__)\n"
     done = run_bounded([sys.executable, "-I", "-c", code], cwd=os.getcwd(), env=scrubbed_env(), timeout=20,
@@ -268,6 +272,30 @@ def _deploy_app(tmp_path, source, **kw):
     dep = ProcessDeployer(str(tmp_path / "wd"), **kw)
     handler, health = dep("p", "v1", str(root))
     return dep, handler, health
+
+
+def test_deploy_answers_health_while_the_parent_holds_many_threads(tmp_path):
+    """A flat NPROC ceiling of 16 made /healthz die once this user already had that many threads."""
+    stop = threading.Event()
+    threads = [threading.Thread(target=stop.wait, daemon=True) for _ in range(24)]
+    for thread in threads:
+        thread.start()
+    try:
+        dep, handler, health = _deploy_app(tmp_path, "def handle(p):\n    return {'status': 'handled', 'body': {}}\n")
+        root2 = tmp_path / "src2"
+        root2.mkdir()
+        (root2 / "app.py").write_text("def handle(p):\n    return {'status': 'handled', 'body': {'ver': 2}}\n", encoding="utf-8")
+        handler2, health2 = dep("p", "v2", str(root2))
+        try:
+            assert health() and health2()
+            assert handler({})["status"] == "handled"
+            assert handler2({})["body"]["ver"] == 2
+        finally:
+            dep.shutdown()
+    finally:
+        stop.set()
+        for thread in threads:
+            thread.join(timeout=2)
 
 
 def test_deployed_request_over_the_body_limit_is_rejected(tmp_path):
@@ -373,3 +401,189 @@ def test_child_env_drops_harness_secrets(tmp_path, monkeypatch):
     assert has_tests(repo)
     assert "SIMHOURS_MODEL_API_KEY" not in env and "DOCKER_HOST" not in env
     assert env["PRODUCT_STATE_DIR"] == str(repo.resolve())
+
+
+def test_examiner_child_cannot_see_simhours_or_docker_host(tmp_path, monkeypatch):
+    monkeypatch.setenv("SIMHOURS_MODEL_API_KEY", CANARY)
+    monkeypatch.setenv("SIMHOURS_WEBHOOK_SECRET", CANARY)
+    monkeypatch.setenv("DOCKER_HOST", "tcp://127.0.0.1:9")
+    repo = tmp_path / "prod"
+    repo.mkdir()
+    (repo / "app.py").write_text(
+        "import os\n"
+        "def handle(p):\n"
+        "    leaked = [k for k in os.environ if k.startswith('SIMHOURS_') or k == 'DOCKER_HOST']\n"
+        "    return {'status': 'handled', 'body': {'leaked': leaked}}\n",
+        encoding="utf-8",
+    )
+    case = {"id": "env", "category": "security", "covers": ["RW"], "critical": False, "runs": 1,
+            "steps": [{"payload": {}, "expect": {"status": "handled", "body": {"leaked": []}}}]}
+    result = run_suite(str(repo), [case], 40)
+    assert result["env"][0] is True, result["env"]
+
+
+def _posix_env(tmp_path):
+    return child_env(read=[tmp_path], write=[tmp_path], network=False, temp=tmp_path)
+
+
+@pytest.mark.skipif(os.name == "nt", reason="POSIX rlimits are a Linux control")
+def test_posix_rlimits_are_visible_inside_the_child(tmp_path, monkeypatch):
+    monkeypatch.setenv("HARNESS_REQUIRE_OS_ISOLATION", "1")
+    monkeypatch.setenv("SIMHOURS_MODEL_API_KEY", CANARY)
+    monkeypatch.setenv("DOCKER_HOST", "tcp://127.0.0.1:9")
+    code = (
+        "import json, os, resource, threading\n"
+        "names = ['AS', 'CPU', 'NPROC', 'NOFILE', 'FSIZE', 'CORE']\n"
+        "box = []\n"
+        "worker = threading.Thread(target=lambda: box.append(1))\n"
+        "worker.start(); worker.join()\n"
+        "print(json.dumps({\n"
+        "  'limits': {n: resource.getrlimit(getattr(resource, 'RLIMIT_' + n)) for n in names},\n"
+        "  'sim': any(k.startswith('SIMHOURS_') for k in os.environ),\n"
+        "  'docker': 'DOCKER_HOST' in os.environ,\n"
+        "  'threaded': len(box) == 1,\n"
+        "}))\n"
+    )
+    done = run_bounded(
+        [sys.executable, "-c", code], cwd=str(tmp_path), env=_posix_env(tmp_path), timeout=20,
+        limits=Limits(max_processes=1, memory_bytes=1024 ** 3, cpu_percent=50, cpu_seconds=60),
+    )
+    assert done.returncode == 0, done.stderr
+    data = json.loads(done.stdout)
+    assert data["limits"]["AS"] == [1024 ** 3, 1024 ** 3]
+    assert data["limits"]["CPU"] == [60, 61]
+    # NPROC is per uid. The ceiling is the threads this user already had, plus an allowance of at least 16.
+    nproc_soft, nproc_hard = data["limits"]["NPROC"]
+    assert nproc_soft == nproc_hard and nproc_soft >= 16
+    assert data["threaded"] is True
+    assert data["limits"]["NOFILE"] == [128, 128]
+    assert data["limits"]["FSIZE"] == [32 * 1024 * 1024, 32 * 1024 * 1024]
+    assert data["limits"]["CORE"] == [0, 0]
+    assert data["sim"] is False and data["docker"] is False
+    assert done.limits["kind"] == "posix-rlimit"
+    assert done.limits["assigned"] is True and done.limits["cpu_rate_applied"] is False
+
+
+@pytest.mark.skipif(os.name == "nt", reason="POSIX rlimits are a Linux control")
+def test_posix_address_space_limit_stops_the_interpreter(tmp_path):
+    done = run_bounded(
+        [sys.executable, "-c", "print('should-not-run')"], cwd=str(tmp_path), env=_posix_env(tmp_path), timeout=20,
+        limits=Limits(memory_bytes=8 * 1024 * 1024, cpu_seconds=5),
+    )
+    assert done.returncode != 0
+    assert "should-not-run" not in done.stdout
+
+
+@pytest.mark.skipif(os.name == "nt", reason="POSIX rlimits are a Linux control")
+def test_posix_cpu_seconds_sends_sigxcpu(tmp_path):
+    import signal
+    done = run_bounded(
+        [sys.executable, "-c", "x=0\nwhile True:\n x+=1"], cwd=str(tmp_path), env=_posix_env(tmp_path), timeout=15,
+        limits=Limits(memory_bytes=1024 ** 3, cpu_seconds=1),
+    )
+    assert done.returncode == -signal.SIGXCPU
+
+
+@pytest.mark.skipif(os.name == "nt", reason="POSIX rlimits are a Linux control")
+def test_posix_fsize_blocks_a_write_past_the_cap(tmp_path):
+    code = (
+        "import os\n"
+        "path = os.path.join(os.environ['TEMP'], 'over.bin')\n"
+        "try:\n"
+        "    with open(path, 'wb') as fh:\n"
+        "        left = 40 * 1024 * 1024\n"
+        "        chunk = b'x' * (1024 * 1024)\n"
+        "        while left:\n"
+        "            fh.write(chunk)\n"
+        "            left -= len(chunk)\n"
+        "    print('wrote')\n"
+        "except OSError:\n"
+        "    print('blocked')\n"
+    )
+    done = run_bounded(
+        [sys.executable, "-c", code], cwd=str(tmp_path), env=_posix_env(tmp_path), timeout=20,
+        limits=Limits(memory_bytes=1024 ** 3, cpu_seconds=10),
+    )
+    assert "wrote" not in done.stdout
+    assert "blocked" in done.stdout or done.returncode == -25
+
+
+@pytest.mark.skipif(os.name == "nt", reason="POSIX rlimits are a Linux control")
+def test_posix_nproc_stops_extra_processes(tmp_path):
+    code = (
+        "import json, resource, subprocess, sys\n"
+        "soft = resource.getrlimit(resource.RLIMIT_NPROC)[0]\n"
+        "procs, errors = [], 0\n"
+        "attempts = min(max(soft, 1), 48)\n"
+        "try:\n"
+        "    for _ in range(attempts):\n"
+        "        try:\n"
+        "            procs.append(subprocess.Popen([sys.executable, '-c', 'import time; time.sleep(30)']))\n"
+        "        except OSError:\n"
+        "            errors += 1\n"
+        "            break\n"
+        "finally:\n"
+        "    for proc in procs:\n"
+        "        proc.kill()\n"
+        "print(json.dumps({'started': len(procs), 'errors': errors, 'attempts': attempts}))\n"
+    )
+    done = run_bounded(
+        [sys.executable, "-c", code], cwd=str(tmp_path), env=_posix_env(tmp_path), timeout=30,
+        limits=Limits(max_processes=1, memory_bytes=1024 ** 3, cpu_seconds=20),
+    )
+    assert done.returncode == 0, done.stderr
+    data = json.loads(done.stdout)
+    assert data["errors"] >= 1 and data["started"] < data["attempts"]
+
+
+@pytest.mark.skipif(os.name == "nt", reason="POSIX rlimits are a Linux control")
+def test_posix_timeout_kills_the_child_and_drops_the_eval_copy(tmp_path):
+    repo = _repo(tmp_path, {"tests/test_app.py": "import time\ndef test_slow():\n    time.sleep(30)\n"})
+    result = run_product_tests(repo, timeout=1)
+    assert result.ok is False and "timed out" in result.output
+    assert result.workspace and not Path(result.workspace).exists()
+    with pytest.raises(subprocess.TimeoutExpired):
+        run_bounded(
+            [sys.executable, "-c", "import time; time.sleep(60)"], cwd=str(tmp_path), env=_posix_env(tmp_path),
+            timeout=1, limits=Limits(memory_bytes=1024 ** 3, cpu_seconds=30),
+        )
+
+    def still_running(needle: str) -> bool:
+        for entry in Path("/proc").iterdir():
+            if not entry.name.isdigit():
+                continue
+            try:
+                text = (entry / "cmdline").read_bytes().replace(b"\x00", b" ").decode("utf-8", "replace")
+            except OSError:
+                continue
+            if needle in text:
+                return True
+        return False
+
+    assert still_running("time.sleep(60)") is False
+
+
+@pytest.mark.skipif(os.name == "nt", reason="POSIX rlimits are a Linux control")
+def test_required_isolation_exits_when_setrlimit_is_refused(tmp_path):
+    code = textwrap.dedent(
+        """
+        import os, resource, sys
+        from pathlib import Path
+        resource.setrlimit(resource.RLIMIT_NOFILE, (32, 32))
+        os.environ["HARNESS_REQUIRE_OS_ISOLATION"] = "1"
+        from harness.delivery.sandbox import Limits, child_env, run_bounded
+        done = run_bounded(
+            [sys.executable, "-c", "print('payload-ran')"],
+            cwd=sys.argv[1],
+            env=child_env(read=[sys.argv[1]], write=[sys.argv[1]], network=False, temp=Path(sys.argv[1])),
+            timeout=15,
+            limits=Limits(memory_bytes=1024 ** 3, cpu_seconds=10),
+        )
+        print(f"RC={done.returncode}")
+        print(done.stdout)
+        """
+    )
+    outer = subprocess.run([sys.executable, "-c", code, str(tmp_path)], capture_output=True, text=True, timeout=20)
+    assert outer.returncode == 0, outer.stderr
+    assert "payload-ran" not in outer.stdout
+    assert "RC=121" in outer.stdout

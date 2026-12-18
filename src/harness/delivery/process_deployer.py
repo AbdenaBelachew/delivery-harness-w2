@@ -5,7 +5,9 @@ The child environment is an allowlist. A Python audit hook is installed after th
 product code is imported, so the product cannot plant that port file or write the snapshot. On Windows the child is in a
 job object (memory, process count, CPU rate, kill when the handle closes) when the OS accepts the assignment. POSIX uses
 rlimits. None of that is a separate user, a filesystem mount, or a network namespace. The product may open sockets,
-because a live product has to call the world. See sandbox.GUARANTEES.
+because a live product has to call the world. The server is single-threaded: Linux counts every thread of the user
+toward ``RLIMIT_NPROC``, and a thread per request made ``/healthz`` fail once that user already had 16 threads.
+See sandbox.GUARANTEES.
 
 ASSUMPTIONS: product contract in contract.py; one call into product code at a time; one state dir per product, shared
 by versions. A recorded child whose creation time still matches is killed on the next start. Closing the job handle is
@@ -32,10 +34,9 @@ MAX_REQUEST_BYTES = 1_000_000
 _SERVER_BODY = r'''
 import sys
 sys.dont_write_bytecode = True
-import json, os, signal, threading, importlib
-from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+import json, os, signal, importlib
+from http.server import BaseHTTPRequestHandler, HTTPServer
 repo, portfile = sys.argv[1], sys.argv[2]
-LOCK = threading.Lock()
 class H(BaseHTTPRequestHandler):
     def log_message(self, *a): pass
     def _send(self, code, obj):
@@ -53,17 +54,20 @@ class H(BaseHTTPRequestHandler):
         try: payload = json.loads(self.rfile.read(n))
         except ValueError: return self._send(400, {"status": "rejected", "body": {"reason": "bad json"}})
         try:
-            with LOCK: reply = app.handle(payload)
+            reply = app.handle(payload)
         except Exception as e:
             return self._send(500, {"error": type(e).__name__})
         self._send(200, reply)
 # Bind and publish the port before the hook and before importing the product, so product code cannot plant the port file.
-srv = ThreadingHTTPServer(("127.0.0.1", 0), H)
+# One request at a time: a new thread per request cannot be created once RLIMIT_NPROC is already used by this user.
+def _stop(signum, frame):
+    raise SystemExit(0)
+srv = HTTPServer(("127.0.0.1", 0), H)
 tmp = portfile + ".tmp"; open(tmp, "w").write(str(srv.server_address[1])); os.replace(tmp, portfile)
 install_audit_hook()
 sys.path.append(repo)
 app = importlib.import_module("app")
-signal.signal(signal.SIGTERM, lambda *a: threading.Thread(target=srv.shutdown).start())
+signal.signal(signal.SIGTERM, _stop)
 srv.serve_forever()
 '''
 

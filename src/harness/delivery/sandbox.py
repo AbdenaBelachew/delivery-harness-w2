@@ -2,9 +2,9 @@
 
 What is actually enforced
 - The child environment is an allowlist. Harness credentials, Docker variables, and the rest of the parent environment are not copied.
-- Product tests and the examiner run from a directory created for that run. A Python audit hook denies reads outside that directory, the interpreter, and the OS system directory; denies writes outside a tmp/state directory; denies subprocess; and denies socket connect. Device names such as ``nul`` stay openable because CPython and pytest need them.
+- Product tests and the examiner run from a directory created for that run. A Python audit hook denies reads outside that directory, the interpreter, and the OS system directory; denies writes outside a tmp/state directory; denies subprocess; and denies socket connect. ``nul`` and ``/dev/null`` stay openable because CPython and pytest need them.
 - On Windows the child is assigned to a Job Object before it is resumed: process-memory cap, active-process cap, CPU-rate cap, and kill-on-job-close. That assignment is an OS control. Tests in ``tests/test_execution_boundary.py`` exercise it.
-- On POSIX the child gets ``setrlimit`` for address space, CPU seconds, nproc, nofile, fsize, and core. nproc is not set to 1 there, because on Linux that limit counts threads and stops the interpreter. This host is Windows, so the POSIX path is not executed here.
+- On POSIX the child gets ``setrlimit`` for address space, CPU seconds, nproc, nofile, fsize, and core. Linux ``RLIMIT_NPROC`` counts every thread of the user, so the ceiling is the threads already owned by that user plus an allowance of at least 16. A flat ceiling of 16 makes a new child unable to create a thread once the harness is busy. CPU percent is a Windows job control; POSIX uses CPU seconds. If ``setrlimit`` fails while ``HARNESS_REQUIRE_OS_ISOLATION=1``, the child exits 121 before the payload starts.
 - Wall-clock timeout kills the child. Test copies are deleted on success, failure, and timeout.
 - ``HARNESS_REQUIRE_OS_ISOLATION=1`` refuses to start a child when the OS control cannot be applied.
 
@@ -57,8 +57,13 @@ def install_audit_hook():
     subprocess_ok = os.environ.get("HARNESS_SANDBOX_SUBPROCESS", "0") == "1"
     write_flags = os.O_WRONLY | os.O_RDWR | os.O_APPEND | os.O_CREAT
     def device(path):
+        # Slash-flip first so Windows and Linux device paths compare the same way.
+        # "/dev/null" becomes "\\dev\\null". A file that merely ends in "null" is not a device.
         low = os.fsdecode(path).replace("/", "\\").lower()
-        return low.rsplit("\\", 1)[-1] in {"nul", "con", "aux", "prn"} or low in {"nul", "con", "/dev/null", "\\\\.\\nul"}
+        base = low.rsplit("\\", 1)[-1]
+        if base in {"nul", "con", "aux", "prn"}:
+            return True
+        return low in {"\\dev\\null", "\\\\.\\nul"}
     def under(path, allowed):
         try:
             text = os.fsdecode(path)
@@ -375,12 +380,48 @@ def _popen(argv, *, cwd, env, stdin, stdout, stderr, text, suspended, limits: Li
     return subprocess.Popen(**kw)
 
 
+def _uid_thread_count() -> int:
+    """Threads already owned by this user. Linux ``RLIMIT_NPROC`` counts these, not just one process."""
+    if os.name == "nt" or not hasattr(os, "getuid"):
+        return 1
+    uid = os.getuid()
+    total = 0
+    try:
+        names = os.listdir("/proc")
+    except OSError:
+        return 1
+    for name in names:
+        if not name.isdigit():
+            continue
+        try:
+            with open(f"/proc/{name}/status", encoding="utf-8", errors="replace") as fh:
+                text = fh.read()
+        except OSError:
+            continue
+        owner = threads = None
+        for line in text.splitlines():
+            if line.startswith("Uid:"):
+                owner = int(line.split()[1])
+            elif line.startswith("Threads:"):
+                threads = int(line.split()[1])
+        if owner == uid and threads:
+            total += threads
+    return max(total, 1)
+
+
 def _posix_preexec(limits: Limits, required: bool):
+    # Count in the parent. The ceiling is that count plus the allowance, so a busy harness does not
+    # leave the child below the number of threads the user already has. The allowance is still a cap.
+    allowance = max(limits.max_processes, 16)
+    ceiling = _uid_thread_count() + allowance
+
     def apply():
         import resource
-        nproc = max(limits.max_processes, 16)
         cpu = max(1, limits.cpu_seconds)
         try:
+            _soft, hard = resource.getrlimit(resource.RLIMIT_NPROC)
+            nproc = ceiling if hard == resource.RLIM_INFINITY else min(ceiling, hard)
+            nproc = max(1, nproc)
             resource.setrlimit(resource.RLIMIT_AS, (limits.memory_bytes, limits.memory_bytes))
             resource.setrlimit(resource.RLIMIT_CPU, (cpu, cpu + 1))
             resource.setrlimit(resource.RLIMIT_NPROC, (nproc, nproc))
