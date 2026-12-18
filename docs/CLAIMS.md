@@ -13,7 +13,7 @@ Local suite observed on 2026-12-18 after the execution-boundary changes: `279 pa
 
 ## What this file does not claim
 
-- No OpenAI adapter. `SIMHOURS_MODEL_OPENAI_BASE_URL` is read in `src/harness/core/config.py` and never called. `SUPPORTED_PROTOCOLS` in `src/harness/delivery/agents.py` is `anthropic_messages` only.
+- OpenAI-compatible chat completions are implemented and mocked, not called live. `OpenAIChatAgent` posts to `{SIMHOURS_MODEL_OPENAI_BASE_URL}/chat/completions` with `Authorization: Bearer`. OpenRouter's base is `https://openrouter.ai/api/v1`. Anthropic `ModelAgent` still posts to `{base}/v1/messages`. `SUPPORTED_PROTOCOLS` is `anthropic_messages` and `openai_chat`. No request has been sent to OpenRouter.
 - No generated product has been built or delivered for a real client. `HARNESS_PRODUCT_MODE=generated` is locally tested with `FakeAgent` and `FakeWorld`.
 - Friday's scenario has not been run. No Friday product commit exists in this repo.
 - The examiner is not isolated by a container, a separate user, a mount namespace, or a network namespace. The audit hook and the Windows job object are described in the execution-boundary row. A separate process is not isolation.
@@ -76,7 +76,7 @@ Policy R10 and the support lead name the channel `#refund-approvals` (`src/harne
 
 ## Generated mode and Friday
 
-`src/harness/compose.py` selects `refund_desk` by default and `generated` only when `HARNESS_PRODUCT_MODE=generated`. Generated mode requires `HARNESS_MODEL_STRONG` and `HARNESS_MODEL_CHEAP` (`tests/test_compose.py`). The environment model client is `ModelAgent` against `SIMHOURS_MODEL_ANTHROPIC_BASE_URL`, protocol assumed to be `POST {base}/v1/messages` with `x-api-key` and `anthropic-version`. That wire format is **UNVERIFIED** against Sim Hours. Week 2 does not send `model_gateway`.
+`src/harness/compose.py` selects `refund_desk` by default and `generated` only when `HARNESS_PRODUCT_MODE=generated`. Generated mode requires `HARNESS_MODEL_STRONG` and `HARNESS_MODEL_CHEAP` (`tests/test_compose.py`). The environment model client is `ModelAgent` when `SIMHOURS_MODEL_ANTHROPIC_BASE_URL` is set (`POST {base}/v1/messages`, `x-api-key`). When that URL is empty and `SIMHOURS_MODEL_OPENAI_BASE_URL` is set, it is `OpenAIChatAgent` (`POST {base}/chat/completions`, bearer auth). OpenRouter's base is `https://openrouter.ai/api/v1`. Both wire formats are **UNVERIFIED** against a live provider; the OpenAI-compatible path is covered by `tests/test_openrouter_gateway.py` with `httpx.MockTransport`. Week 2 does not send `model_gateway`.
 
 The pipeline (discover, analyse, plan, implement, review, evaluate, examine, deploy, push) has been run only with stand-ins. No order in this repo has a real model transcript, a real examiner spec, or a remote commit SHA from `SIMHOURS_GIT_REMOTE`.
 

@@ -26,6 +26,26 @@ def test_generated_mode_needs_model_ids(tmp_path):
     assert "HARNESS_MODEL_STRONG" in str(e.value)   # env gateway is optional: each order may carry its own model_gateway
 
 
+def test_generated_mode_uses_openrouter_when_that_is_the_only_base_url(tmp_path):
+    from harness.delivery.agents import OpenAIChatAgent
+    env = {"HARNESS_PRODUCT_MODE": "generated", "HARNESS_MODEL_STRONG": "provider/strong-model",
+           "HARNESS_MODEL_CHEAP": "provider/cheap-model", "HARNESS_MODEL_EXAMINER": "provider/examiner-model"}
+    k = build(cfg(tmp_path / "openrouter", openai_base_url="https://openrouter.ai/api/v1", model_api_key="k"), env=env)
+    pipe = k["pipeline"].__self__
+    try:
+        assert type(pipe.agent) is OpenAIChatAgent
+        assert pipe.agent.base_url == "https://openrouter.ai/api/v1"
+        assert pipe.models == {"strong": "provider/strong-model", "cheap": "provider/cheap-model"}
+        assert pipe.examiner.source.model == "provider/examiner-model"
+    finally:
+        k["deployer"].shutdown()
+    both = build(cfg(tmp_path / "anthropic", openai_base_url="https://openrouter.ai/api/v1", anthropic_base_url="https://anthropic.example", model_api_key="k"), env=env)
+    try:
+        assert type(both["pipeline"].__self__.agent) is OpenAIChatAgent
+    finally:
+        both["deployer"].shutdown()
+
+
 def test_generated_mode_wires_the_generic_pipeline(tmp_path):
     env = {"HARNESS_PRODUCT_MODE": "generated", "HARNESS_MODEL_STRONG": "m-strong", "HARNESS_MODEL_CHEAP": "m-cheap"}
     k = build(cfg(tmp_path, anthropic_base_url="http://gw", model_api_key="k"), env=env)

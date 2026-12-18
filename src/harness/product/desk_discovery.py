@@ -135,9 +135,21 @@ def _read_policy_pages(db: Db, world, order_id: str, rows: list):
         log.info("no policy pages: %s", type(e).__name__)  # no policy pages (or no access): the questions below still run
 
 
+MAX_PER_PERSONA = 24
+
+
+def _repeated(counts: dict, pid: str, ans: str | None) -> bool:
+    """True once this persona has given the same answer twice. Further questions will not add a requirement."""
+    key = (pid, _norm(ans or ""))
+    if not ans or not key[1]:
+        return False
+    counts[key] = counts.get(key, 0) + 1
+    return counts[key] >= 2
+
+
 def run(db: Db, world, order_id: str, kind: str, request_text: str, conv_dir: str | None = None, budget_s: float = 420.0,
-        max_questions: int = 70, sleep=time.sleep) -> list[str]:
-    """Returns approval-channel hints. Never raises."""
+        max_questions: int = 40, sleep=time.sleep) -> list[str]:
+    """Returns approval-channel hints. Never raises. Stops when the budget, the question cap, or repeated answers say there is nothing new to learn."""
     t0 = time.monotonic()
     rows: list = []
     try:
@@ -149,30 +161,54 @@ def run(db: Db, world, order_id: str, kind: str, request_text: str, conv_dir: st
         if kind != "change":
             _read_policy_pages(db, world, order_id, rows)
         asked_by: dict[str, set[str]] = {}
+        per_person: dict[str, int] = {}
+        repeats: dict = {}
+        stale: set[str] = set()
+        failures = 0
         n = 0
+
+        def ask(topic, person, q):
+            nonlocal n, failures
+            if per_person.get(person["id"], 0) >= MAX_PER_PERSONA or person["id"] in stale:
+                return None
+            if any(r[2] == person["id"] and _norm(r[3]) == _norm(q) for r in rows):
+                return None
+            ans, err = _ask_with_retry(world, order_id, person["id"], q, sleep=sleep)
+            rid = _log(db, order_id, topic, person["id"], q, ans, err)
+            rows.append((rid, topic, person["id"], q, ans))
+            seen.add(_norm(q)); n += 1
+            per_person[person["id"]] = per_person.get(person["id"], 0) + 1
+            if err:
+                failures += 1
+            elif topic != "persona_intro" and _repeated(repeats, person["id"], ans):
+                stale.add(person["id"])
+            return ans
+
         if kind != "change":
             for person in people:
                 for hq in (person.get("hints") or [])[:2]:
-                    if _norm(hq) in seen or time.monotonic() - t0 > budget_s:
-                        continue
-                    ans, err = _ask_with_retry(world, order_id, person["id"], hq, sleep=sleep)
-                    rid = _log(db, order_id, "persona_intro", person["id"], hq, ans, err)
-                    rows.append((rid, "persona_intro", person["id"], hq, ans)); seen.add(_norm(hq)); n += 1
+                    if n >= max_questions or time.monotonic() - t0 > budget_s or failures >= 3:
+                        break
+                    ask("persona_intro", person, hq)
         for topic, keywords, q in (CHANGE if kind == "change" else NEW_ORDER):
-            if n >= max_questions or time.monotonic() - t0 > budget_s or not people:
+            if n >= max_questions or time.monotonic() - t0 > budget_s or not people or failures >= 3:
+                break
+            if stale and stale.issuperset(p["id"] for p in people):
                 break
             if _norm(q) in seen:
                 continue
             if kind == "change":
                 q = f"{q} (Context: {request_text[:300]})"
-            ranked = rank_people(people, keywords, q, asked_by.get(topic, set()))
+            ranked = [p for p in rank_people(people, keywords, q, asked_by.get(topic, set())) if p["id"] not in stale]
             for k, person in enumerate(ranked[:3]):  # a deflection ("I can't confirm...", "ask me about...") moves to the next-best person
-                if k and time.monotonic() - t0 > budget_s:
+                if failures >= 3 or (k and time.monotonic() - t0 > budget_s):
                     break
+                if per_person.get(person["id"], 0) >= MAX_PER_PERSONA:
+                    continue
                 qq = q if k == 0 else q + " " * k  # distinct text per person (the log is unique on person+question)
-                ans, err = _ask_with_retry(world, order_id, person["id"], qq, sleep=sleep)
-                rid = _log(db, order_id, topic, person["id"], qq, ans, err)
-                rows.append((rid, topic, person["id"], qq, ans)); n += 1
+                ans = ask(topic, person, qq)
+                if ans is None and person["id"] in stale:
+                    continue
                 asked_by.setdefault(topic, set()).add(person["id"])
                 if useful(ans):
                     break

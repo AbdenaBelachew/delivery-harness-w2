@@ -3,8 +3,11 @@ Modes (HARNESS_PRODUCT_MODE; legacy HARNESS_PRODUCT is honoured):
   refund_desk (default) - built-in deterministic RefundDesk serves orders (the Halden Trail path).
   generated             - generic Pipeline: discovery -> mold -> model stages -> independent examiner -> ProcessDeployer.
 An unknown mode or missing configuration raises ConfigError at start-up; nothing is silently routed elsewhere.
-ASSUMED (unverified against Sim Hours): the model gateway speaks Anthropic /v1/messages at SIMHOURS_MODEL_ANTHROPIC_BASE_URL."""
+The environment fallback is OpenAI chat completions when SIMHOURS_MODEL_OPENAI_BASE_URL points at
+OpenRouter, even if an Anthropic URL is also set. Otherwise Anthropic is used when its URL is set,
+then any other OpenAI-compatible base URL. Neither wire format has been called live."""
 import os
+from urllib.parse import urlparse
 
 from harness.core.config import Config
 from harness.core.db import Db
@@ -31,18 +34,37 @@ def build_refund_desk(cfg: Config, db: Db, reg: Registry, env):
     return prod.run_order, prod
 
 
+def _model_id(env, name: str) -> str:
+    v = env.get(name)
+    if not isinstance(v, str) or not v.strip() or any(ch.isspace() for ch in v) or "://" in v:
+        raise ConfigError(f"{name} must be the configured model id")
+    return v.strip()
+
+
+def _openrouter(url: str) -> bool:
+    host = (urlparse(url).hostname or "").lower()
+    return host == "openrouter.ai" or host.endswith(".openrouter.ai")
+
+
 def build_generated(cfg: Config, db: Db, reg: Registry, env):
-    from harness.delivery.agents import ModelAgent
+    from harness.delivery.agents import ModelAgent, OpenAIChatAgent
     from harness.delivery.pipeline import Pipeline
     from harness.delivery.process_deployer import ProcessDeployer
     from harness.verification.independent_examiner import IndependentExaminer, ModelSpecSource
     from harness.world.client import world_factory
-    env_gw = bool(cfg.anthropic_base_url and cfg.model_api_key)       # optional fallback; an order's own model_gateway always wins
-    missing = [n for n, v in (("HARNESS_MODEL_STRONG", env.get("HARNESS_MODEL_STRONG")), ("HARNESS_MODEL_CHEAP", env.get("HARNESS_MODEL_CHEAP"))) if not v]
-    if missing:
-        raise ConfigError("generated mode needs: " + ", ".join(missing))   # model ids are never invented
-    strong, cheap = env["HARNESS_MODEL_STRONG"], env["HARNESS_MODEL_CHEAP"]
-    agent = ModelAgent(cfg.anthropic_base_url, cfg.model_api_key) if env_gw else None
+    # An order's own model_gateway always wins. An explicit OpenRouter base is not overridden by an Anthropic URL.
+    if cfg.openai_base_url and cfg.model_api_key and _openrouter(cfg.openai_base_url):
+        agent = OpenAIChatAgent(cfg.openai_base_url, cfg.model_api_key)
+    elif cfg.anthropic_base_url and cfg.model_api_key:
+        agent = ModelAgent(cfg.anthropic_base_url, cfg.model_api_key)
+    elif cfg.openai_base_url and cfg.model_api_key:
+        agent = OpenAIChatAgent(cfg.openai_base_url, cfg.model_api_key)
+    else:
+        agent = None
+    strong, cheap = _model_id(env, "HARNESS_MODEL_STRONG"), _model_id(env, "HARNESS_MODEL_CHEAP")
+    exam_id = env.get("HARNESS_MODEL_EXAMINER")
+    if exam_id:
+        _model_id(env, "HARNESS_MODEL_EXAMINER")
     from harness.delivery.agents import agent_from_gateway
     agent_for = lambda payload: agent_from_gateway(payload.get("model_gateway"), agent)   # noqa: E731 (per-order; no cross-order sharing)
     exam_model = env.get("HARNESS_MODEL_EXAMINER") or strong

@@ -144,3 +144,222 @@ def test_if_the_relay_refuses_an_unacked_reply_we_ack_then_reply(tmp_path):
         assert refused and "g1" in relay.acked
     finally:
         worker.stop()
+
+
+def _jsonrpc(message_id, data=None):
+    return httpx.Response(200, json={"jsonrpc": "2.0", "id": message_id, "result": {"structuredContent": data or {}, "content": []}})
+
+
+def _transport(on_tool):
+    def handle(req):
+        message = json.loads(req.content)
+        if message.get("method") == "initialize":
+            return httpx.Response(200, json={"jsonrpc": "2.0", "id": message["id"], "result": {}})
+        if "id" not in message:
+            return httpx.Response(202)
+        if message.get("method") == "tools/call":
+            return on_tool(message)
+        return _jsonrpc(message["id"])
+    return handle
+
+
+def _watch_close(monkeypatch):
+    closed = []
+    real = McpWorld.close
+
+    def close(self):
+        closed.append(self)
+        real(self)
+
+    monkeypatch.setattr(McpWorld, "close", close)
+    return closed
+
+
+def _relay(on_tool, *, call_tool=None, owned=False, **kwargs):
+    worlds, https = [], []
+    shared = None if owned else httpx.Client(transport=httpx.MockTransport(_transport(on_tool)))
+
+    def factory():
+        if owned:
+            world = McpWorld("https://relay.example/mcp", "swrelay.v1.secret", sleep=lambda s: None)
+            client = httpx.Client(transport=httpx.MockTransport(_transport(on_tool)))
+            world.http.close()
+            world.http = client
+            world._owns_client = True
+        else:
+            client = shared
+            world = McpWorld("https://relay.example/mcp", "swrelay.v1.secret", client=client, sleep=lambda s: None)
+        worlds.append(world)
+        https.append(client)
+        return world
+
+    worker = RelayWorker(
+        "https://relay.example/mcp", "swrelay.v1.secret", call_tool or (lambda *a: {"contract_version": "1"}),
+        lambda *a: {}, lambda: None, client_factory=factory, wait_s=0, sleep=lambda s: None, **kwargs,
+    )
+    return worker, worlds, https
+
+
+def _empty_inbox(polled=None):
+    def on_tool(message):
+        if message["params"]["name"] == "endpoint_inbox_next" and polled is not None:
+            polled.set()
+        return _jsonrpc(message["id"], {"item": None})
+    return on_tool
+
+
+def test_keepalive_thread_exits_when_the_worker_stops(monkeypatch):
+    closed = _watch_close(monkeypatch)
+    polled = threading.Event()
+    worker, worlds, _https = _relay(_empty_inbox(polled))
+    worker.start()
+    assert worker._keepalive is not None and worker._keepalive.is_alive()
+    assert polled.wait(2)
+    worker.stop()
+    assert not worker._keepalive.is_alive()
+    assert not any(thread.is_alive() for thread in worker.threads)
+    assert worlds and worlds[0] in closed
+    worker.stop()
+    assert len(closed) == len(worlds)
+
+
+def test_stop_leaves_an_injected_http_client_open_and_closes_an_owned_one(monkeypatch):
+    closed = _watch_close(monkeypatch)
+    polled = threading.Event()
+    injected, _worlds, https = _relay(_empty_inbox(polled), owned=False)
+    injected.start()
+    assert polled.wait(2)
+    injected.stop()
+    assert https[0] is not None and not https[0].is_closed
+    assert _worlds[0] in closed
+
+    polled2 = threading.Event()
+    owned, worlds, owned_http = _relay(_empty_inbox(polled2), owned=True)
+    owned.start()
+    assert polled2.wait(2)
+    owned.stop()
+    assert worlds[0] in closed and owned_http[0].is_closed
+
+
+def test_stop_closes_the_reply_client(monkeypatch):
+    closed = _watch_close(monkeypatch)
+    sent = threading.Event()
+
+    def on_tool(message):
+        name = message["params"]["name"]
+        if name == "endpoint_inbox_next":
+            if not sent.is_set():
+                sent.set()
+                return _jsonrpc(message["id"], {"item": {"message_id": "d1", "kind": "call", "tool": "deliver", "arguments": {}}})
+        return _jsonrpc(message["id"], {"item": None} if name == "endpoint_inbox_next" else {})
+
+    worker, _worlds, https = _relay(on_tool, call_tool=lambda *a: {"ok": True})
+    worker.start()
+    try:
+        deadline = time.time() + 2
+        while time.time() < deadline and worker._reply is None:
+            time.sleep(0.01)
+        reply = worker._reply
+        assert reply is not None
+    finally:
+        worker.stop()
+    assert reply in closed and not https[0].is_closed
+
+
+def test_stop_during_a_poll_closes_the_client_afterwards(monkeypatch):
+    closed = _watch_close(monkeypatch)
+    entered = threading.Event()
+
+    def on_tool(message):
+        if message["params"]["name"] == "endpoint_inbox_next":
+            entered.set()
+            assert not closed
+            worker.stop_ev.wait(3)
+        return _jsonrpc(message["id"], {"item": None})
+
+    worker, worlds, _https = _relay(on_tool)
+    worker.start()
+    assert entered.wait(2)
+    started = time.monotonic()
+    worker.stop()
+    assert time.monotonic() - started < 2
+    assert not worker.threads[0].is_alive()
+    assert worlds[0] in closed
+
+
+def test_stop_waits_for_the_message_being_processed(monkeypatch):
+    closed = _watch_close(monkeypatch)
+    working, release, replied = threading.Event(), threading.Event(), threading.Event()
+    sent = {"done": False}
+
+    def on_tool(message):
+        name = message["params"]["name"]
+        if name == "endpoint_inbox_next":
+            if not sent["done"]:
+                sent["done"] = True
+                return _jsonrpc(message["id"], {"item": {"message_id": "slow", "kind": "call", "tool": "deliver", "arguments": {}}})
+            worker.stop_ev.wait(3)
+            return _jsonrpc(message["id"], {"item": None})
+        if name == "endpoint_reply":
+            replied.set()
+        return _jsonrpc(message["id"], {})
+
+    def tool(name, args):
+        if name == "deliver":
+            working.set()
+            assert not closed
+            assert release.wait(3)
+            return {"ok": True}
+        return {"contract_version": "1"}
+
+    worker, worlds, _https = _relay(on_tool, call_tool=tool)
+    worker.start()
+    assert working.wait(2)
+    stopper = threading.Thread(target=worker.stop)
+    stopper.start()
+    assert worker.stop_ev.wait(2)
+    release.set()
+    stopper.join(5)
+    assert not stopper.is_alive()
+    assert replied.is_set()
+    assert worlds and all(world in closed for world in worlds)
+
+
+def test_a_poller_that_misses_the_deadline_keeps_its_client(monkeypatch):
+    closed = _watch_close(monkeypatch)
+    entered, release = threading.Event(), threading.Event()
+
+    def on_tool(message):
+        if message["params"]["name"] == "endpoint_inbox_next":
+            entered.set()
+            release.wait(3)
+        return _jsonrpc(message["id"], {"item": None})
+
+    worker, worlds, https = _relay(on_tool, owned=True)
+    worker._join_timeout = lambda: 0.2
+    worker.start()
+    try:
+        assert entered.wait(2)
+        worker.stop()
+        assert worker.threads[0].is_alive()
+        assert worlds[0] not in closed and not https[0].is_closed
+    finally:
+        release.set()
+        worker.threads[0].join(2)
+
+
+def test_partial_start_does_not_leave_relay_threads(monkeypatch):
+    real = threading.Thread.start
+
+    def start(thread):
+        if thread.name == "relay-poll-0":
+            raise RuntimeError("poller failed")
+        real(thread)
+
+    monkeypatch.setattr(threading.Thread, "start", start)
+    worker = RelayWorker("https://relay.example/mcp", "swrelay.v1.secret", lambda *a: {}, lambda *a: {}, lambda: None, wait_s=0, sleep=lambda s: None)
+    with pytest.raises(RuntimeError, match="poller failed"):
+        worker.start()
+    assert worker._keepalive is not None and not worker._keepalive.is_alive()
+    assert not any(thread.is_alive() and thread.name.startswith("relay-") for thread in threading.enumerate())
+    worker.stop()

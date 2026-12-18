@@ -34,7 +34,7 @@ def test_omitted_gateway_uses_environment_default_or_fails():
 
 
 @pytest.mark.parametrize("bad", ["str", {"base_url": "ftp://x", "api_key": "k"}, {"base_url": "http://x"}, {"api_key": "k"},
-                                 GW(protocol="openai_chat"), GW(expires_at="not-a-date"),
+                                 GW(protocol="no_such_protocol"), GW(expires_at="not-a-date"),
                                  GW(expires_at=(datetime.now(timezone.utc) - timedelta(minutes=1)).isoformat())])
 def test_invalid_gateway_rejected_without_leaking_key(bad):
     with pytest.raises(GatewayError) as e: agent_from_gateway(bad, FakeAgent())

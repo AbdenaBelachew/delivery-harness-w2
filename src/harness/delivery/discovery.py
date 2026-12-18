@@ -2,6 +2,7 @@
 topics are covered or the 60-question cap is hit, and builds a traceable mold (evidence = qa:<id>, or an explicit Default).
 Question templates, role keywords and defaults are ASSUMPTIONS; deterministic (no model) to keep cost at zero."""
 import json
+import random
 import re
 import time
 from pathlib import Path
@@ -72,14 +73,17 @@ def _pick_person(people: list[dict], keywords, asked: set[str]) -> dict:
 
 
 def _ask_with_retry(world, order_id, pid, q, retries=3, sleep=time.sleep):
+    """Bounded exponential backoff with jitter. The last error says the retry budget is exhausted."""
     err = None
     for i in range(retries):
         try:
             return world.ask(order_id, pid, q), None
-        except Exception as e:  # timeouts / 503: retry with backoff, then record the failure
-            err = f"{type(e).__name__}: {e}"
-            sleep(0.2 * 2 ** i)
-    return None, err
+        except Exception as e:  # timeouts / 503: retry, then record the failure. Do not loop past `retries`.
+            err = f"{type(e).__name__}: {str(e)[:200]}"
+            if i + 1 >= retries:
+                break
+            sleep(min(2.0, 0.2 * 2 ** i) * (0.5 + random.random()))
+    return None, f"retries exhausted after {retries}: {err}"
 
 
 def discover(db: Db, world, order_id: str, product_id: str, request_text: str, prior: Mold | None = None,

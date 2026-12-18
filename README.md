@@ -7,7 +7,7 @@ pip install -r requirements.txt
 $env:PYTHONPATH = "src"
 py -m uvicorn harness.api.main:app --host 0.0.0.0 --port 8080
 ```
-`HARNESS_PRODUCT_MODE=refund_desk` (default) serves Halden Trail. `generated` builds an unknown product and needs `HARNESS_MODEL_STRONG` and `HARNESS_MODEL_CHEAP`. The environment model fallback is Anthropic Messages at `SIMHOURS_MODEL_ANTHROPIC_BASE_URL`. The OpenAI base URL is not a supported protocol.
+`HARNESS_PRODUCT_MODE=refund_desk` (default) serves Halden Trail. `generated` builds an unknown product and needs `HARNESS_MODEL_STRONG` and `HARNESS_MODEL_CHEAP`. The environment fallback is Anthropic Messages when `SIMHOURS_MODEL_ANTHROPIC_BASE_URL` is set. Otherwise `SIMHOURS_MODEL_OPENAI_BASE_URL=https://openrouter.ai/api/v1` uses OpenAI-compatible chat completions. The API key stays in `SIMHOURS_MODEL_API_KEY` and is not written into the repo.
 
 ## Tests
 ```powershell

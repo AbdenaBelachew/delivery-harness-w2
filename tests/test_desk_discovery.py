@@ -21,7 +21,7 @@ class W:
         self.asked.append((pid, q))
         for k, v in self.answers.items():
             if k in q: return v
-        return "We follow the written policy for that and handle it case by case here."
+        return f"We follow the written policy for that and handle it case by case: {q[:60]}"
     def call_tool(self, name, a=None):
         if name == "policy_list": return {"pages": [{"id": "returns", "title": "Returns"}]}
         if name == "policy_read": return {"title": "Returns", "body": "Refund approvals are posted in #returns-approvals by the desk."}
@@ -64,7 +64,7 @@ class Four:
         self.asked.append((pid, q))
         if pid == "rosa" and "success" not in q.lower() and "come to your team" not in q.lower() and "channel" not in q.lower():
             return "I can’t confirm that. I want routine tickets closed without my team. Ask me about success or what comes to a person."
-        return f"{pid} here: the rule is thirty days from delivery, and I can give exact figures for that if you need them."
+        return f"{pid} here: the rule for this question is thirty days from delivery. {q[:40]}"
     def call_tool(self, name, a=None): raise KeyError(name)
 
 
@@ -87,6 +87,35 @@ def test_each_persona_is_first_asked_what_the_world_says_they_cover(tmp_path):
     for t, p in db.conn.execute("select topic,person_id from discovery_log where order_id='o1' order by id"): first_by_topic.setdefault(t, p)
     assert first_by_topic["approval_limit"] == "tomas"        # finance lead, not the operations head
     assert first_by_topic["late_returns"] == "ivy"            # support lead says late returns are theirs
+
+def test_a_repeated_answer_stops_the_persona(tmp_path):
+    class Same(W):
+        def ask(self, oid, pid, q):
+            self.asked.append((pid, q))
+            return "This is a quick check of your harness. Ask me anything."
+    db = mkdb(tmp_path, "o1"); w = Same()
+    dd.run(db, w, "o1", "new_product", "refunds", sleep=lambda s: None)
+    assert len(w.asked) <= 4
+    assert len({q for _, q in w.asked}) == len(w.asked)
+
+
+def test_persona_question_cap(tmp_path):
+    db = mkdb(tmp_path, "o1"); w = W()
+    dd.run(db, w, "o1", "new_product", "refunds", max_questions=3, sleep=lambda s: None)
+    assert len(w.asked) == 3
+
+
+def test_retry_exhaustion_is_recorded_and_stops(tmp_path):
+    class Down(W):
+        def ask(self, oid, pid, q):
+            self.asked.append((pid, q))
+            raise RuntimeError("down")
+    db = mkdb(tmp_path, "o1"); w = Down()
+    dd.run(db, w, "o1", "new_product", "refunds", sleep=lambda s: None)
+    errors = [r[0] for r in db.conn.execute("SELECT error FROM discovery_log WHERE order_id='o1' AND person_id!='policy' AND error IS NOT NULL")]
+    assert errors and all("retries exhausted" in e for e in errors)
+    assert 1 <= len(w.asked) <= 9
+
 
 def test_deflection_detector():
     assert not dd.useful("I can’t confirm the return window. Ask me about success.")

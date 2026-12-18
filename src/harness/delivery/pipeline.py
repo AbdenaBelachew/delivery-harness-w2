@@ -9,7 +9,7 @@ import time
 from dataclasses import dataclass, field
 from pathlib import Path
 
-from harness.delivery.agents import Agent, BadOutput, redact
+from harness.delivery.agents import NON_RETRYABLE, Agent, BadOutput, redact
 from harness.delivery.sandbox import IsolationUnavailable, Limits, has_tests, run_bounded, run_product_tests, scrubbed_env
 from harness.delivery.contract import PRODUCT_CONTRACT
 from harness.core.db import Db, utcnow
@@ -130,12 +130,15 @@ class Pipeline:
             t0 = time.monotonic()
             try:
                 res = self._agent(order_id).run(stage, model, payload)
-            except Exception as e:  # BadOutput, timeouts, 5xx
+            except Exception as e:  # BadOutput, timeouts, 5xx. Auth, credit, and model-id failures are not retried.
                 last = e
                 self._ledger(order_id, product_id, stage, run_id, agent=type(self._agent(order_id)).__name__, model=model, label=label,
-                             dur=int((time.monotonic() - t0) * 1000), outcome="error", retry=retry, error=redact(f"{type(e).__name__}: {e}"))
+                             dur=int((time.monotonic() - t0) * 1000), outcome="error", retry=retry, error=redact(f"{type(e).__name__}: {e}"),
+                             cost=0.0)
                 self._release(order_id, run_id, est)
-                self.sleep(0.2 * 2 ** retry)
+                if getattr(e, "category", "") in NON_RETRYABLE:
+                    break
+                self.sleep(min(2.0, 0.2 * 2 ** retry))
                 continue
             self._release(order_id, run_id, est)
             self._pend[(order_id, stage)] = (label, res, int((time.monotonic() - t0) * 1000), retry, model)
