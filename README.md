@@ -1,10 +1,19 @@
 # Verified Delivery Harness (TRP2 Week 2)
-Status: scaffold only. See docs/IMPLEMENTATION_STATUS.md.
+Python harness for Sim Hours Factory contract v1. What is verified against Sim Hours, and what is only locally tested, is in `docs/IMPLEMENTATION_STATUS.md`.
 
 ## Start
-`pip install -r requirements.txt && PYTHONPATH=src uvicorn harness.api.main:app --port 8080`
+```powershell
+pip install -r requirements.txt
+$env:PYTHONPATH = "src"
+py -m uvicorn harness.api.main:app --host 0.0.0.0 --port 8080
+```
+`HARNESS_PRODUCT_MODE=refund_desk` (default) serves Halden Trail. `generated` builds an unknown product and needs `HARNESS_MODEL_STRONG` and `HARNESS_MODEL_CHEAP`. The environment model fallback is Anthropic Messages at `SIMHOURS_MODEL_ANTHROPIC_BASE_URL`. The OpenAI base URL is not a supported protocol.
+
 ## Tests
-`PYTHONPATH=src pytest`
+```powershell
+$env:PYTHONPATH = "src"
+py -m pytest -q -p no:cacheprovider --basetemp=.pt_tmp
+```
 ## Config
 See `.env.example` (Sim Hours variables). Registered harnesses/models: TBD. Sim Hours registration: TBD (needs credentials).
 ## Credit / originality

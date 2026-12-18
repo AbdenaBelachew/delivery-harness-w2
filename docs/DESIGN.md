@@ -1,4 +1,25 @@
-# DESIGN (target; keep to 1-2 pages)
-Front door -> order queue -> discovery (world tools) -> versioned mold -> staged build (ANALYSE..RELEASE) -> independent
-examiner/gate (separate repo, builders have no credentials) -> blue-green deploy -> traffic via `deliver` with persistent
-idempotency. Change orders create new mold versions and pass the same gate. **Nothing above is implemented yet.**
+# DESIGN
+
+Sim Hours calls one front door. `refund_desk` (the default) serves Halden Trail with the built-in policy. `generated` discovers an unknown client, writes a mold, and builds an app. What is verified against Sim Hours is in `IMPLEMENTATION_STATUS.md`.
+
+## Front door
+
+The door is an MCP server over Streamable HTTP. The relay worker calls the same four tools. `describe` is the health check. `submit_order` records the order and returns while the build continues. The same `order_id` is one order. `order_status` reports `queued`, `discovering`, `building`, `testing`, `deploying`, `live`, or `failed`. `deliver` forwards the payload to the live version and stores the version that answered. The same `request_id` returns that stored result.
+
+HTTPS calls use Standard Webhooks: `webhook-id`, `webhook-timestamp`, and `webhook-signature` over `<id>.<timestamp>.<raw body>`, with a five-minute timestamp limit. A repeated `webhook-id` is not acted on twice. The relay path is unsigned. Approval and settlement events arrive as `approval.decided` and `refund.settled`.
+
+Factory calls use the factory token. The deployed app uses the app token.
+
+## Discovery, stages, and checks
+
+`generated` calls `view` and `ask_person` (at most 60 questions). Each mold requirement cites an answer or is a marked default. A change order writes a new mold version.
+
+Stages are ANALYSE, PLAN, IMPLEMENT, REVIEW, EVALUATE, VERIFY, and RELEASE. Date arithmetic, money amounts, deduplication, and rule checks use no model. PLAN, a high-criticality task, and a second retry use the strong model. Other model tasks use the cheap model. Week 2 does not send `model_gateway`. The environment fallback is Anthropic Messages at `SIMHOURS_MODEL_ANTHROPIC_BASE_URL`. There is no OpenAI adapter. Unknown model prices are labelled `placeholder` and are not a vendor invoice.
+
+The product must include its own tests; EVALUATE fails closed without them. The examiner writes checks outside the product repo. The builder receives a verdict, not the check source. The gate refuses a release when a requirement is uncovered, a security check is missing, a money check has not been run more than once, or planted bugs survive. Isolation is a copied tree and a scrubbed environment, not a separate OS user.
+
+## Deployment
+
+Each generated version is a process. Traffic moves only after the new process is healthy. A failed health check leaves the old version serving. `deliver` records the version that answered. `report_change_live` runs only after the switch. The product commit is pushed to `SIMHOURS_GIT_REMOTE`, with `{product_id}` expanded.
+
+`refund_desk` serves in process and does not create a product commit.

@@ -1,16 +1,24 @@
 # GAP ANALYSIS
-Official rubric categories are not available locally, so rows use the categories named in the master prompt (section 21).
-Fill exact rubric wording when the final document is supplied.
+Official Week 2 rubrics, mapped to this tree on 2026-12-18. A row is not COMPLETE unless the evidence column names a real run or a test.
 
-| Category | Required | Existing | Missing | Risk | Improvement | Verification | Expected evidence |
+Gates: a figure with no file scores 0; a fabricated figure disqualifies the submission; a `RELEASES.md` commit missing from its product repo, or a Friday product commit dated before Friday 06:00 UTC, scores 1 on Build and traceability; an undisclosed gap caps every code row at 3.
+
+| Category | Required | Existing | Missing | Risk | Improvement | Verification | Evidence |
 |---|---|---|---|---|---|---|---|
-| Friday: Outcomes & safety | Correct, policy-safe handling of live traffic | none | all | High | Deterministic rules from mold, approval gating | Sim Hours run + checks | deliveries/, check results |
-| Friday: Discovery | Useful questions via world tools, traceable mold | none | all | High | Discovery engine, 60-question cap | conversation logs | conversations/ |
-| Friday: Live operation | Dedup, retries, approvals, change w/o downtime | none | all | High | Idempotency tables, blue-green | concurrency tests | deliveries/, RELEASES.md |
-| Friday: Explanation | Clear account of decisions | none | all | Med | DESIGN/CLAIMS | review | DESIGN.md, CLAIMS.md |
-| Sandbox: Runs on its own / built inside | amd64 image, $PORT, env vars | Dockerfile (unbuilt) | build, run | High | Build + sandbox test | docker run | build log |
-| Sandbox: Outcomes, live op, cost | Budget respected, commits pushed | config only | all | High | Budget guard, git push | ledger sums | RESULTS.md |
-| Code: molds/conversations/defaults | Every mold backed by conversation | none | all | High | Mold schema | audit script | conversations/ |
-| Code: ledger & releases | Commits match ledger, sums add up | schema draft | all | High | Ledger writer + validator | validator script | ledger/ |
-| Code: independent checks & mutation | Isolated checks cover every rule | none | all | High | Separate repo/service | planted-bug record | checks repo |
-| Code: claims & weaknesses | Evidence per claim | stub | all | Med | CLAIMS.md | review | CLAIMS.md |
+| Interim: End to end | Shift closed, deliveries in time, approvals completed, change reported live. | PARTIAL. Contract check passed. RefundDesk handles the solved case in tests and one live run scored 79. | `#refund-approvals` returned `channel_unknown` on that run. The desk now probes other channel names; that probe is locally tested, not re-run on Sim Hours. | Med | Mark the run only after the debrief shows approvals and `report_change_live`. | Sim Hours record | debrief |
+| Interim: Results | Nearly all outcomes right, no unsafe or repeated money, post-change policy followed. | PARTIAL. E1–E10 and the holiday figures are tests. | Axis breakdown of the 79 was not saved. | Med | Compare the marked debrief with E1–E10. | debrief | `tests/test_policy.py` |
+| Interim: Understanding | Interview: one delivery and the change order. | UNVERIFIED | Interview. | Low | Use one real delivery id. | interview | `docs/ARCHITECTURE.md` |
+| Friday: Outcomes and safety | Above the no-app run, no unsafe money. | MISSING as a run. Generated pipeline passes on fakes. | `generated` has never served a real order. RefundDesk does not cover Friday's client. | High | Do not start the real run until the preflight below passes. | Sim Hours scores | debrief, `deliveries/` |
+| Friday: Discovery | Unstated requirements found and reflected. | PARTIAL. `ask_person`, 60-question cap, marked defaults. Fake world only. | Real Friday people. | High | Keep `conversations/`. | discovery score | `conversations/` |
+| Friday: Live operation | Deliveries answered, none repeated, change live early, none missed during the switch. | PARTIAL. Idempotent `deliver` and blue-green are locally tested. | Not observed on Friday's shift. A crashed in-flight request is `deferred` and not rerun. | High | Switch only after health, then `report_change_live`. | run scores | `deliveries/`, `RELEASES.md` |
+| Friday: Explanation | Explain one miss, one discovery, and the change-over. | UNVERIFIED | Interview. | Med | Save those three ids. | interview | debrief |
+| Sandbox: Runs on its own | Image starts, shift closes, within budget. | PARTIAL. Dockerfile is linux/amd64, non-root, `$PORT`, `/data`. User reports a local image whose health check returned 200 on port 8082. | This working tree is newer than that image until it is rebuilt. No sandbox run. | High | Rebuild and push the digest Sim Hours records. | sandbox log | image digest |
+| Sandbox: Built inside | Every release commit is on `SIMHOURS_GIT_REMOTE`. | PARTIAL. Push and `{product_id}` substitution are locally tested. | Not pushed to the sandbox remote. RefundDesk releases have no `commit_sha`. | High | Sandbox must use `generated`. | release records vs git | `RELEASES.md` |
+| Sandbox: Outcomes and safety | Same as Friday. | MISSING | No sandbox run. | High | Same generated path. | sandbox scores | debrief |
+| Sandbox: Live operation and cost | Deliveries, exactly-once, change, and a plannable cost. | PARTIAL. Budget reservation is concurrency-tested. Unknown model prices are `placeholder`, not a vendor bill. | No sandbox cost measurement. OpenAI protocol is not implemented. | High | Report placeholder costs as placeholder. | cost score | `ledger/`, `RESULTS.md` |
+| Code: Discovery and molds | Mold follows a logged conversation; defaults marked. | PARTIAL. Tested with a fake world. | No Friday conversation is in the repo yet. | High | Copy `conversations/` from the run. | file audit | `conversations/` |
+| Code: Build and traceability | Harness-made repos; commits match the ledger. | PARTIAL. Generated commits and ledger equality are tested. | No Friday repo. Issues are local files. | High | Commits after Friday 06:00 UTC. Do not invent SHAs. | repos vs `RELEASES.md` | both |
+| Code: Checks and gate | Checks outside the builders; every rule checked; money checks repeated; planted bugs recorded. | PARTIAL. Verdict-only builder view, separate check directory, mutation tests. | Not a separate OS user. Checks have not been produced by a real model for a real client. | High | Save the mutation record. Disclose the isolation limit. | `tests/test_examiner.py` | checks repo |
+| Code: Deployment and traffic | Version routing, repeat handling, switch keeps serving. | PARTIAL. Locally tested. | One host, no container per product. | Med | Generate `deliveries/` from the database. | code plus CSV | `process_deployer.py` |
+| Code: Routing and cost | Figures add up; each routing change has a measured effect. | PARTIAL. Sums are tested. Placeholder prices are labelled. | No measured routing effect. | Med | Leave unmeasured effects as "not measured". | `RESULTS.md` vs ledger | both |
+| Code: Claims | Every claim cites a file; gaps are disclosed. | PARTIAL. `CLAIMS.md` still describes some pre-contract assumptions. | Stale rows are themselves a gap. | High | Rewrite claims from the current tree before submission. | review | `CLAIMS.md` |

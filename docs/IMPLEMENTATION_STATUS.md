@@ -1,6 +1,6 @@
 # IMPLEMENTATION STATUS
 Labels: **VERIFIED** (observed against the real Sim Hours service) · **TESTED LOCALLY** (automated tests, fakes/mocks) · **IMPLEMENTED** (code exists, no meaningful test) · **ASSUMED** (shape guessed, isolated) · **MISSING**.
-Test suite: 253 passing (`PYTHONPATH=src py -m pytest -q -p no:cacheprovider --basetemp=.pt_tmp`).
+Test suite: 255 passing (`PYTHONPATH=src py -m pytest -q -p no:cacheprovider --basetemp=.pt_tmp`), re-run after the gateway and release-gate changes below.
 
 | Area | Status | Evidence / limits |
 |---|---|---|
@@ -11,7 +11,7 @@ Test suite: 253 passing (`PYTHONPATH=src py -m pytest -q -p no:cacheprovider --b
 | Product-mode composition (`refund_desk` default / `generated`) | TESTED LOCALLY | src/harness/compose.py, tests/test_compose.py. `generated` has never served a real order |
 | Generic Pipeline (discover→mold→model stages→examiner→release→deploy) | TESTED LOCALLY (fake agent/world) | tests/test_pipeline.py, test_examiner.py |
 | Per-order model gateway | TESTED LOCALLY, field names **ASSUMED** | `agent_from_gateway` accepts `{base_url, api_key, protocol=anthropic_messages, expires_at}`. No real order has ever carried a `model_gateway`; the official schema is unknown (only `{"type":"object"}`). Unsupported protocols are rejected, never guessed |
-| Model gateway wire protocol (`/v1/messages`) and prices | **ASSUMED** | placeholder pessimistic prices; unknown model price is estimated high, not zero |
+| Model gateway wire protocol (`/v1/messages`) and prices | **ASSUMED** protocol; prices marked | Anthropic Messages only. Unknown model ids are `cost_basis=placeholder` ($15/$75 per million), not a vendor price. `SIMHOURS_MODEL_OPENAI_BASE_URL` is stored and has no adapter. Redirects are not followed. |
 | Per-run budget with atomic reservation | TESTED LOCALLY | tests/test_gateway_budget.py |
 | Secret redaction in model errors / ledger / audit | TESTED LOCALLY | `agents.redact` |
 | World MCP client vs published tool schemas | VERIFIED names/schemas (fixture captured from real `tools/list`) + TESTED LOCALLY | tests/test_world_contract.py. Real tool names: view, ask_person, mark_build_complete, report_change_live, practice_reset, policy_*, helpdesk_*, payments_*, teamchat_*. `world_brief`/`world_ask`/`world_clock` do NOT exist; virtual time arrives as `virtual_now` in the order |
