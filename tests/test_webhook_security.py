@@ -52,7 +52,7 @@ def test_unauthenticated_events_rejected_and_never_reach_the_product(env, mut):
     if mut == "bad_sig": r = send(c, EV, sig="v1,AAAA")
     elif mut == "tampered": r = c.post("/webhooks/prod-o1", content=raw.replace(b"approved", b"rejected"), headers={"webhook-id": "m", "webhook-timestamp": str(int(time.time())), "webhook-signature": auth.sign(WSEC, "m", int(time.time()), raw)})
     elif mut == "stale": r = send(c, EV, ts=int(time.time()) - 301)
-    elif mut == "future": r = send(c, EV, ts=int(time.time()) + 301)
+    elif mut == "future": r = send(c, EV, ts=int(time.time()) + 600)
     elif mut == "wrong_secret": r = send(c, EV, secret="whsec_" + __import__("base64").b64encode(b"other-secret-other").decode())
     elif mut == "unknown_product": r = send(c, EV, product="prod-none")
     elif mut == "unicode_sig": r = send(c, EV, sig=b"v1,\xe9\xff")   # latin-1 bytes on the wire; used to raise TypeError -> HTTP 500

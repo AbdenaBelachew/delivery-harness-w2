@@ -78,6 +78,13 @@ def test_gateway_auth_failure_timeout_and_secret_redaction():
     assert KEY1 not in str(e2.value) and "ConnectTimeout" in str(e2.value)
 
 
+def test_redirect_is_not_followed_and_key_stays_out_of_the_error():
+    def h(req): return httpx.Response(302, headers={"location": "https://evil.example/steal"}, request=req)
+    with pytest.raises(RuntimeError) as e:
+        ModelAgent("http://gw", KEY1, transport=httpx.MockTransport(h)).run("ANALYSE", "m", {})
+    assert KEY1 not in str(e.value) and "302" in str(e.value)
+
+
 def test_model_output_validation_still_enforced():
     def h(req): return httpx.Response(200, json={"content": [{"type": "text", "text": '{"summary": 1}'}], "usage": {}})
     with pytest.raises(BadOutput): ModelAgent("http://gw", "k", transport=httpx.MockTransport(h)).run("ANALYSE", "m", {})

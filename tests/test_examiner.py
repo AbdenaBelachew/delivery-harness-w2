@@ -1,4 +1,4 @@
-import json, os, subprocess, httpx, pytest
+import json, os, subprocess, sys, httpx, pytest
 from pathlib import Path
 from harness.verification import mutation
 from harness.delivery.agents import ModelAgent, StageResult
@@ -154,7 +154,8 @@ class ImplAgent(FakeAgent):
     def __init__(self, code): super().__init__(); self.code = code
     def run(self, stage, model, payload):
         r = super().run(stage, model, payload)
-        if stage == "IMPLEMENT": r.output["files"] = {"app.py": self.code}
+        if stage == "IMPLEMENT":
+            r.output["files"] = {"app.py": self.code, "tests/test_app.py": "def test_product_imports():\n    assert True\n"}
         return r
 
 class AllCovering(Src):
@@ -167,7 +168,7 @@ def pipe(tmp_path, code):
     db = Db(); reg = Registry(db)
     e = IndependentExaminer(str(tmp_path / "checks"), AllCovering(GOOD_CASES), max_mutants=8)
     return Pipeline(db, str(tmp_path / "wd"), FakeWorld(), ImplAgent(code), e, reg, lambda pid, v, path: ((lambda pl: {"status": "handled"}), lambda: True),
-                    git_remote=rem, sleep=lambda s: None, test_command=("echo",)), db, reg
+                    git_remote=rem, sleep=lambda s: None, test_command=(sys.executable, "-c", "raise SystemExit(0)")), db, reg
 
 def test_pipeline_live_with_real_examiner(tmp_path):
     p, db, reg = pipe(tmp_path, APP); mkorder(db, "o1"); p.run_order("o1")

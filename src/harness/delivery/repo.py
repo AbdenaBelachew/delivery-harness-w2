@@ -32,13 +32,28 @@ class ProductRepo:
     def write_files(self, files: dict[str, str]):
         root = self.path.resolve()
         for rel, content in files.items():
-            dest = (root / rel).resolve()
-            if not str(dest).startswith(str(root) + "\\") and not str(dest).startswith(str(root) + "/"):
+            if not isinstance(rel, str) or not isinstance(content, str):
+                raise RepoError("files must be a map of path to text")
+            parts = Path(rel).parts
+            if not rel or Path(rel).is_absolute() or ".." in parts or any(p in RESERVED for p in parts):
                 raise RepoError(f"path escapes repo: {rel}")
-            if any(part in RESERVED for part in dest.relative_to(root).parts):
-                raise RepoError(f"reserved path: {rel}")
+            self._check_dependency(rel, content)
+            dest = (root / rel).resolve()
+            if dest == root or not dest.is_relative_to(root):
+                raise RepoError(f"path escapes repo: {rel}")
             dest.parent.mkdir(parents=True, exist_ok=True)
             dest.write_text(content, encoding="utf-8")
+
+    @staticmethod
+    def _check_dependency(rel: str, content: str):
+        if Path(rel).name != "requirements.txt":
+            return
+        for line in content.splitlines():
+            s = line.strip()
+            if not s or s.startswith("#"):
+                continue
+            if s.startswith("-") or "://" in s or s.startswith("git+"):
+                raise RepoError("requirements.txt may only name packages, not URLs or installer options")
 
     def create_issue(self, title: str, body: str = "") -> int:
         d = self.path / "issues"

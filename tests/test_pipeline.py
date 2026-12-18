@@ -1,4 +1,4 @@
-import json, subprocess, httpx, pytest
+import json, subprocess, sys, httpx, pytest
 from harness.core.db import Db
 from harness.delivery.discovery import discover, MAX_QUESTIONS, TOPICS
 from harness.delivery.mold import Mold
@@ -78,6 +78,7 @@ def test_repo_commit_trailers_and_path_safety(tmp_path):
     assert sha == r.head() and "Product-Id: P" in msg and "Issue: #1" in msg and "SimHours-Run: run-9" in msg and "Stage: IMPLEMENT" in msg
     with pytest.raises(RepoError): r.write_files({"../evil": "x"})
     with pytest.raises(RepoError): r.write_files({".git/config": "x"})
+    with pytest.raises(RepoError): r.write_files({"requirements.txt": "pkg @ git+https://example.invalid/pkg.git"})
     assert r.push()[0] is False
 
 def test_model_agent_gateway_parsing_cost_and_bad_output():
@@ -85,7 +86,10 @@ def test_model_agent_gateway_parsing_cost_and_bad_output():
         assert req.url.path == "/v1/messages" and req.headers["x-api-key"] == "k"
         return httpx.Response(200, json={"content": [{"type": "text", "text": 'ok {"summary":"s","components":[]}'}], "usage": {"input_tokens": 1000, "output_tokens": 500}})
     a = ModelAgent("http://gw", "k", transport=httpx.MockTransport(h))
-    r = a.run("ANALYSE", "m", {"x": 1}); assert r.tokens_in == 1000 and abs(r.cost_usd - (1000 * 15 + 500 * 75) / 1e6) < 1e-12
+    r = a.run("ANALYSE", "m", {"x": 1}); assert r.tokens_in == 1000 and r.cost_basis == "placeholder"
+    assert abs(r.cost_usd - (1000 * 15 + 500 * 75) / 1e6) < 1e-12
+    known = ModelAgent("http://gw", "k", prices={"default": (15.0, 75.0), "m": (1.0, 2.0)}, transport=httpx.MockTransport(h))
+    assert known.run("ANALYSE", "m", {}).cost_basis == "table"
     bad = ModelAgent("http://gw", "k", transport=httpx.MockTransport(lambda q: httpx.Response(200, json={"content": [{"type": "text", "text": '{"nope":1}'}], "usage": {}})))
     with pytest.raises(BadOutput): bad.run("ANALYSE", "m", {})
 
@@ -114,7 +118,8 @@ class FakeAgent:
     def run(self, stage, model, payload):
         self.calls.append((stage, model, json.dumps(payload)))
         out = {"ANALYSE": {"summary": "s", "components": ["api"]}, "PLAN": {"tasks": [{"title": "t1", "description": "d"}]},
-               "IMPLEMENT": {"files": {"app.py": "print('hi')\n"}}, "REVIEW": {"approved": self.approve, "issues": ["fix"]}}[stage]
+               "IMPLEMENT": {"files": {"app.py": "def answer():\n    return 1\n", "tests/test_app.py": "def test_answer():\n    assert True\n"}},
+               "REVIEW": {"approved": self.approve, "issues": ["fix"]}}[stage]
         return StageResult(out, 100, 50, self.cost, model)
 
 class FakeExaminer:
@@ -131,7 +136,7 @@ def mkpipe(tmp_path, db=None, agent=None, examiner=None, world=None, remote=True
         rem = str(tmp_path / "remote.git"); subprocess.run(["git", "init", "-q", "--bare", rem], check=True)
     dep = (lambda pid, v, path: ((lambda pl: {"status": "handled", "body": v}), lambda: True)) if deployer == "ok" else None
     p = Pipeline(db, str(tmp_path / "wd"), world or FakeWorld(), agent or FakeAgent(), examiner or FakeExaminer(), reg, dep,
-                 git_remote=rem, budget_usd=budget, sleep=lambda s: None, test_command=("echo",))
+                 git_remote=rem, budget_usd=budget, sleep=lambda s: None, test_command=(sys.executable, "-c", "raise SystemExit(0)"))
     return p, db, reg
 
 def state(db, oid): return db.conn.execute("SELECT state FROM orders WHERE order_id=?", (oid,)).fetchone()[0]
@@ -150,6 +155,20 @@ def test_happy_path_new_order(tmp_path):
     total = db.conn.execute("SELECT SUM(cost_usd) FROM stage_ledger").fetchone()[0]
     assert abs(total - 0.04) < 1e-9
     assert (tmp_path / "wd" / "conversations" / "o1.json").exists()
+
+def test_product_without_tests_is_not_released(tmp_path):
+    class Bare(FakeAgent):
+        def run(self, stage, model, payload):
+            res = super().run(stage, model, payload)
+            if stage == "IMPLEMENT":
+                res.output = {"files": {"app.py": "x = 1\n"}}
+            return res
+    p, db, reg = mkpipe(tmp_path, agent=Bare()); mkorder(db, "o1")
+    p.run_order("o1")
+    assert state(db, "o1") == "failed" and reg.active("prod-o1") is None
+    note = db.conn.execute("SELECT error FROM stage_ledger WHERE stage='EVALUATE'").fetchone()[0]
+    assert "no tests" in note
+
 
 def test_order_not_processed_twice(tmp_path):
     ag = FakeAgent(); p, db, _ = mkpipe(tmp_path, agent=ag); mkorder(db, "o1")

@@ -1,4 +1,4 @@
-import hashlib, hmac, json, os, subprocess, threading, time, httpx, pytest
+import hashlib, hmac, json, os, subprocess, sys, threading, time, httpx, pytest
 from fastapi.testclient import TestClient
 from harness.core.config import Config
 from harness.core.db import Db
@@ -119,7 +119,7 @@ def test_pipeline_deploys_real_processes_and_change_order_switches(tmp_path):
     db = Db(); reg = Registry(db); dep = ProcessDeployer(str(tmp_path / "wd"), drain_seconds=2)
     ag = ImplAgent(APP)
     e = IndependentExaminer(str(tmp_path / "checks"), AllCovering(GOOD_CASES), max_mutants=6)
-    p = Pipeline(db, str(tmp_path / "wd"), FakeWorld(), ag, e, reg, dep, git_remote=rem, sleep=lambda s: None, test_command=("echo",))
+    p = Pipeline(db, str(tmp_path / "wd"), FakeWorld(), ag, e, reg, dep, git_remote=rem, sleep=lambda s: None, test_command=(sys.executable, "-c", "raise SystemExit(0)"))
     try:
         mkorder(db, "o1"); p.run_order("o1")
         assert state(db, "o1") == "live"
@@ -140,7 +140,7 @@ def test_change_violating_regression_is_blocked_and_old_keeps_serving(tmp_path):
     rem = str(tmp_path / "remote.git"); subprocess.run(["git", "init", "-q", "--bare", rem], check=True)
     db = Db(); reg = Registry(db); dep = ProcessDeployer(str(tmp_path / "wd"))
     ag = ImplAgent(APP); e = IndependentExaminer(str(tmp_path / "checks"), AllCovering(GOOD_CASES), mutation=False)
-    p = Pipeline(db, str(tmp_path / "wd"), FakeWorld(), ag, e, reg, dep, git_remote=rem, sleep=lambda s: None, test_command=("echo",))
+    p = Pipeline(db, str(tmp_path / "wd"), FakeWorld(), ag, e, reg, dep, git_remote=rem, sleep=lambda s: None, test_command=(sys.executable, "-c", "raise SystemExit(0)"))
     try:
         mkorder(db, "o1"); p.run_order("o1")
         ag.code = APP.replace("days > 30", "days > 45")
@@ -154,7 +154,7 @@ def test_failed_deploy_keeps_old_version_serving(tmp_path):
     rem = str(tmp_path / "remote.git"); subprocess.run(["git", "init", "-q", "--bare", rem], check=True)
     db = Db(); reg = Registry(db); dep = ProcessDeployer(str(tmp_path / "wd"))
     ag = ImplAgent(APP); e = IndependentExaminer(str(tmp_path / "checks"), AllCovering(GOOD_CASES), mutation=False)
-    p = Pipeline(db, str(tmp_path / "wd"), FakeWorld(), ag, e, reg, dep, git_remote=rem, sleep=lambda s: None, test_command=("echo",))
+    p = Pipeline(db, str(tmp_path / "wd"), FakeWorld(), ag, e, reg, dep, git_remote=rem, sleep=lambda s: None, test_command=(sys.executable, "-c", "raise SystemExit(0)"))
     try:
         mkorder(db, "o1"); p.run_order("o1")
         p.deployer = lambda *a: (_ for _ in ()).throw(DeployError("cannot start"))

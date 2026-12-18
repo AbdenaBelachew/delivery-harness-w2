@@ -106,7 +106,7 @@ class Pipeline:
                 self._reserved[k] = max(0.0, self._reserved.get(k, 0.0) - est)
 
     def _ledger(self, order_id, product_id, stage, run_id, *, agent, model="", label="", tin=0, tout=0, cost=0.0, dur=0, outcome, sha=None,
-                retry=0, error=None, inref=None, outref=None):
+                retry=0, error=None, inref=None, outref=None, cost_basis="recorded"):
         with self.db.lock:
             self.db.conn.execute(
                 "INSERT INTO stage_ledger (product_id,stage,agent,model,tokens_in,tokens_out,cost_usd,duration_ms,outcome,commit_sha,retry_count,"
@@ -115,8 +115,8 @@ class Pipeline:
         Path(self.workdir, "ledger").mkdir(parents=True, exist_ok=True)
         with open(Path(self.workdir, "ledger", f"{product_id}.jsonl"), "a") as f:
             f.write(json.dumps({"stage": stage, "agent": agent, "model": model, "tokens_in": tin, "tokens_out": tout, "cost_usd": cost,
-                                "duration_ms": dur, "outcome": outcome, "commit_sha": sha, "retry": retry, "run_id": run_id,
-                                "order_id": order_id, "error": error}) + "\n")
+                                "cost_basis": cost_basis, "duration_ms": dur, "outcome": outcome, "commit_sha": sha, "retry": retry,
+                                "run_id": run_id, "order_id": order_id, "error": error}) + "\n")
 
     def _model_stage(self, order_id, product_id, stage, run_id, payload, criticality="low"):
         """Route, budget-check, call the agent with bounded retries on bad output / transient errors, ledger every attempt."""
@@ -143,14 +143,15 @@ class Pipeline:
     def _record_model(self, order_id, product_id, stage, run_id, outcome, sha=None):
         label, res, dur, retry, model = self._pend.pop((order_id, stage))
         self._ledger(order_id, product_id, stage, run_id, agent=type(self._agent(order_id)).__name__, model=model, label=label, tin=res.tokens_in,
-                     tout=res.tokens_out, cost=res.cost_usd, dur=dur, outcome=outcome, sha=sha, retry=retry)
+                     tout=res.tokens_out, cost=res.cost_usd, dur=dur, outcome=outcome, sha=sha, retry=retry,
+                     cost_basis=getattr(res, "cost_basis", "recorded"))
         if self.budget_usd > 0 and self.spent(order_id, run_id) > self.budget_usd:
             raise BudgetExceeded(f"budget exceeded after {stage}: {self.spent(order_id, run_id):.4f} > {self.budget_usd}")
 
     def _evaluate(self, repo: ProductRepo) -> tuple[bool, str]:
-        """Builder-visible tests (the product's own). Skipped (passes) if it ships none."""
-        if not any(repo.path.glob("tests/**/*.py")) and not any(repo.path.glob("test_*.py")):
-            return True, "no product tests"
+        """The product's own tests. A product with none is not releasable."""
+        if not any(p.name.startswith("test_") and p.suffix == ".py" and ".git" not in p.parts for p in repo.path.rglob("*.py")):
+            return False, "product shipped no tests"
         r = subprocess.run(self.test_command, cwd=repo.path, capture_output=True, text=True, timeout=300)
         return r.returncode == 0, (r.stdout + r.stderr)[-500:]
 

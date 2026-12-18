@@ -118,7 +118,9 @@ def results_md(db: Db, workdir: str, issues: list[str]) -> str:
     deliveries = _q(db, "SELECT COUNT(DISTINCT request_id) FROM delivery_events")[0][0]
     events = _q(db, "SELECT COUNT(*) FROM delivery_events")[0][0]
     out = [f"# RESULTS\n\n_Generated from stage_ledger, orders, delivery_events and routing_changes at {datetime.now(timezone.utc).isoformat(timespec='seconds')}. "
-           "All figures are sums/averages of recorded rows; nothing is estimated._\n",
+           "Figures are sums of recorded rows. A row whose cost_basis is `placeholder` uses the harness price table for an unknown model "
+           f"(default {15.0:g}/{75.0:g} USD per million input/output tokens) and is not a vendor invoice. "
+           "A row whose cost_basis is `table` used a price configured for that model id. Token counts come from the provider response when it sent them._\n",
            "## Totals\n", _table(["Metric", "Value"], [
                ["Total model cost (USD)", f"{tot_cost:.6f}"], ["Total recorded stage time (s)", f"{tot_ms / 1000:.1f}"],
                ["Orders (live / failed / total)", f"{n_live} / {n_failed} / {n_orders}"], ["Cost of orders that failed (USD)", f"{failed_cost:.6f}"],
