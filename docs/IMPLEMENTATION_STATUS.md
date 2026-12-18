@@ -1,6 +1,6 @@
 # IMPLEMENTATION STATUS
 Labels: **VERIFIED** (observed against the real Sim Hours service) · **TESTED LOCALLY** (automated tests, fakes/mocks) · **IMPLEMENTED** (code exists, no meaningful test) · **ASSUMED** (shape guessed, isolated) · **MISSING**.
-Test suite: 255 passing (`PYTHONPATH=src py -m pytest -q -p no:cacheprovider --basetemp=.pt_tmp`), re-run after the gateway and release-gate changes below.
+Test suite: 279 passing in 155.55s (`$env:PYTHONPATH="src"; py -m pytest -q -p no:cacheprovider --basetemp=.pt_suite`), re-run on 2026-12-18 after the execution-boundary changes. One Starlette deprecation warning. Exit code 0. `.pt_tmp` could not be removed (access denied), so this run used `.pt_suite`.
 
 | Area | Status | Evidence / limits |
 |---|---|---|
@@ -16,8 +16,9 @@ Test suite: 255 passing (`PYTHONPATH=src py -m pytest -q -p no:cacheprovider --b
 | Secret redaction in model errors / ledger / audit | TESTED LOCALLY | `agents.redact` |
 | World MCP client vs published tool schemas | VERIFIED names/schemas (fixture captured from real `tools/list`) + TESTED LOCALLY | tests/test_world_contract.py. Real tool names: view, ask_person, mark_build_complete, report_change_live, practice_reset, policy_*, helpdesk_*, payments_*, teamchat_*. `world_brief`/`world_ask`/`world_clock` do NOT exist; virtual time arrives as `virtual_now` in the order |
 | Factory vs app token separation | TESTED LOCALLY | `app_world` requires `app_token` (no fallback); `factory_world` uses only the factory token |
-| Independent examiner, mutation engine, release gate | TESTED LOCALLY | product contract (`app.py: handle`) is our own invention; real-model check quality untested |
-| Blue-green ProcessDeployer, rollback, restart recovery | TESTED LOCALLY | process-level only: **not an OS sandbox** (see SECURITY.md) |
+| Independent examiner, mutation engine, release gate | TESTED LOCALLY | product contract (`app.py: handle`) is our own invention; real-model check quality untested. The runner's audit hook is not an OS jail (see the boundary row) |
+| Generated-code execution boundary | TESTED LOCALLY for the hook, the allowlist, and the Windows job object. POSIX rlimits **IMPLEMENTED, not run on this host**. Separate user, mount namespace, network namespace **BLOCKED** | `src/harness/delivery/sandbox.py`, `tests/test_execution_boundary.py`. A separate process is not isolation. `HARNESS_REQUIRE_OS_ISOLATION=1` fails closed when the OS control is unavailable |
+| Blue-green ProcessDeployer, rollback, restart recovery | TESTED LOCALLY | job object (memory, process count, CPU rate, kill on handle close) on this Windows host; 1_000_000 byte body cap; client timeout kills the process; snapshot not writable by the product. Network stays open for the product. Not a per-product container |
 | Git push per product | TESTED LOCALLY | one remote cannot hold several products' `main`; use a `{product_id}` placeholder in SIMHOURS_GIT_REMOTE for one repo per product |
 | Docker image | **MISSING / UNVERIFIED** | never built. Docker Hub returns 429; the public.ecr.aws mirror pulls the base image (`--build-arg BASE=public.ecr.aws/docker/library/python:3.12-slim`) but `apt-get install git` was too slow to finish |
 | Sandbox run, Friday unknown-client run | MISSING | not executed |

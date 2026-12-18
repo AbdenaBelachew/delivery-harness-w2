@@ -193,12 +193,12 @@ def test_product_process_never_holds_the_expectations(tmp_path):
     from harness.verification import independent_examiner as ie
     from harness.verification.independent_examiner import run_suite
     seen = {}
-    real = subprocess.run
+    real = ie.run_bounded
     def spyrun(*a, **k):
         seen["input"] = k.get("input"); return real(*a, **k)
-    ie.subprocess.run = spyrun
+    ie.run_bounded = spyrun
     try: run_suite(str(tmp_path / "prod"), e.cases_for(MOLD), 30)
-    finally: ie.subprocess.run = real
+    finally: ie.run_bounded = real
     assert canary not in seen["input"] and "expect" not in seen["input"]       # what the product process receives
 
 

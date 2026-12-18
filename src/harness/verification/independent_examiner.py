@@ -1,7 +1,8 @@
 """The independent examiner. Lives outside the builders' reach: its own check store (separate git repo, path never given to
-builders), a sandboxed runner (scrubbed env, throw-away copy of the product, fresh state per run) and an AST mutation engine.
+builders), a runner with an allowlisted environment, a throw-away copy, a Python audit hook, and an AST mutation engine.
 Checks are DATA (declarative cases), generated from the mold by a spec source (model-assisted) plus deterministic generic checks.
-ASSUMPTIONS: product contract in contract.py; thresholds below. Isolation is path/credential separation, not an OS sandbox."""
+ASSUMPTIONS: product contract in contract.py; thresholds below. The runner is not a separate OS user, mount, or network namespace.
+See harness.delivery.sandbox.GUARANTEES."""
 import json
 import os
 import random
@@ -15,6 +16,7 @@ from pathlib import Path
 from harness.verification import mutation
 from harness.delivery.agents import ModelAgent
 from harness.delivery.contract import PRODUCT_CONTRACT
+from harness.delivery.sandbox import AUDIT_HOOK, IsolationUnavailable, Limits, child_env, python_read_roots, run_bounded
 from harness.verification.examiner import CheckResult, assert_isolated
 from harness.delivery.mold import Mold
 from harness.delivery.repo import ProductRepo
@@ -22,19 +24,24 @@ from harness.delivery.repo import ProductRepo
 CATEGORIES = {"functional", "security", "money", "boundary", "negative", "duplicate", "regression", "integration"}
 EXPECT_KEYS = {"status", "status_in", "body", "body_absent", "identical_to_step"}
 STATUSES = ["handled", "deferred", "rejected"]
-SAFE_ENV = ("PATH", "SYSTEMROOT", "TEMP", "TMP", "LANG", "HOME", "USERPROFILE")  # nothing else (no secrets) reaches product code
+SAFE_ENV = ("PATH", "SYSTEMROOT", "WINDIR", "PATHEXT", "COMSPEC", "TEMP", "TMP", "LANG")  # nothing else (no secrets) reaches product code
 
-RUNNER = r'''
-import sys, json, os, importlib, tempfile
+RUNNER = AUDIT_HOOK + r'''
+import sys, json, os, importlib
+sys.dont_write_bytecode = True
+install_audit_hook()
 
 def main():
     # Only payloads reach this process (product code runs inside it): expectations, categories and requirement ids stay with the examiner.
-    spec = json.load(sys.stdin); sys.path.insert(0, spec["repo"]); out = []
+    spec = json.load(sys.stdin); sys.path.insert(0, spec["repo"]); out = []; n = 0
+    base = os.environ["PRODUCT_STATE_DIR"]
     for case in spec["cases"]:
         runs = []
         for _ in range(case["runs"]):
             for m in [m for m in sys.modules if m == "app" or m.startswith("app.")]: del sys.modules[m]
-            os.environ["PRODUCT_STATE_DIR"] = tempfile.mkdtemp(); replies = []
+            n += 1
+            state = os.path.join(base, str(n)); os.mkdir(state); os.environ["PRODUCT_STATE_DIR"] = state
+            replies = []
             try:
                 app = importlib.import_module("app")
                 for st in case["steps"]:
@@ -170,18 +177,27 @@ class CheckStore:
 
 
 def _clean_env() -> dict:
-    return {k: os.environ[k] for k in SAFE_ENV if k in os.environ}
+    from harness.delivery.sandbox import scrubbed_env
+    return scrubbed_env()
 
 
 def run_suite(dirpath: str, cases: list[dict], timeout: float, python=sys.executable) -> dict[str, tuple[bool, str, int]]:
-    """Run all cases against the product in `dirpath` in ONE sandboxed subprocess. Returns id -> (passed, message, runs)."""
+    """Run cases against the product in one child. Payloads only. Not an OS user, mount, or network namespace."""
     fail = lambda msg: {c["id"]: (False, msg, 0) for c in cases}
+    root = Path(dirpath).resolve()
+    state = root / ".sandbox-state"
+    tmp = state / "tmp"
+    state.mkdir(exist_ok=True)
+    tmp.mkdir(exist_ok=True)
+    env = child_env(read=[root, *python_read_roots()], write=[state], network=False, temp=tmp, state_dir=state)
     try:
         slim = [{"id": c["id"], "runs": c["runs"], "steps": [{"payload": st["payload"]} for st in c["steps"]]} for c in cases]
-        p = subprocess.run([python, "-I", "-c", RUNNER], input=json.dumps({"repo": dirpath, "cases": slim}), cwd=dirpath,
-                           capture_output=True, text=True, timeout=timeout, env=_clean_env())
+        p = run_bounded([python, "-I", "-c", RUNNER], cwd=str(root), env=env, input=json.dumps({"repo": str(root), "cases": slim}),
+                        timeout=timeout, limits=Limits(max_processes=1, memory_bytes=1024 ** 3, cpu_percent=50))
     except subprocess.TimeoutExpired:
         return fail("timeout")
+    except IsolationUnavailable as e:
+        return fail(str(e))
     if "@@RESULT@@" not in p.stdout:
         return fail(f"runner failed: {p.stderr.strip()[-200:]}")
     try:

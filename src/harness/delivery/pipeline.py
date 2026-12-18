@@ -10,6 +10,7 @@ from dataclasses import dataclass, field
 from pathlib import Path
 
 from harness.delivery.agents import Agent, BadOutput, redact
+from harness.delivery.sandbox import IsolationUnavailable, Limits, has_tests, run_bounded, run_product_tests, scrubbed_env
 from harness.delivery.contract import PRODUCT_CONTRACT
 from harness.core.db import Db, utcnow
 from harness.delivery.discovery import discover
@@ -45,6 +46,7 @@ class Pipeline:
     max_attempts: int = 3
     max_stage_retries: int = 2
     test_command: tuple[str, ...] = (sys.executable, "-m", "pytest", "-q")
+    test_timeout: float = 120.0
     sleep: object = time.sleep
     world_factory: object = None               # payload -> World (per-order world credentials from submit_order)
     public_url: str = ""                       # externally reachable base URL of the front door (for release webhook_url)
@@ -149,11 +151,25 @@ class Pipeline:
             raise BudgetExceeded(f"budget exceeded after {stage}: {self.spent(order_id, run_id):.4f} > {self.budget_usd}")
 
     def _evaluate(self, repo: ProductRepo) -> tuple[bool, str]:
-        """The product's own tests. A product with none is not releasable."""
-        if not any(p.name.startswith("test_") and p.suffix == ".py" and ".git" not in p.parts for p in repo.path.rglob("*.py")):
+        """The product's own tests. A product with none is not releasable.
+
+        The default command runs those files through the execution boundary (allowlisted environment, audit hook,
+        OS resource control when this process can apply it). An injected command is how older unit tests skip pytest;
+        it still does not inherit harness credentials. A separate process is not a sandbox; see sandbox.GUARANTEES.
+        """
+        if not has_tests(repo.path):
             return False, "product shipped no tests"
-        r = subprocess.run(self.test_command, cwd=repo.path, capture_output=True, text=True, timeout=300)
-        return r.returncode == 0, (r.stdout + r.stderr)[-500:]
+        try:
+            if self.test_command != (sys.executable, "-m", "pytest", "-q"):
+                done = run_bounded(list(self.test_command), cwd=str(repo.path), env=scrubbed_env(), timeout=self.test_timeout,
+                                   limits=Limits(max_processes=4, memory_bytes=1024 ** 3))
+                return done.returncode == 0, (done.stdout + done.stderr)[-1500:]
+            result = run_product_tests(repo.path, timeout=self.test_timeout)
+        except IsolationUnavailable as e:
+            return False, str(e)
+        except subprocess.TimeoutExpired:
+            return False, "product tests timed out"
+        return result.ok, result.output[-1500:]
 
     # ---------- main ----------
     def run_order(self, order_id: str):
