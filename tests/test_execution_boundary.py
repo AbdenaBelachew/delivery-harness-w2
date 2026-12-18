@@ -116,6 +116,20 @@ def test_product_test_timeout_prevents_release(tmp_path):
     assert "timed out" in err
 
 
+def test_product_pytest_imports_the_active_environment(tmp_path):
+    home = Path(sys.prefix).resolve()
+    repo = _repo(tmp_path, {"tests/test_app.py": f"""
+        def test_pytest_home():
+            import pytest
+            from pathlib import Path
+            assert Path({str(home)!r}) in Path(pytest.__file__).resolve().parents
+    """})
+    result = run_product_tests(repo, timeout=30)
+    assert result.ok, result.output
+    if os.name == "nt":
+        assert result.limits["max_processes"] == 1 and result.limits["assigned"] is True
+
+
 def test_real_pytest_cannot_see_harness_secrets_and_cleans_up(tmp_path, monkeypatch):
     monkeypatch.setenv("SIMHOURS_MODEL_API_KEY", CANARY)
     monkeypatch.setenv("DOCKER_HOST", "tcp://127.0.0.1:9")
@@ -219,20 +233,82 @@ def test_examiner_product_cannot_write_outside_its_tree(tmp_path):
     assert not outside.exists()
 
 
+def _python_process_tree(root_pid: int) -> list[int]:
+    import ctypes
+    from ctypes import wintypes
+    kernel = ctypes.WinDLL("kernel32", use_last_error=True)
+    kernel.CreateToolhelp32Snapshot.argtypes = [wintypes.DWORD, wintypes.DWORD]
+    kernel.CreateToolhelp32Snapshot.restype = wintypes.HANDLE
+    kernel.Process32FirstW.argtypes = [wintypes.HANDLE, ctypes.c_void_p]
+    kernel.Process32FirstW.restype = wintypes.BOOL
+    kernel.Process32NextW.argtypes = [wintypes.HANDLE, ctypes.c_void_p]
+    kernel.Process32NextW.restype = wintypes.BOOL
+    kernel.CloseHandle.argtypes = [wintypes.HANDLE]
+
+    class Entry(ctypes.Structure):
+        _fields_ = [
+            ("dwSize", wintypes.DWORD), ("cntUsage", wintypes.DWORD), ("th32ProcessID", wintypes.DWORD),
+            ("th32DefaultHeapID", ctypes.c_size_t), ("th32ModuleID", wintypes.DWORD), ("cntThreads", wintypes.DWORD),
+            ("th32ParentProcessID", wintypes.DWORD), ("pcPriClassBase", ctypes.c_long), ("dwFlags", wintypes.DWORD),
+            ("szExeFile", wintypes.WCHAR * 260),
+        ]
+
+    snap = kernel.CreateToolhelp32Snapshot(2, 0)
+    entry = Entry()
+    entry.dwSize = ctypes.sizeof(Entry)
+    found = []
+    ok = kernel.Process32FirstW(snap, ctypes.byref(entry))
+    while ok:
+        if entry.th32ProcessID == root_pid or entry.th32ParentProcessID == root_pid:
+            found.append(entry.th32ProcessID)
+        ok = kernel.Process32NextW(snap, ctypes.byref(entry))
+    kernel.CloseHandle(snap)
+    return found
+
+
 @pytest.mark.skipif(os.name != "nt", reason="job objects are the Windows control")
 def test_windows_job_rejects_a_second_process():
     code = "import subprocess,sys\ntry:\n subprocess.run([sys.executable,'-c','print(1)'],check=True,timeout=10)\n print('SPAWNED')\nexcept Exception as e:\n print(type(e).__name__)\n"
     done = run_bounded([sys.executable, "-I", "-c", code], cwd=os.getcwd(), env=scrubbed_env(), timeout=20,
                        limits=Limits(max_processes=1, memory_bytes=512 * 1024 * 1024, cpu_percent=50))
     assert done.limits["kind"] == "windows-job" and done.limits["assigned"] is True
+    assert done.limits["max_processes"] == 1
     assert "SPAWNED" not in done.stdout and "OSError" in done.stdout
+    assert "Not enough quota" not in done.stderr
+
+
+@pytest.mark.skipif(os.name != "nt", reason="job objects are the Windows control")
+def test_windows_venv_python_starts_as_one_job_process():
+    """The venv redirector must not occupy a second slot. The real interpreter still imports the venv's pytest."""
+    code = "import sys, time, pytest\nprint('STARTED')\nprint(pytest.__file__)\nprint(sys.executable)\ntime.sleep(2)\n"
+    spawned = spawn(
+        [sys.executable, "-I", "-c", code], cwd=os.getcwd(), env=scrubbed_env(),
+        stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True,
+        limits=Limits(max_processes=1, memory_bytes=512 * 1024 * 1024, cpu_percent=50),
+    )
+    try:
+        assert spawned.limits["kind"] == "windows-job" and spawned.limits["assigned"] is True
+        assert spawned.limits["max_processes"] == 1 and spawned.limits["cpu_rate_applied"] is True
+        time.sleep(0.4)
+        assert spawned.popen.poll() is None
+        assert _python_process_tree(spawned.popen.pid) == [spawned.popen.pid]
+        out, err = spawned.popen.communicate(timeout=10)
+    finally:
+        if spawned.popen.poll() is None:
+            spawned.popen.kill()
+        spawned.close_job()
+    assert spawned.popen.returncode == 0, err
+    assert "STARTED" in out and "Not enough quota" not in (err or "")
+    assert Path(sys.prefix).resolve() in Path(out.splitlines()[1].strip()).resolve().parents
+    assert os.path.normcase(sys.executable) in os.path.normcase(out)
 
 
 @pytest.mark.skipif(os.name != "nt", reason="job objects are the Windows control")
 def test_windows_job_memory_cap_stops_a_large_allocation():
     code = "b=bytearray(200*1024*1024); print(len(b))"
     done = run_bounded([sys.executable, "-I", "-c", code], cwd=os.getcwd(), env=scrubbed_env(), timeout=20,
-                       limits=Limits(max_processes=2, memory_bytes=80 * 1024 * 1024, cpu_percent=50))
+                       limits=Limits(max_processes=1, memory_bytes=80 * 1024 * 1024, cpu_percent=50))
+    assert done.limits["assigned"] is True and done.limits["max_processes"] == 1
     assert "209715200" not in done.stdout
     assert done.returncode != 0 or "MemoryError" in done.stderr
 
@@ -256,13 +332,46 @@ def test_closing_the_job_handle_kills_the_child():
 
 @pytest.mark.skipif(os.name != "nt", reason="job objects are the Windows control")
 def test_cpu_rate_cap_reduces_work():
-    code = "import time\nn=0\nend=time.perf_counter()+0.4\nwhile time.perf_counter()<end:\n n+=1\nprint(n)\n"
-    fast = run_bounded([sys.executable, "-I", "-c", code], cwd=os.getcwd(), env=scrubbed_env(), timeout=15,
-                       limits=Limits(max_processes=1, memory_bytes=512 * 1024 * 1024, cpu_percent=100))
-    slow = run_bounded([sys.executable, "-I", "-c", code], cwd=os.getcwd(), env=scrubbed_env(), timeout=15,
-                       limits=Limits(max_processes=1, memory_bytes=512 * 1024 * 1024, cpu_percent=1))
-    assert fast.limits["cpu_rate_applied"] and slow.limits["cpu_rate_applied"]
-    assert int(slow.stdout.strip()) < int(fast.stdout.strip()) / 3
+    """The hard cap is a share of the whole system, applied per scheduling interval.
+
+    CpuRate 100 is 1% of every processor, so one thread may use about ``0.01 * cpu_count`` of a core.
+    A 0.4s loop finishes inside the first interval, and that burst made a 1% run look like 38% of a 100% run.
+    """
+    code = """
+import time
+n = 0
+start = time.perf_counter()
+cpu0 = time.process_time()
+deadline = start + 2.0
+while time.perf_counter() < deadline:
+    n += 1
+cpu = time.process_time() - cpu0
+wall = time.perf_counter() - start
+print(n)
+print(f"{cpu:.6f} {wall:.6f}")
+"""
+
+    def sample(percent: int) -> tuple[int, float, float]:
+        done = run_bounded([sys.executable, "-I", "-c", code], cwd=os.getcwd(), env=scrubbed_env(), timeout=20,
+                           limits=Limits(max_processes=1, memory_bytes=512 * 1024 * 1024, cpu_percent=percent))
+        assert done.returncode == 0, done.stderr
+        assert done.limits["kind"] == "windows-job" and done.limits["assigned"] is True
+        assert done.limits["cpu_rate_applied"] is True and done.limits["cpu_percent"] == percent
+        lines = [line.strip() for line in done.stdout.splitlines() if line.strip()]
+        iters = int(lines[0])
+        cpu_s, wall_s = (float(part) for part in lines[1].split())
+        assert iters > 0 and cpu_s > 0 and wall_s >= 2.0
+        return iters, cpu_s, wall_s
+
+    fast_iters, fast_cpu, fast_wall = sample(100)
+    slow = sorted((sample(1) for _ in range(3)), key=lambda row: row[1] / row[2])
+    slow_iters, slow_cpu, slow_wall = slow[1]
+    allowance = 0.01 * os.cpu_count()
+    slow_frac = slow_cpu / slow_wall
+    # One control interval can run before the cap bites. Two seconds leaves that burst under 0.05 of the window.
+    assert slow_frac <= allowance + 0.05
+    assert (slow_iters / slow_wall) < (fast_iters / fast_wall) / 2
+    assert fast_cpu / fast_wall > slow_frac * 2
 
 
 def _deploy_app(tmp_path, source, **kw):

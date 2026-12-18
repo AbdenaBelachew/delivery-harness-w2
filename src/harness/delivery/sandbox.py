@@ -3,7 +3,7 @@
 What is actually enforced
 - The child environment is an allowlist. Harness credentials, Docker variables, and the rest of the parent environment are not copied.
 - Product tests and the examiner run from a directory created for that run. A Python audit hook denies reads outside that directory, the interpreter, and the OS system directory; denies writes outside a tmp/state directory; denies subprocess; and denies socket connect. ``nul`` and ``/dev/null`` stay openable because CPython and pytest need them.
-- On Windows the child is assigned to a Job Object before it is resumed: process-memory cap, active-process cap, CPU-rate cap, and kill-on-job-close. That assignment is an OS control. Tests in ``tests/test_execution_boundary.py`` exercise it.
+- On Windows the child is assigned to a Job Object before it is resumed: process-memory cap, active-process cap, CPU-rate cap, and kill-on-job-close. That assignment is an OS control. Tests in ``tests/test_execution_boundary.py`` exercise it. A virtual-environment ``python.exe`` is a redirector: it calls ``CreateProcess`` on the base interpreter and exits 101 with "Not enough quota" when the job allows only one process. The harness starts the base interpreter named by that environment's ``pyvenv.cfg`` and sets ``__PYVENV_LAUNCHER__`` so the child still uses the virtual environment. ``-I`` stays on the command. The active-process limit is not raised.
 - On POSIX the child gets ``setrlimit`` for address space, CPU seconds, nproc, nofile, fsize, and core. Linux ``RLIMIT_NPROC`` counts every thread of the user, so the ceiling is the threads already owned by that user plus an allowance of at least 16. A flat ceiling of 16 makes a new child unable to create a thread once the harness is busy. CPU percent is a Windows job control; POSIX uses CPU seconds. If ``setrlimit`` fails while ``HARNESS_REQUIRE_OS_ISOLATION=1``, the child exits 121 before the payload starts.
 - Wall-clock timeout kills the child. Test copies are deleted on success, failure, and timeout.
 - ``HARNESS_REQUIRE_OS_ISOLATION=1`` refuses to start a child when the OS control cannot be applied.
@@ -267,10 +267,49 @@ def terminate_pid(pid: int):
         pass
 
 
+def _pyvenv_base(exe: str) -> str | None:
+    """Base interpreter a Windows venv redirector would spawn, or None when ``exe`` is already that interpreter."""
+    if os.name != "nt" or not exe or not os.path.isfile(exe):
+        return None
+    origin = os.path.abspath(exe)
+    parent = os.path.dirname(origin)
+    configs = (os.path.join(parent, "pyvenv.cfg"), os.path.join(os.path.dirname(parent), "pyvenv.cfg"))
+    for cfg in configs:
+        try:
+            lines = Path(cfg).read_text(encoding="utf-8").splitlines()
+        except OSError:
+            continue
+        values = {}
+        for line in lines:
+            if not line or line.lstrip().startswith("#") or "=" not in line:
+                continue
+            key, value = line.split("=", 1)
+            values[key.strip().lower()] = value.strip().strip('"')
+        target = values.get("executable") or (os.path.join(values["home"], "python.exe") if values.get("home") else "")
+        if target and os.path.isfile(target):
+            target = os.path.abspath(target)
+            if os.path.normcase(target) != os.path.normcase(origin):
+                return target
+    return None
+
+
+def _launch_command(argv, env: dict) -> tuple[list, dict]:
+    """Start the real interpreter. The venv redirector needs a second job slot before any product code runs."""
+    argv = list(argv)
+    env = dict(env)
+    if argv:
+        base = _pyvenv_base(str(argv[0]))
+        if base:
+            env["__PYVENV_LAUNCHER__"] = os.path.abspath(str(argv[0]))
+            argv[0] = base
+    return argv, env
+
+
 def spawn(argv, *, cwd, env, stdin=None, stdout=None, stderr=None, limits: Limits | None = None, text=False) -> Spawned:
     """Start ``argv`` with scrubbed ``env``. On Windows the process is resumed only after the job assignment."""
     require_os_limits()
     limits = limits or Limits()
+    argv, env = _launch_command(argv, env)
     job, report = _prepare_job(limits)
     popen = _popen(argv, cwd=cwd, env=env, stdin=stdin, stdout=stdout, stderr=stderr, text=text, suspended=job is not None, limits=limits)
     if job is not None:
