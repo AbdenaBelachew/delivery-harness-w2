@@ -3,6 +3,7 @@ Model stages go through Router + Agent; EVALUATE/VERIFY/RELEASE are deterministi
 Retries are bounded; each order is claimed atomically so it is never processed twice. All wiring is injectable."""
 import inspect
 import json
+import logging
 import subprocess
 import sys
 import threading
@@ -21,7 +22,9 @@ from harness.delivery.mold import Mold
 from harness.core.registry import Registry
 from harness.delivery.repo import ProductRepo, RepoError
 from harness.delivery.routing import Router
-from harness.world.client import https_url, release_urls
+from harness.world.client import background_world_allowed, https_url, release_urls
+
+logger = logging.getLogger("harness.pipeline")
 
 
 def contract_version(v: str) -> str:
@@ -113,12 +116,23 @@ class Pipeline:
                 afford = getattr(agent, "affordable_max_tokens", None)
                 max_tokens = afford(model, payload, remaining) if afford else None
                 if not max_tokens:
+                    self._log_reservation("rejected", order_id, stage, model, payload, agent, full, remaining, None)
                     raise BudgetExceeded(f"budget {self.budget_usd} exhausted before {stage}: reservation {full:.4f} exceeds remaining {remaining:.4f}")
                 est = float(estimate(stage, model, payload, max_tokens))
                 if est > remaining:
+                    self._log_reservation("rejected", order_id, stage, model, payload, agent, est, remaining, max_tokens)
                     raise BudgetExceeded(f"budget {self.budget_usd} exhausted before {stage}: reservation {est:.4f} exceeds remaining {remaining:.4f}")
             self._reserved[k] = self._reserved.get(k, 0.0) + est
+            self._log_reservation("accepted", order_id, stage, model, payload, agent, est, remaining, max_tokens)
         return est, max_tokens
+
+    def _log_reservation(self, decision, order_id, stage, model, payload, agent, reservation, remaining, max_tokens):
+        parts = getattr(agent, "reservation_parts", None)
+        detail = parts(model, payload, max_tokens) if parts else {}
+        logger.info(
+            "model_reservation %s order_id=%s stage=%s model=%s input_cost=%.6f output_reservation=%.6f remaining=%.6f max_tokens=%s basis=%s reservation=%.6f",
+            decision, order_id, stage, model, float(detail.get("input_cost") or 0.0), float(detail.get("output_reservation") or reservation),
+            remaining, detail.get("max_tokens") if detail else max_tokens, detail.get("basis") or "unknown", reservation)
 
     def _call_agent(self, order_id, stage, model, payload, max_tokens):
         agent = self._agent(order_id)
@@ -211,6 +225,7 @@ class Pipeline:
         kind, payload = row[0], json.loads(row[1])
         product_id = payload.get("product_id") or f"prod-{order_id}"
         run_id = payload.get("run_id")
+        logger.info("pipeline_started order_id=%s kind=%s product_id=%s run_id=%s", order_id, kind, product_id, run_id or "-")
         try:
             if self.agent_for:
                 self._agents[order_id] = self.agent_for(payload)
@@ -225,13 +240,22 @@ class Pipeline:
             self._examiners.pop(order_id, None)
 
     def _run(self, order_id, kind, payload, product_id, run_id):
+        if not background_world_allowed(payload):
+            logger.info("world_discovery_skipped order_id=%s reason=non_https_world_url", order_id)
+            self._audit("world_skipped", order_id, "world.mcp_url is not https; background World calls skipped")
+            raise RuntimeError("world.mcp_url is not https; background World calls skipped")
         world = self.world_factory(payload) if self.world_factory else self.world
         request_text = str(payload.get("request_text") or payload.get("brief") or payload.get("request") or "")
         prior = self._latest_mold(product_id) if kind == "change" else None
-        if kind == "change" and not prior:
-            raise RuntimeError(f"change order for unknown product {product_id}")
+        if kind == "change":
+            if not self.registry.active(product_id):
+                raise RuntimeError(f"change order for unknown product {product_id}")
+            if not prior:
+                raise RuntimeError(f"change order for unknown product {product_id}")
         t0 = time.monotonic()
+        logger.info("world_discovery_started order_id=%s product_id=%s", order_id, product_id)
         mold = discover(self.db, world, order_id, product_id, request_text, prior, conv_dir=str(Path(self.workdir, "conversations")), sleep=self.sleep)
+        logger.info("world_discovery_completed order_id=%s product_id=%s mold_version=%s", order_id, product_id, mold.version)
         errs = mold.validate()
         if errs:
             raise RuntimeError(f"invalid mold: {errs}")
@@ -305,6 +329,7 @@ class Pipeline:
             raise RuntimeError(f"release gate not passed after {self.max_attempts} attempts: {gate.reasons if gate else 'review/tests failing'}")
 
         self._set_state(order_id, "deploying")
+        logger.info("product_deployment_started order_id=%s product_id=%s version=%s", order_id, product_id, version)
         if not self.deployer:
             raise RuntimeError("no deployer configured")
         release_sha = repo.commit(f"release {version}", product_id=product_id, version=version, stage="RELEASE", issue=issues[0], run_id=run_id)
@@ -328,6 +353,7 @@ class Pipeline:
             self._ledger(order_id, product_id, "RELEASE", run_id, agent="release", outcome="unhealthy", sha=release_sha, error="new version not healthy; old version kept")
             raise RuntimeError("new version failed health check; previous version still serving")
         getattr(self.deployer, "retire", lambda *a: None)(product_id, {version, *([previous] if previous else [])})
+        logger.info("product_deployment_completed order_id=%s product_id=%s version=%s", order_id, product_id, version)
         with self.db.lock:
             self.db.conn.execute("INSERT INTO releases (release_id,product_id,version,commit_sha,repo,simhours_run_id,created_at) VALUES (?,?,?,?,?,?,?)",
                                  (f"{product_id}:{version}", product_id, version, release_sha, repo.remote or str(repo.path), run_id, utcnow()))
@@ -342,11 +368,15 @@ class Pipeline:
             if webhook_url:
                 rel["webhook_url"] = webhook_url
                 rel["endpoints"] = endpoints
+            logger.info("world_release_started order_id=%s tool=mark_build_complete product_id=%s version=%s", order_id, product_id, version)
             world.mark_build_complete(order_id, rel)
+            logger.info("world_release_completed order_id=%s tool=mark_build_complete product_id=%s version=%s", order_id, product_id, version)
             self._audit("build_marked_complete", order_id, f"{product_id} {version}")
         self._set_state(order_id, "live")
         if kind == "change":
+            logger.info("world_release_started order_id=%s tool=report_change_live product_id=%s version=%s", order_id, product_id, version)
             world.report_change_live(order_id, product_id, contract_version(version), release_sha, endpoints or None)
+            logger.info("world_release_completed order_id=%s tool=report_change_live product_id=%s version=%s", order_id, product_id, version)
             self._audit("change_reported_live", order_id, f"{product_id} {version} {release_sha}")
 
     def _kind(self, order_id):

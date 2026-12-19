@@ -49,6 +49,25 @@ def release_urls(public_url: str, product_id: str) -> tuple[str, dict]:
     return f"{base}/webhooks/{product_id}", {"health": f"{base}/healthz"}
 
 
+def world_mcp_url(payload: dict | None) -> str:
+    world = payload.get("world") if isinstance(payload, dict) else None
+    if not isinstance(world, dict):
+        return ""
+    return str(world.get("mcp_url") or "").strip()
+
+
+def background_world_allowed(payload: dict | None) -> bool:
+    """Background World calls require an https:// URL. Check-contract orders may carry a synthetic value.
+
+    Orders with no world object keep the injected test double. A present non-HTTPS URL is never rewritten
+    and is never passed to McpWorld.
+    """
+    world = payload.get("world") if isinstance(payload, dict) else None
+    if not isinstance(world, dict):
+        return True
+    return world_mcp_url(payload).startswith(_HTTPS)
+
+
 class World(Protocol):
     def brief(self, order_id: str) -> dict:
         v = self.view()

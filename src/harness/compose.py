@@ -48,7 +48,7 @@ def _openrouter(url: str) -> bool:
 
 def build_generated(cfg: Config, db: Db, reg: Registry, env):
     from harness.core.config import normalize_model_base_url
-    from harness.delivery.agents import ModelAgent, OpenAIChatAgent
+    from harness.delivery.agents import ModelAgent, OpenAIChatAgent, load_model_prices
     from harness.delivery.pipeline import Pipeline
     from harness.delivery.process_deployer import ProcessDeployer
     from harness.verification.independent_examiner import IndependentExaminer, ModelSpecSource
@@ -57,12 +57,16 @@ def build_generated(cfg: Config, db: Db, reg: Registry, env):
     openai_base = normalize_model_base_url(cfg.openai_base_url)
     anthropic_base = normalize_model_base_url(cfg.anthropic_base_url)
     timeout = float(env.get("HARNESS_MODEL_TIMEOUT_S") or 120)
+    try:
+        prices = load_model_prices(env.get("HARNESS_MODEL_PRICES"))
+    except ValueError as exc:
+        raise ConfigError(str(exc)) from exc
     if openai_base and cfg.model_api_key and _openrouter(openai_base):
-        agent = OpenAIChatAgent(openai_base, cfg.model_api_key, timeout=timeout)
+        agent = OpenAIChatAgent(openai_base, cfg.model_api_key, timeout=timeout, prices=prices)
     elif anthropic_base and cfg.model_api_key:
-        agent = ModelAgent(anthropic_base, cfg.model_api_key, timeout=timeout)
+        agent = ModelAgent(anthropic_base, cfg.model_api_key, timeout=timeout, prices=prices)
     elif openai_base and cfg.model_api_key:
-        agent = OpenAIChatAgent(openai_base, cfg.model_api_key, timeout=timeout)
+        agent = OpenAIChatAgent(openai_base, cfg.model_api_key, timeout=timeout, prices=prices)
     else:
         agent = None
     strong, cheap = _model_id(env, "HARNESS_MODEL_STRONG"), _model_id(env, "HARNESS_MODEL_CHEAP")

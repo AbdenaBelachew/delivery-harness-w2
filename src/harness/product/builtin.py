@@ -18,7 +18,7 @@ from harness.product.policy import POLICY_V1, Policy
 from harness.product.refund_desk import RefundDesk, _when
 from harness.core.registry import Registry
 from harness.product import desk_discovery
-from harness.world.client import release_urls
+from harness.world.client import background_world_allowed, release_urls
 from harness.product.services import Services
 from harness.world.client import McpWorld
 
@@ -115,6 +115,9 @@ class RefundDeskProduct:
         kind, payload = row[0], json.loads(row[1])
         product_id = payload.get("product_id") or f"prod-{order_id}"
         try:
+            if not background_world_allowed(payload):
+                self._audit("world_skipped", order_id, "world.mcp_url is not https; background World calls skipped")
+                raise RuntimeError("world.mcp_url is not https; background World calls skipped")
             with self._lock:
                 self._provision(order_id, kind, payload, product_id)
         except Exception as e:

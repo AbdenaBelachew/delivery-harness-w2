@@ -152,6 +152,7 @@ def create_app(config: Config | None = None, db: Db | None = None, registry: Reg
             cur = db.conn.execute("INSERT OR IGNORE INTO orders (order_id,kind,state,payload,created_at,updated_at) VALUES (?,?,?,?,?,?)",
                                   (order_id, kind, "queued", json.dumps(body), now, now))
             created = cur.rowcount == 1
+        log.info("order_accepted order_id=%s kind=%s product_id=%s duplicate=%s", order_id, kind, product_id, not created)
         return {"accepted": True, "product_id": product_id, "order_id": order_id, "state": _state(db, order_id),
                 "duplicate": not created, "message": "order accepted"}, (order_id if created else None)
 
@@ -163,9 +164,13 @@ def create_app(config: Config | None = None, db: Db | None = None, registry: Reg
                 raise ToolError(404, "unknown order")
             pid = json.loads(r[4]).get("product_id") or f"prod-{order_id}"
             rel = db.conn.execute("SELECT version FROM releases WHERE product_id=? ORDER BY created_at DESC, rowid DESC LIMIT 1", (pid,)).fetchone()
+            note = db.conn.execute("SELECT detail FROM audit_events WHERE ref=? ORDER BY id DESC LIMIT 1", (order_id,)).fetchone()
         out = {"order_id": order_id, "kind": r[0], "state": r[1], "created_at": r[2], "updated_at": r[3]}
         if rel:
             out["release"] = _contract_version(rel[0])
+        if note and note[0]:
+            from harness.delivery.agents import redact
+            out["note"] = redact(str(note[0]))[:300]
         return out
 
     def t_deliver(body: dict) -> dict:
@@ -254,11 +259,13 @@ def create_app(config: Config | None = None, db: Db | None = None, registry: Reg
         if name == "submit_order":
             out, to_run = t_submit_order(args)
             if to_run and pipeline:  # same order_id never schedules processing twice
+                log.info("pipeline_scheduled order_id=%s", to_run)
                 schedule(pipeline, to_run)
             return {k: out[k] for k in ("accepted", "product_id", "message")}
         if name == "order_status":
             o = t_order_status(args)
-            return {"state": o["state"], **({"release": o["release"]} if "release" in o else {})}
+            return {"state": o["state"], **({"release": o["release"]} if "release" in o else {}),
+                    **({"note": o["note"]} if o.get("note") else {})}
         if name == "deliver":
             return contract_deliver(t_deliver(args))
         raise KeyError(name)
@@ -407,6 +414,7 @@ def create_app(config: Config | None = None, db: Db | None = None, registry: Reg
     def _rest_submit(body, bg):
         out, to_run = t_submit_order(body)
         if to_run and pipeline:
+            log.info("pipeline_scheduled order_id=%s", to_run)
             bg.add_task(pipeline, to_run)
         return out
 
@@ -441,6 +449,8 @@ def _mkdir(path: str) -> bool:
 
 def default_app() -> FastAPI:
     """Container entrypoint: harness.compose picks the product mode explicitly (refund_desk | generated)."""
+    if not logging.getLogger().handlers:
+        logging.basicConfig(level=logging.INFO, format="%(levelname)s %(name)s %(message)s")
     from harness.compose import build
     k = build()
     mode = k.pop("mode")
