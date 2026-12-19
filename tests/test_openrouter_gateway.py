@@ -173,6 +173,65 @@ def test_openai_chat_protocol_selects_the_adapter_and_anthropic_stays_the_defaul
     assert type(anthropic) is ModelAgent
 
 
+def test_openrouter_base_url_is_normalized():
+    from harness.core.config import normalize_model_base_url
+    assert normalize_model_base_url("https://openrouter.ai/api/v1/") == BASE
+    assert normalize_model_base_url("https://openrouter.ai") == BASE
+    assert normalize_model_base_url("https://openrouter.ai/api/v1/chat/completions") == BASE
+    seen = {}
+
+    def handler(req):
+        seen["url"] = str(req.url)
+        return httpx.Response(200, json=_ok(), request=req)
+
+    OpenAIChatAgent("https://openrouter.ai/api/v1/chat/completions/", FAKE_KEY, transport=httpx.MockTransport(handler)).run("ANALYSE", "m", {})
+    assert seen["url"] == f"{BASE}/chat/completions"
+
+
+def test_forbidden_is_not_retried():
+    calls = {"n": 0}
+
+    def handler(req):
+        calls["n"] += 1
+        return httpx.Response(403, json={"error": {"message": "forbidden"}}, request=req)
+
+    with pytest.raises(ProviderError) as exc:
+        _agent(handler, sleep=lambda s: None).run("ANALYSE", "provider/strong-model", {})
+    assert exc.value.category == "forbidden" and exc.value.status == 403 and calls["n"] == 1
+
+
+def test_request_timeout_status_is_retried_then_fails():
+    calls = {"n": 0}
+
+    def handler(req):
+        calls["n"] += 1
+        return httpx.Response(408, json={"error": {"message": "timeout"}}, request=req)
+
+    with pytest.raises(ProviderError) as exc:
+        _agent(handler, sleep=lambda s: None).run("ANALYSE", "provider/strong-model", {})
+    assert exc.value.category == "provider_timeout" and calls["n"] == 3
+
+
+def test_provider_5xx_is_retried_then_fails():
+    calls = {"n": 0}
+
+    def handler(req):
+        calls["n"] += 1
+        return httpx.Response(503, json={"error": {"message": "unavailable"}}, request=req)
+
+    with pytest.raises(ProviderError) as exc:
+        _agent(handler, sleep=lambda s: None).run("ANALYSE", "provider/strong-model", {})
+    assert exc.value.category == "provider_unavailable" and exc.value.status == 503 and calls["n"] == 3
+
+
+def test_missing_usage_is_not_costed_as_zero():
+    def handler(req):
+        return httpx.Response(200, json={"choices": [{"message": {"content": ANALYSE}}]}, request=req)
+
+    result = _agent(handler).run("ANALYSE", "provider/strong-model", {"order": 1})
+    assert result.cost_basis == "unknown" and result.cost_usd > 0
+
+
 def test_anthropic_adapter_still_posts_messages_with_x_api_key():
     seen = {}
 

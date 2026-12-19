@@ -1,6 +1,7 @@
 """Build pipeline: discovery -> mold -> ANALYSE, PLAN, IMPLEMENT, REVIEW, EVALUATE, VERIFY (independent), RELEASE -> live.
 Model stages go through Router + Agent; EVALUATE/VERIFY/RELEASE are deterministic. Every stage writes a stage_ledger row.
 Retries are bounded; each order is claimed atomically so it is never processed twice. All wiring is injectable."""
+import inspect
 import json
 import subprocess
 import sys
@@ -12,6 +13,7 @@ from pathlib import Path
 from harness.delivery.agents import NON_RETRYABLE, Agent, BadOutput, redact
 from harness.delivery.sandbox import IsolationUnavailable, Limits, has_tests, run_bounded, run_product_tests, scrubbed_env
 from harness.delivery.contract import PRODUCT_CONTRACT
+from harness.delivery.world_mcp import HELPER as WORLD_MCP_HELPER
 from harness.core.db import Db, utcnow
 from harness.delivery.discovery import discover
 from harness.verification.examiner import Examiner, release_gate, sanitize
@@ -88,18 +90,41 @@ class Pipeline:
     def _agent(self, order_id) -> Agent:
         return self._agents.get(order_id) or self.agent
 
-    def _reserve(self, order_id, run_id, stage, model, payload) -> float:
-        """Atomically check run spend + in-flight reservations against the budget, then reserve this call's worst-case cost."""
+    def _reserve(self, order_id, run_id, stage, model, payload) -> tuple[float, int | None]:
+        """Atomically check run spend + in-flight reservations against the budget, then reserve this call's worst-case cost.
+
+        When the full max_tokens reservation does not fit, shrink the completion length so the reserved
+        worst case still fits. The call is refused only when even the minimum completion cannot fit.
+        """
         if self.budget_usd <= 0:
-            return 0.0
-        est = getattr(self._agent(order_id), "estimate", None)
-        est = float(est(stage, model, payload)) if est else 0.0
+            return 0.0, None
+        agent = self._agent(order_id)
+        estimate = getattr(agent, "estimate", None)
+        if not estimate:
+            return 0.0, None
         with self._blk:
             k = self._key(order_id, run_id)
-            if self.spent(order_id, run_id) + self._reserved.get(k, 0.0) + est > self.budget_usd:
-                raise BudgetExceeded(f"budget {self.budget_usd} exhausted before {stage}")
+            remaining = self.budget_usd - self.spent(order_id, run_id) - self._reserved.get(k, 0.0)
+            full = float(estimate(stage, model, payload))
+            max_tokens = None
+            est = full
+            if full > remaining:
+                afford = getattr(agent, "affordable_max_tokens", None)
+                max_tokens = afford(model, payload, remaining) if afford else None
+                if not max_tokens:
+                    raise BudgetExceeded(f"budget {self.budget_usd} exhausted before {stage}: reservation {full:.4f} exceeds remaining {remaining:.4f}")
+                est = float(estimate(stage, model, payload, max_tokens))
+                if est > remaining:
+                    raise BudgetExceeded(f"budget {self.budget_usd} exhausted before {stage}: reservation {est:.4f} exceeds remaining {remaining:.4f}")
             self._reserved[k] = self._reserved.get(k, 0.0) + est
-        return est
+        return est, max_tokens
+
+    def _call_agent(self, order_id, stage, model, payload, max_tokens):
+        agent = self._agent(order_id)
+        params = inspect.signature(agent.run).parameters
+        if max_tokens is not None and ("max_tokens" in params or any(p.kind == inspect.Parameter.VAR_KEYWORD for p in params.values())):
+            return agent.run(stage, model, payload, max_tokens=max_tokens)
+        return agent.run(stage, model, payload)
 
     def _release(self, order_id, run_id, est):
         if est:
@@ -126,10 +151,10 @@ class Pipeline:
         for retry in range(self.max_stage_retries + 1):
             label = self.router.route("code", stage, criticality, retry)
             model = self.models.get(label, label)
-            est = self._reserve(order_id, run_id, stage, model, payload)
+            est, max_tokens = self._reserve(order_id, run_id, stage, model, payload)
             t0 = time.monotonic()
             try:
-                res = self._agent(order_id).run(stage, model, payload)
+                res = self._call_agent(order_id, stage, model, payload, max_tokens)
             except Exception as e:  # BadOutput, timeouts, 5xx. Auth, credit, and model-id failures are not retried.
                 last = e
                 self._ledger(order_id, product_id, stage, run_id, agent=type(self._agent(order_id)).__name__, model=model, label=label,
@@ -233,6 +258,7 @@ class Pipeline:
             self._set_state(order_id, "building")
             impl = self._model_stage(order_id, product_id, "IMPLEMENT", run_id, {"mold": mold_dict, "plan": plan, "feedback": feedback, "product_contract": PRODUCT_CONTRACT}, "high")
             repo.write_files(impl["files"])
+            repo.write_files({"world_mcp.py": WORLD_MCP_HELPER})  # harness-owned client; builder cannot replace the token handling
             sha = repo.commit(f"implement {version} (attempt {attempt + 1})", product_id=product_id, version=version, stage="IMPLEMENT", issue=issues[0], run_id=run_id)
             self._record_model(order_id, product_id, "IMPLEMENT", run_id, "ok", sha)
             review = self._model_stage(order_id, product_id, "REVIEW", run_id, {"mold": mold_dict, "files": impl["files"]}, "low")
@@ -247,7 +273,14 @@ class Pipeline:
             self._set_state(order_id, "testing")
             t0 = time.monotonic()
             ex = self._examiners.get(order_id) or self.examiner
-            results = ex.run(str(repo.path), mold)
+            exam_model = getattr(getattr(ex, "source", None), "model", "") or self.models.get("strong", "")
+            exam_est, exam_tokens = self._reserve(order_id, run_id, "EXAMINE", exam_model, {"mold": mold_dict})
+            if exam_tokens is not None:
+                ex.call_max_tokens = exam_tokens
+            try:
+                results = ex.run(str(repo.path), mold)
+            finally:
+                self._release(order_id, run_id, exam_est)
             gate = release_gate(mold, results)
             with self.db.lock:
                 for r in results:
@@ -280,6 +313,9 @@ class Pipeline:
             self._ledger(order_id, product_id, "RELEASE", run_id, agent="release", outcome="push_failed", sha=release_sha, error=err)
             raise RuntimeError(f"git push failed: {err}")
         previous = self.registry.active(product_id)
+        bind = getattr(self.deployer, "bind_world", None)
+        if bind:
+            bind(product_id, payload.get("world") or {})
         try:
             handler, health = self.deployer(product_id, version, str(repo.path))  # starts the new version beside the old one
         except Exception as e:

@@ -147,10 +147,14 @@ class ModelSpecSource:
     agent: ModelAgent
     model: str
 
-    def generate(self, mold: Mold, target_ids: list[str]) -> tuple[list[dict], dict]:
+    def generate(self, mold: Mold, target_ids: list[str], max_tokens: int | None = None) -> tuple[list[dict], dict]:
         reqs = [{"id": r.id, "kind": r.kind, "text": r.text, "is_default": r.default is not None}
                 for r in mold.active_requirements() if r.kind != "order"]
-        res = self.agent.run("EXAMINE", self.model, {"contract": PRODUCT_CONTRACT, "requirements": reqs, "only_cover": target_ids})
+        payload = {"contract": PRODUCT_CONTRACT, "requirements": reqs, "only_cover": target_ids}
+        if max_tokens is None:
+            res = self.agent.run("EXAMINE", self.model, payload)
+        else:
+            res = self.agent.run("EXAMINE", self.model, payload, max_tokens=max_tokens)
         return res.output["checks"], {"tokens_in": res.tokens_in, "tokens_out": res.tokens_out, "cost_usd": res.cost_usd, "model": res.model}
 
 
@@ -228,6 +232,7 @@ class IndependentExaminer:
     usage: dict = field(default_factory=dict)
     mutations: list = field(default_factory=list)
     dropped: int = 0
+    call_max_tokens: int | None = None
 
     def __post_init__(self):
         self.store = CheckStore(self.checks_dir)
@@ -249,7 +254,7 @@ class IndependentExaminer:
             missing = sorted(active - covered)
             if not missing:
                 break
-            raw, usage = self.source.generate(mold, missing)
+            raw, usage = self._generate(mold, missing)
             for k in ("tokens_in", "tokens_out", "cost_usd"):
                 self.usage[k] = self.usage.get(k, 0) + usage.get(k, 0)
             self.usage["model"] = usage.get("model", "")
@@ -261,6 +266,13 @@ class IndependentExaminer:
                     self.dropped += 1
         self.store.save(mold.product_id, mold.version, cases, self.run_id)
         return cases
+
+    def _generate(self, mold: Mold, missing: list[str]):
+        import inspect
+        params = inspect.signature(self.source.generate).parameters
+        if self.call_max_tokens is not None and ("max_tokens" in params or any(p.kind == inspect.Parameter.VAR_KEYWORD for p in params.values())):
+            return self.source.generate(mold, missing, max_tokens=self.call_max_tokens)
+        return self.source.generate(mold, missing)
 
     # ---- execution ----
     def run(self, repo_path: str, mold: Mold) -> list[CheckResult]:
@@ -281,7 +293,7 @@ class IndependentExaminer:
     def _targets(self, repo_path: str) -> list[Path]:
         root = Path(repo_path)
         return [p for p in sorted(root.rglob("*.py")) if not {"tests", ".git", "__pycache__"} & set(p.relative_to(root).parts)
-                and not p.name.startswith("test_")]
+                and not p.name.startswith("test_") and p.name != "world_mcp.py"]
 
     def _mutation_check(self, repo_path: str, mold: Mold, cases: list[dict]) -> CheckResult:
         root = Path(repo_path)

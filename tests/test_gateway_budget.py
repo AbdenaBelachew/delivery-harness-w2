@@ -134,7 +134,7 @@ def test_concurrent_reservations_cannot_overspend(tmp_path):
     ok, denied, bar = [], [], threading.Barrier(8)
     def go():
         bar.wait()
-        try: p._reserve("o1", "r1", "IMPLEMENT", "m", {}); ok.append(1)
+        try: p._reserve("o1", "r1", "IMPLEMENT", "m", {}); ok.append(1)  # return is (estimate, max_tokens)
         except BudgetExceeded: denied.append(1)
     ts = [threading.Thread(target=go) for _ in range(8)]
     [t.start() for t in ts]; [t.join() for t in ts]
@@ -150,6 +150,47 @@ def test_failed_calls_release_reservation_and_are_ledgered_per_retry(tmp_path):
     rows = db.conn.execute("SELECT outcome,retry_count,cost_usd,error,simhours_run_id FROM stage_ledger WHERE stage='ANALYSE'").fetchall()
     assert [r[1] for r in rows] == [0, 1, 2] and all(r[0] == "error" and r[2] == 0 and r[4] == "r1" for r in rows)
     assert all(KEY1 not in (r[3] or "") for r in rows) and p._reserved.get("r1", 0.0) == 0.0
+
+
+def test_small_budget_still_admits_a_call_by_capping_max_tokens(tmp_path):
+    seen = {}
+
+    def handler(req):
+        seen["max_tokens"] = json.loads(req.content)["max_tokens"]
+        seen["auth"] = req.headers.get("authorization")
+        return httpx.Response(200, json={"choices": [{"message": {"content": '{"summary":"s","components":["a"]}'}}],
+                                         "usage": {"prompt_tokens": 3, "completion_tokens": 4, "cost": 0.001}}, request=req)
+
+    from harness.delivery.agents import OpenAIChatAgent
+    agent = OpenAIChatAgent("https://openrouter.ai/api/v1", "sk-fake-openrouter-value", transport=httpx.MockTransport(handler), sleep=lambda s: None)
+    assert agent.estimate("ANALYSE", "deepseek/deepseek-chat", {"mold": "x" * 100}) > 0.50
+    p, db, _ = mkpipe(tmp_path, agent=agent, budget=0.50)
+    mkorder(db, "o1", run_id="r1")
+    p._agents["o1"] = agent
+    est, capped = p._reserve("o1", "r1", "ANALYSE", "deepseek/deepseek-chat", {"mold": "x" * 100})
+    assert capped is not None and capped < agent.max_tokens and est <= 0.50
+    p._release("o1", "r1", est)
+    out = p._model_stage("o1", "prod-o1", "ANALYSE", "r1", {"mold": "x" * 100})
+    assert out["summary"] == "s" and seen["max_tokens"] == capped
+    assert seen["auth"] == "Bearer sk-fake-openrouter-value"
+    assert p._pend[("o1", "ANALYSE")][1].cost_usd == 0.001
+
+
+def test_budget_too_small_for_minimum_completion_makes_no_request(tmp_path):
+    calls = {"n": 0}
+
+    def handler(req):
+        calls["n"] += 1
+        return httpx.Response(200, json={"choices": [{"message": {"content": '{"summary":"s","components":["a"]}'}}]}, request=req)
+
+    from harness.delivery.agents import OpenAIChatAgent
+    from harness.delivery.pipeline import BudgetExceeded
+    agent = OpenAIChatAgent("https://openrouter.ai/api/v1", "sk-fake-openrouter-value", transport=httpx.MockTransport(handler))
+    p, db, _ = mkpipe(tmp_path, agent=agent, budget=0.001)
+    p._agents["o1"] = agent
+    with pytest.raises(BudgetExceeded):
+        p._reserve("o1", "r1", "ANALYSE", "deepseek/deepseek-chat", {"mold": "x"})
+    assert calls["n"] == 0
 
 
 def test_missing_pricing_is_unknown_not_zero_and_estimate_is_pessimistic():

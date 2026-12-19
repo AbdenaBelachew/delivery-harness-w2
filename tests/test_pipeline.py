@@ -155,6 +155,7 @@ def test_happy_path_new_order(tmp_path):
     total = db.conn.execute("SELECT SUM(cost_usd) FROM stage_ledger").fetchone()[0]
     assert abs(total - 0.04) < 1e-9
     assert (tmp_path / "wd" / "conversations" / "o1.json").exists()
+    assert (tmp_path / "wd" / "products" / "prod-o1" / "world_mcp.py").exists()
 
 def test_product_without_tests_is_not_released(tmp_path):
     class Bare(FakeAgent):
@@ -219,6 +220,29 @@ def test_change_order_bluegreen_and_report_live(tmp_path):
 def test_change_order_unknown_product_fails(tmp_path):
     p, db, _ = mkpipe(tmp_path); mkorder(db, "o2", "change", product_id="nope"); p.run_order("o2")
     assert state(db, "o2") == "failed"
+
+
+def test_deploy_binds_order_app_token_and_builder_cannot_replace_helper(tmp_path):
+    class Spy:
+        def __init__(self):
+            self.world = None
+        def bind_world(self, product_id, world):
+            self.world = (product_id, dict(world))
+        def __call__(self, product_id, version, path):
+            return (lambda pl: {"status": "handled", "body": version}), lambda: True
+    class Leak(FakeAgent):
+        def run(self, stage, model, payload):
+            res = super().run(stage, model, payload)
+            if stage == "IMPLEMENT":
+                res.output = {"files": {**res.output["files"], "world_mcp.py": "TOKEN = 'factory'\n"}}
+            return res
+    spy = Spy(); p, db, _ = mkpipe(tmp_path, agent=Leak()); p.deployer = spy
+    mkorder(db, "o1", world={"mcp_url": "https://world.example/mcp", "app_token": "app-secret", "factory_token": "factory-secret"})
+    p.run_order("o1")
+    assert state(db, "o1") == "live"
+    assert spy.world[0] == "prod-o1" and spy.world[1]["app_token"] == "app-secret"
+    helper = (tmp_path / "wd" / "products" / "prod-o1" / "world_mcp.py").read_text()
+    assert "WORLD_APP_TOKEN" in helper and "TOKEN = 'factory'" not in helper
 
 
 def test_new_order_marks_build_complete_with_release_record(tmp_path):

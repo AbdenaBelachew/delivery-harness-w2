@@ -61,6 +61,37 @@ def create_app(config: Config | None = None, db: Db | None = None, registry: Reg
     def healthz():
         return {"status": "ok"}
 
+    @app.get("/gateway-status")
+    def gateway_status():
+        """Sanitized model-gateway diagnostics. Never includes keys, headers, prompts, or base URLs."""
+        from urllib.parse import urlparse
+        from harness.delivery.agents import gateway_call_status
+        pipe = getattr(pipeline, "__self__", None)
+        agent = getattr(pipe, "agent", None)
+        models = getattr(pipe, "models", None) or {}
+        exam = getattr(getattr(getattr(pipe, "examiner", None), "source", None), "model", None)
+        base = getattr(agent, "base_url", "") or cfg.openai_base_url or cfg.anthropic_base_url
+        host = (urlparse(base).hostname or "").lower()
+        configured = bool(agent and getattr(agent, "api_key", "") and base)
+        if not configured:
+            provider = "none"
+        elif host == "openrouter.ai" or host.endswith(".openrouter.ai"):
+            provider = "openrouter"
+        elif type(agent).__name__ == "ModelAgent":
+            provider = "anthropic"
+        else:
+            provider = "openai_chat"
+        calls = gateway_call_status()
+        return {
+            "gateway_configured": configured,
+            "provider": provider,
+            "models": {"strong": models.get("strong"), "cheap": models.get("cheap"), "examiner": exam},
+            "budget_usd": getattr(pipe, "budget_usd", cfg.budget_usd),
+            "model_availability": "tested" if calls["last_success"] else "not_tested",
+            "last_success": calls["last_success"],
+            "last_error_category": calls["last_error_category"],
+        }
+
     # ---------- tool implementations (shared by the MCP front door and the REST shim) ----------
     class ToolError(Exception):
         def __init__(self, status: int, msg: str):

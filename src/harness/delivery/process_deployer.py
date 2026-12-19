@@ -117,6 +117,7 @@ class ProcessDeployer:
     max_processes: int = 8
     memory_bytes: int = 512 * 1024 * 1024
     procs: dict = field(default_factory=dict)
+    worlds: dict = field(default_factory=dict)  # product_id -> {mcp_url, app_token}; never logged
     _lock: threading.RLock = field(default_factory=threading.RLock)
 
     def __post_init__(self):
@@ -181,6 +182,10 @@ class ProcessDeployer:
         env = child_env(
             read=[snap.resolve(), *python_read_roots()], write=[state], network=True, temp=tmp, state_dir=state,
         )
+        creds = self.worlds.get(product) or {}
+        if creds.get("mcp_url") and creds.get("app_token"):
+            env["WORLD_MCP_URL"] = creds["mcp_url"]
+            env["WORLD_APP_TOKEN"] = creds["app_token"]
         limits = Limits(memory_bytes=self.memory_bytes, max_processes=self.max_processes, cpu_percent=50)
         try:
             spawned = spawn(
@@ -233,6 +238,12 @@ class ProcessDeployer:
         self._kill_popen(proc.popen)
         proc.close_job()
         self._forget(proc.popen.pid)
+
+    def bind_world(self, product_id: str, world: dict):
+        """Give the live product the order's app token only. The factory token stays in the harness."""
+        url, token = (world or {}).get("mcp_url"), (world or {}).get("app_token")
+        if isinstance(url, str) and url and isinstance(token, str) and token:
+            self.worlds[product_id] = {"mcp_url": url, "app_token": token}
 
     def __call__(self, product_id: str, version: str, repo_path: str):
         """Pipeline hook: snapshot the release, start it beside any running version, return (handler, health)."""
@@ -305,6 +316,15 @@ class ProcessDeployer:
         """After a harness restart: relaunch the active and previous versions from their snapshots and re-register handlers."""
         with db.lock:
             rows = db.conn.execute("SELECT product_id, active_version, previous_version FROM products").fetchall()
+            orders = db.conn.execute("SELECT payload FROM orders ORDER BY created_at, rowid").fetchall()
+        for (payload,) in orders:
+            try:
+                data = json.loads(payload)
+            except ValueError:
+                continue
+            pid = data.get("product_id") or (f"prod-{data['order_id']}" if data.get("order_id") else "")
+            if pid:
+                self.bind_world(pid, data.get("world") or {})
         for product, active, prev in rows:
             for v in (active, prev):
                 snap = self._snap(product, v) if v else None

@@ -51,6 +51,13 @@ def ex(tmp_path, cases=GOOD_CASES, **kw):
     return IndependentExaminer(str(tmp_path / "checks"), Src(cases), max_mutants=kw.pop("max_mutants", 14), **kw)
 
 
+def test_harness_world_helper_is_not_a_mutation_target(tmp_path):
+    d = Path(product(tmp_path))
+    (d / "world_mcp.py").write_text("X = 1\nY = 2\nZ = X + Y\n")
+    e = ex(tmp_path)
+    assert all(p.name != "world_mcp.py" for p in e._targets(str(d)))
+
+
 def test_good_product_passes_and_mutants_are_killed(tmp_path):
     e = ex(tmp_path); res = e.run(product(tmp_path), MOLD)
     assert all(r.passed for r in res), [(r.id) for r in res if not r.passed]

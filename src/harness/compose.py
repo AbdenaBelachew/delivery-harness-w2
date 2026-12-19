@@ -47,18 +47,22 @@ def _openrouter(url: str) -> bool:
 
 
 def build_generated(cfg: Config, db: Db, reg: Registry, env):
+    from harness.core.config import normalize_model_base_url
     from harness.delivery.agents import ModelAgent, OpenAIChatAgent
     from harness.delivery.pipeline import Pipeline
     from harness.delivery.process_deployer import ProcessDeployer
     from harness.verification.independent_examiner import IndependentExaminer, ModelSpecSource
     from harness.world.client import world_factory
     # An order's own model_gateway always wins. An explicit OpenRouter base is not overridden by an Anthropic URL.
-    if cfg.openai_base_url and cfg.model_api_key and _openrouter(cfg.openai_base_url):
-        agent = OpenAIChatAgent(cfg.openai_base_url, cfg.model_api_key)
-    elif cfg.anthropic_base_url and cfg.model_api_key:
-        agent = ModelAgent(cfg.anthropic_base_url, cfg.model_api_key)
-    elif cfg.openai_base_url and cfg.model_api_key:
-        agent = OpenAIChatAgent(cfg.openai_base_url, cfg.model_api_key)
+    openai_base = normalize_model_base_url(cfg.openai_base_url)
+    anthropic_base = normalize_model_base_url(cfg.anthropic_base_url)
+    timeout = float(env.get("HARNESS_MODEL_TIMEOUT_S") or 120)
+    if openai_base and cfg.model_api_key and _openrouter(openai_base):
+        agent = OpenAIChatAgent(openai_base, cfg.model_api_key, timeout=timeout)
+    elif anthropic_base and cfg.model_api_key:
+        agent = ModelAgent(anthropic_base, cfg.model_api_key, timeout=timeout)
+    elif openai_base and cfg.model_api_key:
+        agent = OpenAIChatAgent(openai_base, cfg.model_api_key, timeout=timeout)
     else:
         agent = None
     strong, cheap = _model_id(env, "HARNESS_MODEL_STRONG"), _model_id(env, "HARNESS_MODEL_CHEAP")
@@ -68,6 +72,13 @@ def build_generated(cfg: Config, db: Db, reg: Registry, env):
     from harness.delivery.agents import agent_from_gateway
     agent_for = lambda payload: agent_from_gateway(payload.get("model_gateway"), agent)   # noqa: E731 (per-order; no cross-order sharing)
     exam_model = env.get("HARNESS_MODEL_EXAMINER") or strong
+    if agent is None:
+        raise ConfigError("generated mode requires a model gateway: set SIMHOURS_MODEL_OPENAI_BASE_URL or SIMHOURS_MODEL_ANTHROPIC_BASE_URL and SIMHOURS_MODEL_API_KEY")
+    provider = "openrouter" if _openrouter(openai_base) else ("anthropic" if agent and type(agent).__name__ == "ModelAgent" else "openai_chat")
+    import logging
+    logging.getLogger("harness.gateway").info(
+        "model_gateway configured provider=%s strong=%s cheap=%s examiner=%s budget_usd=%s",
+        provider, strong, cheap, exam_model, cfg.budget_usd)
     mk_exam = lambda ag: IndependentExaminer(f"{cfg.workdir}/examiner_checks", ModelSpecSource(ag, exam_model))   # noqa: E731
     examiner = mk_exam(agent or ModelAgent("", ""))                       # fallback only; real orders use examiner_for
     examiner_for = lambda payload, ag: mk_exam(ag)                        # noqa: E731 (per order: usage/mutation state and gateway never shared)

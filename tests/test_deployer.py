@@ -38,6 +38,20 @@ def test_secrets_not_visible_to_product(tmp_path, dep, monkeypatch):
     h, _ = dep("p", "v1", repo(tmp_path, "r1", code("v1")))
     assert h({})["body"]["key"] is False
 
+def test_live_product_gets_app_token_only(tmp_path, dep, monkeypatch):
+    monkeypatch.setenv("SIMHOURS_MODEL_API_KEY", "TOPSECRET")
+    src = ('import os\n'
+           'def handle(p):\n'
+           '    return {"status": "handled", "body": {'
+           '"app": os.environ.get("WORLD_APP_TOKEN") == "app-secret",'
+           '"url": os.environ.get("WORLD_MCP_URL") == "https://world.example/mcp",'
+           '"factory": bool(os.environ.get("WORLD_FACTORY_TOKEN") or os.environ.get("FACTORY_TOKEN")),'
+           '"model": bool(os.environ.get("SIMHOURS_MODEL_API_KEY"))}}\n')
+    dep.bind_world("p", {"mcp_url": "https://world.example/mcp", "app_token": "app-secret", "factory_token": "factory-secret"})
+    h, _ = dep("p", "v1", repo(tmp_path, "r1", src))
+    body = h({})["body"]
+    assert body == {"app": True, "url": True, "factory": False, "model": False}
+
 def test_snapshot_is_immutable(tmp_path, dep):
     r1 = repo(tmp_path, "r1", code("v1")); h, _ = dep("p", "v1", r1)
     open(os.path.join(r1, "app.py"), "w").write(code("CHANGED"))
@@ -96,6 +110,27 @@ def test_state_dir_shared_across_versions(tmp_path, dep):
     r = code("v2", '    pass\n').replace('"ver": VER', '"ver": VER, "seen": open(os.path.join(d, "n.txt")).read()')
     h1, _ = dep("p", "v1", repo(tmp_path, "a", w)); h2, _ = dep("p", "v2", repo(tmp_path, "b", r))
     h1({}); assert h2({})["body"]["seen"] == "from v1"
+
+def test_recover_restores_app_token_from_order_payload(tmp_path):
+    wd = str(tmp_path / "wd"); db = Db(str(tmp_path / "h.sqlite3"))
+    src = ('import os\n'
+           'def handle(p):\n'
+           '    return {"status": "handled", "body": {"app": os.environ.get("WORLD_APP_TOKEN") == "app-secret",'
+           '"factory": bool(os.environ.get("FACTORY_TOKEN"))}}\n')
+    with db.lock:
+        db.conn.execute("INSERT INTO orders VALUES (?,?,?,?,?,?)",
+                        ("o1", "new", "live", '{"order_id":"o1","world":{"mcp_url":"https://world.example/mcp","app_token":"app-secret","factory_token":"factory-secret"}}', "t", "t"))
+    d1 = ProcessDeployer(wd); d1.bind_world("prod-o1", {"mcp_url": "https://world.example/mcp", "app_token": "app-secret"})
+    reg1 = Registry(db)
+    h, hl = d1("prod-o1", "v1", repo(tmp_path, "a", src)); reg1.register("prod-o1", "v1", h, hl); reg1.activate("prod-o1", "v1"); d1.shutdown()
+    d2 = ProcessDeployer(wd); reg2 = Registry(Db(str(tmp_path / "h.sqlite3")))
+    d2.recover(reg2, Db(str(tmp_path / "h.sqlite3")))
+    try:
+        body = reg2.resolve("prod-o1")[1]({})["body"]
+        assert body == {"app": True, "factory": False}
+    finally:
+        d2.shutdown()
+
 
 def test_recover_after_harness_restart(tmp_path):
     wd = str(tmp_path / "wd"); db = Db(str(tmp_path / "h.sqlite3"))

@@ -10,3 +10,10 @@ workdir*/
 *.sqlite3*
 !conversations/
 .pt_tmp/
+.pt_tmp*/
+.pytest_cache/
+.official_docs/
+*.backup
+*.inspect.backup.json
+Dockerfile.preflight
+diagnose_runner.py

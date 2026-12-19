@@ -54,10 +54,56 @@ DEFAULTS = {  # ASSUMPTION: conservative values used only when the client cannot
     "change_management": "New policy applies only to cases opened after the change goes live.",
 }
 UNKNOWN = re.compile(r"\b(don'?t know|do not know|not sure|no idea|unknown|can'?t say|n/?a)\b", re.I)
+DEFLECT = re.compile(
+    r"ask me about|can'?t confirm|cannot confirm|not my (area|department|call)|"
+    r"you('d| would) (need to|have to) ask|better (asked|placed)|anything specific",
+    re.I,
+)
+CLOCK = re.compile(r"^\s*at\s+\d{1,2}:\d{2}\b", re.I)
+ORDER_CUES = (
+    ("skip", "When a customer asks to skip, what exactly changes, until when, and what must stay the same?"),
+    ("pause", "When a customer asks to pause, what exactly changes, until when, and what must stay the same?"),
+    ("cancel", "When a customer asks to cancel, what is allowed, what is refunded or credited, and what is refused?"),
+    ("address", "When a customer changes an address, until when is that allowed, and what happens after the cutoff?"),
+    ("swap", "When a customer asks to swap a meal or item, which swaps are allowed and which must be refused?"),
+    ("meal", "When a customer asks to swap a meal or item, which swaps are allowed and which must be refused?"),
+    ("missing", "When a customer reports a missing item, what must the desk check and what remedy is allowed?"),
+    ("spoil", "When a customer reports a spoiled item, what must the desk check and what remedy is allowed?"),
+    ("kitchen", "Which kitchen cutoffs, packing rules, or box contents must the desk respect?"),
+    ("account", "Which account, billing, or payment rules must the desk keep correct?"),
+)
 
 
 def substantive(answer: str | None) -> bool:
     return bool(answer) and len(answer.strip()) >= 20 and not UNKNOWN.search(answer)
+
+
+def useful(answer: str | None) -> bool:
+    """A real requirement answer. Status chatter and 'ask someone else' do not count."""
+    return substantive(answer) and not DEFLECT.search(answer or "") and not CLOCK.search(answer or "")
+
+
+_STOP = {"customer", "customers", "product", "ticket", "tickets", "order", "orders", "about",
+         "which", "should", "their", "there", "these", "those", "would", "could", "please",
+         "every", "other", "client", "request"}
+
+
+def _stems(text: str) -> set[str]:
+    return {w[:5] for w in re.findall(r"[a-z]{4,}", (text or "").lower()) if w not in _STOP}
+
+
+RULEISH = re.compile(r"\b(must|never|cannot|can't|always|refuse|required|only if|do not|don't|sign replies)\b", re.I)
+
+
+def recorded(question: str, answer: str | None, person_id: str, rows) -> bool:
+    """Keep a useful answer that addresses the question or states a concrete rule."""
+    if not useful(answer):
+        return False
+    text = (answer or "").strip()
+    overlap = _stems(question) & _stems(text)
+    if len(overlap) >= 2 or RULEISH.search(text) or len(text) >= 90:
+        return True
+    return False
 
 
 def _norm(q: str) -> str:
@@ -65,11 +111,17 @@ def _norm(q: str) -> str:
 
 
 def _pick_person(people: list[dict], keywords, asked: set[str]) -> dict:
+    return _rank_people(people, keywords, "", asked)[0]
+
+
+def _rank_people(people: list[dict], keywords, question: str, asked: set[str]) -> list[dict]:
+    stems = lambda text: {w[:5] for w in re.findall(r"[a-z]{4,}", (text or "").lower())}
+    qstems = stems(question)
     def score(p):
-        return sum(k in p["role"].lower() for k in keywords)
-    ranked = sorted(people, key=lambda p: -score(p))  # stable: ties keep brief order
-    fresh = [p for p in ranked if p["id"] not in asked]
-    return (fresh or ranked)[0]
+        role = str(p.get("role") or "").lower()
+        hint = " ".join(p.get("hints") or [])
+        return 2 * sum(k in role for k in keywords) + 3 * len(qstems & stems(hint))
+    return sorted(people, key=lambda p: (p["id"] in asked, -score(p)))
 
 
 def _ask_with_retry(world, order_id, pid, q, retries=3, sleep=time.sleep):
@@ -93,7 +145,8 @@ def discover(db: Db, world, order_id: str, product_id: str, request_text: str, p
     people = brief.get("people") or []
     if not people:
         raise RuntimeError("world brief lists no people to ask")
-    subject = (brief.get("summary") or request_text or "this product")[:200]
+    summary = str(brief.get("summary") or "").strip()
+    subject = summary[:80] if 0 < len(summary) <= 80 else (str(brief.get("client") or "").strip() or "this product")
     topics = topics or (["change_management", "business_policies", "financial_limits", "approval_requirements"] if prior else list(TOPICS))
     c = db.conn
     with db.lock:  # resume-safe: reuse already stored answers, never re-ask
@@ -103,24 +156,72 @@ def discover(db: Db, world, order_id: str, product_id: str, request_text: str, p
     for r in rows:
         asked_by_topic.setdefault(r[1], set()).add(r[2])
     total = len(rows)
+    repeats: dict[tuple[str, str], int] = {}
+    stale: set[str] = set()
+
+    def remember(person_id, answer):
+        key = (person_id, _norm(answer or ""))
+        if not key[1]:
+            return
+        repeats[key] = repeats.get(key, 0) + 1
+        if repeats[key] >= 2:
+            stale.add(person_id)
+
+    for r in rows:
+        remember(r[2], r[4])
+
+    def ask(topic, person, question):
+        nonlocal total
+        q = question[:500]
+        if person["id"] in stale:
+            return None
+        for r in rows:
+            if r[2] == person["id"] and _norm(r[3]) == _norm(q):
+                return r[4]
+        if total >= max_questions:
+            return None
+        ans, err = _ask_with_retry(world, order_id, person["id"], q, sleep=sleep)
+        with db.lock:
+            cur = c.execute("INSERT OR IGNORE INTO discovery_log (order_id,topic,person_id,question,answer,error,asked_at) VALUES (?,?,?,?,?,?,?)",
+                            (order_id, topic, person["id"], q, ans, err, utcnow()))
+            rid = cur.lastrowid
+        rows.append((rid, topic, person["id"], q, ans))
+        seen_q.add(_norm(q)); asked_by_topic.setdefault(topic, set()).add(person["id"]); total += 1
+        remember(person["id"], ans)
+        return ans
+
+    if not prior:
+        for person in people:
+            for hint in (person.get("hints") or [])[:2]:
+                if total >= max_questions:
+                    break
+                ask("persona_hint", person, hint)
+
+    order_questions = []
+    low = (request_text or "").lower()
+    seen_cue = set()
+    for cue, question in ORDER_CUES:
+        if cue in low and question not in seen_cue:
+            order_questions.append(question)
+            seen_cue.add(question)
 
     for topic in topics:
         need, keywords, variants = TOPICS[topic]
-        for tmpl in variants:
-            have = sum(substantive(r[4]) for r in rows if r[1] == topic)
+        questions = [tmpl.format(subject=subject) for tmpl in variants]
+        if topic == "business_policies":
+            questions = order_questions + questions
+        for q in questions:
+            have = sum(recorded(r[3], r[4], r[2], rows) for r in rows if r[1] == topic)
             if have >= need or total >= max_questions:
                 break
-            q = tmpl.format(subject=subject)
-            if _norm(q) in seen_q:
-                continue
-            person = _pick_person(people, keywords, asked_by_topic.get(topic, set()))
-            ans, err = _ask_with_retry(world, order_id, person["id"], q, sleep=sleep)
-            with db.lock:
-                cur = c.execute("INSERT OR IGNORE INTO discovery_log (order_id,topic,person_id,question,answer,error,asked_at) VALUES (?,?,?,?,?,?,?)",
-                                (order_id, topic, person["id"], q, ans, err, utcnow()))
-                rid = cur.lastrowid
-            rows.append((rid, topic, person["id"], q, ans))
-            seen_q.add(_norm(q)); asked_by_topic.setdefault(topic, set()).add(person["id"]); total += 1
+            ranked = [p for p in _rank_people(people, keywords, q, asked_by_topic.get(topic, set())) if p["id"] not in stale]
+            for k, person in enumerate(ranked[:3]):
+                qq = q if k == 0 else q + (" " * k)  # distinct text per person; log is unique on person+question
+                ans = ask(topic, person, qq)
+                if recorded(qq, ans, person["id"], rows):
+                    break
+                if total >= max_questions:
+                    break
 
     mold = _build_mold(product_id, order_id, request_text, rows, topics, prior)
     if conv_dir:
@@ -138,8 +239,12 @@ def _build_mold(product_id, order_id, request_text, rows, topics, prior: Mold | 
     suffix = f"-v{prior.version + 1}" if prior else ""
     reqs = [Requirement(f"REQ-ORDER{suffix}", request_text, "order", evidence=(f"order:{order_id}",),
                         decision_reason="client's stated request (untrusted text)")]
+    hint_rows = [r for r in rows if r[1] == "persona_hint" and recorded(r[3], r[4], r[2], rows)]
+    for i, r in enumerate(hint_rows, 1):
+        reqs.append(Requirement(f"REQ-persona_hint-{i}{suffix}", r[4].strip(), "persona_hint", evidence=(f"qa:{r[0]}",),
+                                decision_reason=f"answered by {r[2]}"))
     for topic in topics:
-        good = [r for r in rows if r[1] == topic and substantive(r[4])]
+        good = [r for r in rows if r[1] == topic and recorded(r[3], r[4], r[2], rows)]
         sup = tuple(old_by_topic.get(topic, ()))
         if good:
             for i, r in enumerate(good, 1):
