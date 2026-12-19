@@ -47,8 +47,10 @@ def test_every_call_the_client_makes_validates_against_published_schemas():
     w.brief("o1"); w.ask("o1", "rosa", "What is the return window?")
     w.mark_build_complete("o1", {"version": "1.0.0", "product_id": "p"})
     w.report_change_live("o1", "p", "2.0.0", "abc1234"); w.report_change_live("o1", "p", "2.0.0", "")
+    w.report_change_live("o1", "p", "2.0.0", "abc1234", {"health": "https://h.example/healthz"})
     w.practice_reset()
-    assert [c[0] for c in calls] == ["view", "ask_person", "mark_build_complete", "report_change_live", "report_change_live", "practice_reset"]
+    assert [c[0] for c in calls] == ["view", "ask_person", "mark_build_complete", "report_change_live", "report_change_live", "report_change_live", "practice_reset"]
+    assert calls[5][1]["endpoints"] == {"health": "https://h.example/healthz"}
     for name, args in calls:
         assert validate_args(BY[name], args) == [], (name, args)
 

@@ -57,10 +57,20 @@ def test_submit_order_accepts_once_and_runs_pipeline_once(env):
     assert runs == ["o1"]
     assert call(c, "order_status", {"order_id": "o1"})["structuredContent"]["state"] == "queued"
 
+def test_submit_order_schema_lists_factory_required_fields(env):
+    tools = {t["name"]: t for t in rpc(env[0], "tools/list").json()["result"]["tools"]}
+    schema = tools["submit_order"]["inputSchema"]
+    assert schema["required"] == ["order_id", "run_id", "kind", "client_name", "request_text", "world", "virtual_now"]
+    assert schema["properties"]["world"]["required"] == ["mcp_url", "factory_token", "app_token", "expires_at"]
+    for field in ("webhook_secret", "inbound_url", "inbound_secret"):
+        assert field in schema["properties"]["world"]["properties"]
+    assert "model_gateway" in schema["properties"] and "model_gateway" not in schema["required"]
+
+
 def test_submit_validation_and_unknown_order_are_tool_errors(env):
     c = env[0]
     assert call(c, "submit_order", {"order_id": "x", "kind": "bogus"})["isError"]
-    assert call(c, "submit_order", {"order_id": "x", "kind": "change"})["isError"]
+    assert call(c, "submit_order", {**ORDER, "kind": "change"})["isError"]
     assert call(c, "order_status", {"order_id": "nope"})["isError"]
     assert rpc(c, "tools/call", {"name": "nope"}).json()["error"]["code"] == -32602
     assert rpc(c, "bogus").json()["error"]["code"] == -32601
@@ -128,9 +138,11 @@ def test_world_client(sse):
     assert b["people"] == [{"id": "rosa", "name": "Rosa", "role": "head of ops", "hints": []}] and b["summary"] == "Refund desk"
     assert w.ask("o1", "rosa", "q" * 900) == "70%"
     w.mark_build_complete("o1", {"version": "1.0.0"}); w.report_change_live("o2", "p", "2.0.0", "abc")
+    w.report_change_live("o2", "p", "2.0.0", "abc", {"health": "https://h.example/healthz"})
     assert calls[0] == "initialize" and calls.count("initialize") == 1
     assert ("ask_person", {"persona_id": "rosa", "question": "q" * 500}) in calls
     assert ("report_change_live", {"order_id": "o2", "version": "2.0.0", "commit_sha": "abc"}) in calls
+    assert ("report_change_live", {"order_id": "o2", "version": "2.0.0", "commit_sha": "abc", "endpoints": {"health": "https://h.example/healthz"}}) in calls
 
 def test_world_retries_503_then_fails_clearly():
     calls = []; w = McpWorld("https://w/mcp", "ft", client=fake_world(calls, fail_first=2), sleep=lambda s: None)

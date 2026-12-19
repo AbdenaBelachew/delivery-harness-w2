@@ -21,6 +21,7 @@ from harness.delivery.mold import Mold
 from harness.core.registry import Registry
 from harness.delivery.repo import ProductRepo, RepoError
 from harness.delivery.routing import Router
+from harness.world.client import https_url, release_urls
 
 
 def contract_version(v: str) -> str:
@@ -331,20 +332,21 @@ class Pipeline:
             self.db.conn.execute("INSERT INTO releases (release_id,product_id,version,commit_sha,repo,simhours_run_id,created_at) VALUES (?,?,?,?,?,?,?)",
                                  (f"{product_id}:{version}", product_id, version, release_sha, repo.remote or str(repo.path), run_id, utcnow()))
         self._ledger(order_id, product_id, "RELEASE", run_id, agent="release", outcome="live", sha=release_sha)
+        webhook_url, endpoints = release_urls(self.public_url, product_id)
         if kind != "change" and hasattr(world, "mark_build_complete"):
-            pub = self.public_url.rstrip("/")
             rel = {"version": contract_version(version), "product_id": product_id, "commit_sha": release_sha,
                    "notes": f"built by harness; mold v{mold.version}; run {run_id}"}
-            if repo.remote:
-                rel["repo_url"] = repo.remote
-            if pub:
-                rel["webhook_url"] = f"{pub}/webhooks/{product_id}"
-                rel["endpoints"] = {"health": f"{pub}/healthz"}
+            remote = https_url(repo.remote)
+            if remote:
+                rel["repo_url"] = remote
+            if webhook_url:
+                rel["webhook_url"] = webhook_url
+                rel["endpoints"] = endpoints
             world.mark_build_complete(order_id, rel)
             self._audit("build_marked_complete", order_id, f"{product_id} {version}")
         self._set_state(order_id, "live")
         if kind == "change":
-            world.report_change_live(order_id, product_id, contract_version(version), release_sha)
+            world.report_change_live(order_id, product_id, contract_version(version), release_sha, endpoints or None)
             self._audit("change_reported_live", order_id, f"{product_id} {version} {release_sha}")
 
     def _kind(self, order_id):

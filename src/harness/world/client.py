@@ -20,6 +20,33 @@ log = logging.getLogger("harness.mcp")
 # start cannot open several handshakes that the server then leaves unanswered.
 _INIT_SLOTS = threading.BoundedSemaphore(1)
 _RETRY_STATUS = {429, 502, 503, 504}
+_HTTPS = "https://"
+
+
+def https_url(url: str | None) -> str:
+    """Return a contract-legal HTTPS URL, or empty when the value must be omitted."""
+    raw = (url or "").strip()
+    if raw.startswith(_HTTPS) and " " not in raw and 8 < len(raw) <= 500:
+        return raw
+    return ""
+
+
+def https_endpoints(endpoints: dict | None) -> dict:
+    if not isinstance(endpoints, dict):
+        return {}
+    out = {}
+    for key, value in endpoints.items():
+        url = https_url(value if isinstance(value, str) else "")
+        if isinstance(key, str) and key and url:
+            out[key] = url
+    return out
+
+
+def release_urls(public_url: str, product_id: str) -> tuple[str, dict]:
+    base = https_url((public_url or "").rstrip("/"))
+    if not base:
+        return "", {}
+    return f"{base}/webhooks/{product_id}", {"health": f"{base}/healthz"}
 
 
 class World(Protocol):
@@ -31,7 +58,7 @@ class World(Protocol):
 
     def ask(self, order_id: str, person_id: str, question: str) -> str: ...
 
-    def report_change_live(self, order_id: str, product_id: str, version: str, commit: str) -> None: ...
+    def report_change_live(self, order_id: str, product_id: str, version: str, commit: str, endpoints: dict | None = None) -> None: ...
 
 
 class WorldError(Exception):
@@ -318,10 +345,13 @@ class McpWorld:
     def mark_build_complete(self, order_id: str, release: dict) -> dict:
         return self.call_tool("mark_build_complete", {"order_id": order_id, "release": release})  # repeat returns first result
 
-    def report_change_live(self, order_id: str, product_id: str, version: str, commit: str) -> None:
+    def report_change_live(self, order_id: str, product_id: str, version: str, commit: str, endpoints: dict | None = None) -> None:
         args = {"order_id": order_id, "version": version}
         if commit:
             args["commit_sha"] = commit
+        clean = https_endpoints(endpoints)
+        if clean:
+            args["endpoints"] = clean
         self.call_tool("report_change_live", args)
 
     def practice_reset(self) -> dict:

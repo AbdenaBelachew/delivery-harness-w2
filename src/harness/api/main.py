@@ -35,11 +35,18 @@ def create_app(config: Config | None = None, db: Db | None = None, registry: Reg
         if deployer is not None and hasattr(deployer, "recover"):
             deployer.recover(reg, db)  # relaunch active versions after a restart
         relay = None
-        if cfg.relay_key:  # Relay transport: connect OUT to Sim Hours; no public address needed
-            from harness.world.relay import RelayWorker
-            relay = RelayWorker(cfg.relay_url, cfg.relay_key, app.state.call_tool, app.state.dispatch_event, app.state.current_product)
-            relay.start()
-            app.state.relay = relay
+        if cfg.relay_url or cfg.relay_key:  # Relay transport: connect OUT to Sim Hours; no public address needed
+            if not (cfg.relay_url and cfg.relay_key):
+                log.error("relay not started: both relay URL and key are required")
+            else:
+                from harness.world.relay import RelayWorker
+                try:
+                    relay = RelayWorker(cfg.relay_url, cfg.relay_key, app.state.call_tool, app.state.dispatch_event, app.state.current_product)
+                    relay.start()
+                    app.state.relay = relay
+                except Exception as e:
+                    log.error("relay startup failed: %s", type(e).__name__)
+                    raise
         yield
         if relay:
             relay.stop()
@@ -103,13 +110,38 @@ def create_app(config: Config | None = None, db: Db | None = None, registry: Reg
             raise ToolError(400, f"{field} required")
         return v
 
+    WORLD_REQUIRED = ("mcp_url", "factory_token", "app_token", "expires_at")
+    WORLD_OPTIONAL = ("webhook_secret", "inbound_url", "inbound_secret")
+
+    def need_world(body: dict) -> dict:
+        world = body.get("world")
+        if not isinstance(world, dict):
+            raise ToolError(400, "world required")
+        for field in WORLD_REQUIRED:
+            v = world.get(field)
+            if not isinstance(v, str) or not v.strip():
+                raise ToolError(400, f"world.{field} required")
+        for field in WORLD_OPTIONAL:
+            if field in world and world[field] is not None and not isinstance(world[field], str):
+                raise ToolError(400, f"world.{field} must be a string")
+        return world
+
     def t_describe(_: dict) -> dict:
         return {"contract_version": "1", "name": "verified-delivery-harness", "version": "0.1.0",
                 "tools": ["describe", "submit_order", "order_status", "deliver"]}
 
     def t_submit_order(body: dict) -> tuple[dict, str | None]:
+        if not isinstance(body, dict):
+            raise ToolError(400, "order must be an object")
         order_id = need(body, "order_id")
-        kind = {"new_product": "new", "new": "new", "change": "change"}.get(body.get("kind", "new_product"))
+        need(body, "run_id")
+        need(body, "client_name")
+        need(body, "request_text")
+        need(body, "virtual_now")
+        need_world(body)
+        if body.get("model_gateway") is not None and not isinstance(body.get("model_gateway"), dict):
+            raise ToolError(400, "model_gateway must be an object")
+        kind = {"new_product": "new", "change": "change"}.get(body.get("kind"))
         if kind is None:
             raise ToolError(400, "kind must be new_product|change")
         if kind == "change":
@@ -197,10 +229,17 @@ def create_app(config: Config | None = None, db: Db | None = None, registry: Reg
     TOOLS = [
         {"name": "describe", "description": "Health check and contract version.", "inputSchema": {"type": "object", "properties": {}}},
         {"name": "submit_order", "description": "Place a new_product or change order.",
-         "inputSchema": {"type": "object", "required": ["order_id", "kind", "request_text"], "properties": {
+         "inputSchema": {"type": "object",
+             "required": ["order_id", "run_id", "kind", "client_name", "request_text", "world", "virtual_now"],
+             "properties": {
              "order_id": {"type": "string"}, "run_id": {"type": "string"}, "kind": {"type": "string", "enum": ["new_product", "change"]},
              "product_id": {"type": "string"}, "client_name": {"type": "string"}, "request_text": {"type": "string"},
-             "world": {"type": "object"}, "virtual_now": {"type": "string"}, "model_gateway": {"type": "object"}}}},
+             "world": {"type": "object", "required": ["mcp_url", "factory_token", "app_token", "expires_at"],
+                       "properties": {"mcp_url": {"type": "string"}, "factory_token": {"type": "string"},
+                                      "app_token": {"type": "string"}, "expires_at": {"type": "string"},
+                                      "webhook_secret": {"type": "string"}, "inbound_url": {"type": "string"},
+                                      "inbound_secret": {"type": "string"}}},
+             "virtual_now": {"type": "string"}, "model_gateway": {"type": "object"}}}},
         {"name": "order_status", "description": "State of an order.", "inputSchema": {"type": "object", "required": ["order_id"], "properties": {"order_id": {"type": "string"}}}},
         {"name": "deliver", "description": "Pass a live request to the product's live version.",
          "inputSchema": {"type": "object", "required": ["product_id", "request_id", "kind"], "properties": {

@@ -18,7 +18,7 @@ CHANGE = ("Our holiday returns policy starts now. Orders delivered from November
 class W(FakeWorld):
     def __init__(self): super().__init__(); self.built, self.live = [], []
     def mark_build_complete(self, oid, rel): self.built.append((oid, rel)); return {"seq": 1}
-    def report_change_live(self, oid, pid, version, commit): self.live.append((oid, pid, version, commit))
+    def report_change_live(self, oid, pid, version, commit, endpoints=None): self.live.append((oid, pid, version, commit, endpoints))
 
 def rpc(c, name, args):
     raw = json.dumps({"jsonrpc": "2.0", "id": 1, "method": "tools/call", "params": {"name": name, "arguments": args}}).encode()
@@ -37,7 +37,7 @@ def env(tmp_path):
 
 def order(kind="new_product", oid="o1", **k):
     return {"order_id": oid, "run_id": "r1", "kind": kind, "client_name": "Halden", "request_text": "refunds", "virtual_now": "2026-12-14T08:00:00Z",
-            "world": {"mcp_url": "m", "factory_token": "f", "app_token": "a", "webhook_secret": S}, **k}
+            "world": {"mcp_url": "https://w/mcp", "factory_token": "f", "app_token": "a", "expires_at": "2026-12-31T00:00:00Z", "webhook_secret": S}, **k}
 
 def test_parse_change_numbers():
     p = parse_change(CHANGE, POLICY_V1)
@@ -59,7 +59,7 @@ def test_full_shift(env):
     assert [x[1]["amount"] for x in w.effects("payments_refund")] == [17200, 41200]
     # change order mid-shift
     assert rpc(c, "submit_order", order("change", "o2", product_id="prod-o1", request_text=CHANGE, virtual_now="2026-12-14T10:00:00Z"))["accepted"]
-    assert rpc(c, "order_status", {"order_id": "o2"})["state"] == "live" and w.live == [("o2", "prod-o1", "2.0.0", "")]
+    assert rpc(c, "order_status", {"order_id": "o2"})["state"] == "live" and w.live == [("o2", "prod-o1", "2.0.0", "", {"health": "https://h.example/healthz"})]
     w.order("O3", "Rain jacket", 180, "2026-12-01"); w.ticket("T3", "too big", order="O3", created="2026-12-14T11:00:00Z")
     r = rpc(c, "deliver", {"product_id": "prod-o1", "request_id": "r3", "kind": "ticket.created", "virtual_now": "2026-12-14T09:00:00Z", "payload": {"ticket_id": "T3"}})
     assert r["status"] == "deferred" and r["served_by_version"] == "2.0.0"            # $172 now needs approval (limit $150)

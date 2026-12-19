@@ -31,8 +31,11 @@ def test_describe(env):
 def test_submit_and_status_idempotent():
     calls = []
     app = create_app(CFG, Db(), pipeline=lambda oid: calls.append(oid)); c = TestClient(app)
-    r1 = post(c, "/submit_order", {"order_id": "o1", "brief": "x"}).json()
-    r2 = post(c, "/submit_order", {"order_id": "o1", "brief": "x"}).json()
+    order = {"order_id": "o1", "run_id": "r1", "kind": "new_product", "client_name": "Halden", "request_text": "x",
+             "virtual_now": "2026-12-01T00:00:00Z",
+             "world": {"mcp_url": "https://w/mcp", "factory_token": "f", "app_token": "a", "expires_at": "2026-12-31T00:00:00Z"}}
+    r1 = post(c, "/submit_order", order).json()
+    r2 = post(c, "/submit_order", order).json()
     assert r1["state"] == "queued" and not r1["duplicate"] and r2["duplicate"]
     assert calls == ["o1"]
     assert post(c, "/order_status", {"order_id": "o1"}).json()["state"] == "queued"
