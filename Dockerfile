@@ -1,10 +1,16 @@
 # Build: docker buildx build --platform linux/amd64 -t verified-delivery-harness .
 # BASE can point at an internal/allowed mirror, e.g. --build-arg BASE=harbor.example/library/python:3.12-slim
+# A previously built harness image can also be used as BASE; it already runs as USER harness.
 ARG BASE=python:3.12-slim
 FROM --platform=linux/amd64 ${BASE}
+USER root
 WORKDIR /app
-RUN apt-get update && apt-get install -y --no-install-recommends git && rm -rf /var/lib/apt/lists/* \
- && useradd --create-home --uid 10001 harness
+RUN if ! command -v git >/dev/null 2>&1; then \
+      apt-get update && apt-get install -y --no-install-recommends git && rm -rf /var/lib/apt/lists/*; \
+    fi \
+ && if ! id -u harness >/dev/null 2>&1; then \
+      useradd --create-home --uid 10001 harness; \
+    fi
 COPY requirements.txt .
 RUN pip install --no-cache-dir -r requirements.txt
 COPY src ./src
