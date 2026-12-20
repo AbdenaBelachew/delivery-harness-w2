@@ -1,6 +1,6 @@
 # IMPLEMENTATION STATUS
 Labels: **VERIFIED** (observed against the real Sim Hours service) · **TESTED LOCALLY** (automated tests, fakes/mocks) · **IMPLEMENTED** (code exists, no meaningful test) · **ASSUMED** (shape guessed, isolated) · **MISSING**.
-Test suite: 391 passed, 7 skipped, 0 failed in 283.13s (`$env:PYTHONPATH="src"; .\.venv\Scripts\python.exe -m pytest .\tests -q`), re-run on 2026-12-19 after the runtime mutation-coverage repair. The 7 skips are POSIX tests in `tests/test_execution_boundary.py` on this Windows host. Local default-mold examiner mutation: 23/25 = 0.92 with `seed=0` and `max_mutants=25`. Official `factory-contract-check` was not re-run. The last live mutation score remains 7/25 = 0.28.
+Test suite: 605 passed, 7 skipped, 0 failed in 458s (re-run 2026-12-20) (`$env:PYTHONPATH="src"; .\.venv\Scripts\python.exe -m pytest .\tests -q`), re-run on 2026-12-19 after the runtime mutation-coverage repair. The 7 skips are POSIX tests in `tests/test_execution_boundary.py` on this Windows host. Local default-mold examiner mutation: 23/25 = 0.92 with `seed=0` and `max_mutants=25`. Official `factory-contract-check` was not re-run. The last live mutation score remains 7/25 = 0.28.
 
 | Area | Status | Evidence / limits |
 |---|---|---|

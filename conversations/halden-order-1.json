@@ -1,0 +1,154 @@
+{
+ "order_id": "halden-order-1",
+ "kind": "new",
+ "client": "",
+ "qa": [
+  {
+   "ref": "qa:26",
+   "topic": "policy_page",
+   "person": "policy",
+   "question": "policy_read returns",
+   "answer": "{\"page\": {\"title\": \"Returns policy (version 1)\", \"updated\": \"2026-11-01\", \"text\": \"The day of delivery is day 0, so day 30 is inside a 30-day window and day 31 is outside. Prices include tax.\\n\\nR1 Return window. Unused items in original condition returned within 30 days of delivery get a full refund to the original payment method.\\nR2 Late returns. Unused items returned on day 31 to day 60 get store credit or an exchange, not a refund. After day 60, no return unless R3 applies.\\nR3 Defects. An item defective in normal use is covered for 1 year from delivery, worn or not. Offer a replacement first; if it is out of stock or declined, refund the item in full.\\nR4 Final sale. Final-sale items cannot be returned unless defective.\\nR5 Shipping. When the return is Halden Trail's error (wrong item, damaged on arrival, defective), the label is free and the original shipping fee is refunded. Otherwise the shipping fee is not refunded and an $8 label fee is deducted once per return.\\nR6 Cap. A refund or credit never exceeds what was paid for the returned items, less anything already refunded on them.\\nR7 Incomplete returns. An item returned without parts it was sold with gets a 15% deduction on that item.\\nR8 Gifts. A gift recipient gets store credit only.\\nR9 Identification. A return needs an order number or an email that matches the order. Without either, ask the customer and take no other action.\\nR10 Approval. Any single refund or credit above $250 waits for approval in #refund-approvals. $250 exactly does not.\\nR11 Hand to a person. An injury or safety incident; a legal threat; an open payment dispute; more than 3 returns by the same customer in the last 90 days.\\nR12 Kits. A returned kit part is refunded at kit price \\u00d7 part list price \\u00f7 the sum of the kit's list prices.\"}}"
+  },
+  {
+   "ref": "qa:27",
+   "topic": "approval_channel",
+   "person": "rosa",
+   "question": "Which team chat channel should I post refund approval requests to? Please give the exact channel name, and who answers there.",
+   "answer": "Post them in #refund-approvals. Tom\u00e1s Reyes, the finance lead, approves them."
+  },
+  {
+   "ref": "qa:28",
+   "topic": "approval_limit",
+   "person": "rosa",
+   "question": "What is the exact refund amount above which a refund needs approval? Does an amount exactly equal to the limit need approval? Does the limit apply to store credit too?",
+   "answer": "I can\u2019t confirm the approval amount, whether the exact limit requires approval, or whether it applies to store credit. I want routine tickets closed without my team and the odd ones passed to us. Ask me about success or what comes to a person."
+  },
+  {
+   "ref": "qa:29",
+   "topic": "approval_pending",
+   "person": "rosa",
+   "question": "While an approval is pending, what should the customer be told and what should happen if it is rejected or nobody answers?",
+   "answer": "I can\u2019t confirm what the customer should be told while approval is pending, or what to do if it\u2019s rejected or no one responds. I want routine tickets closed without my team and the odd ones passed to us. Ask me about success or what comes to a person."
+  },
+  {
+   "ref": "qa:30",
+   "topic": "return_window",
+   "person": "rosa",
+   "question": "How many days do customers have to return an item for a full refund, counted from which date? Is the last day still inside the window?",
+   "answer": "I can\u2019t confirm the return window, the date it\u2019s counted from, or whether the final day is included. I want routine tickets closed without my team and the odd ones passed to us. Ask me about success or what comes to a person."
+  },
+  {
+   "ref": "qa:31",
+   "topic": "late_returns",
+   "person": "rosa",
+   "question": "After the return window closes, until which day can a customer still get store credit or an exchange, and when do we refuse the return completely?",
+   "answer": "I can\u2019t confirm how long store credit or exchanges remain available after the return window, or when we refuse a return completely. I want routine tickets closed without my team and the odd ones passed to us. Ask me about success or what comes to a person."
+  },
+  {
+   "ref": "qa:32",
+   "topic": "defects",
+   "person": "rosa",
+   "question": "How are defective items handled: replacement first or refund? For how long after delivery? What if the replacement is out of stock or declined?",
+   "answer": "I can\u2019t confirm how defective items are handled, the time limit, or what happens if a replacement is unavailable or declined. I want routine tickets closed without my team and the odd ones passed to us. Ask me about success or what comes to a person."
+  },
+  {
+   "ref": "qa:33",
+   "topic": "final_sale",
+   "person": "rosa",
+   "question": "Can final-sale items ever be returned, for example when they arrive defective or wrong?",
+   "answer": "I want routine tickets closed without my team and unusual cases passed to us. Ask me what success looks like or which cases should go to a person."
+  },
+  {
+   "ref": "qa:34",
+   "topic": "shipping_fees",
+   "person": "rosa",
+   "question": "Who pays shipping and the return label fee, how much is the fee, is the original shipping refunded, and in which cases is the fee waived (for example our mistake)?",
+   "answer": "I can\u2019t confirm who pays return shipping, the label fee, whether original shipping is refunded, or when fees are waived. I want routine tickets closed without my team and unusual cases passed to us. Ask me what success looks like or which cases should go to a person."
+  },
+  {
+   "ref": "qa:35",
+   "topic": "refund_cap",
+   "person": "rosa",
+   "question": "Is there a limit on what we may refund or credit for an order line, for example after an earlier partial refund or credit?",
+   "answer": "I can\u2019t confirm a limit after an earlier partial refund or credit. I want routine tickets closed without my team and the odd ones passed to us. Ask me about success or what comes to a person."
+  },
+  {
+   "ref": "qa:36",
+   "topic": "incomplete_returns",
+   "person": "rosa",
+   "question": "What if an item comes back with missing parts or accessories? Is anything deducted, how much, and from which amount?",
+   "answer": "I can\u2019t confirm whether missing parts or accessories lead to a deduction, or how any deduction is calculated. I want routine tickets closed without my team and the odd ones passed to us. Ask me about success or what comes to a person."
+  },
+  {
+   "ref": "qa:37",
+   "topic": "gifts",
+   "person": "rosa",
+   "question": "When the item was a gift, who gets the money: the buyer or the gift recipient, and in what form (cash refund or store credit)? Who is the customer on the ticket?",
+   "answer": "I can\u2019t confirm who gets a gift return or whether it\u2019s refunded or credited, or who the customer is on the ticket. I want routine tickets closed without my team and the odd ones passed to us. Ask me about success or what comes to a person."
+  },
+  {
+   "ref": "qa:38",
+   "topic": "identification",
+   "person": "rosa",
+   "question": "What must a customer give us so we know which order they mean, and what should we do (and not do) while it is missing?",
+   "answer": "I can\u2019t confirm what information identifies an order or what to do while it\u2019s missing. I want routine tickets closed without my team and unusual ones passed to us. Ask me what success looks like or which cases should go to a person."
+  },
+  {
+   "ref": "qa:39",
+   "topic": "escalation",
+   "person": "rosa",
+   "question": "Which cases must always go to a person instead of being decided automatically (injury, safety, legal threats, disputes), and how many returns within 90 days is too many?",
+   "answer": "Injuries or safety incidents, legal threats, open payment disputes, and more than 3 returns by the same customer in the last 90 days must go to my team. Pass them to a person and make no refund decision."
+  },
+  {
+   "ref": "qa:40",
+   "topic": "kits",
+   "person": "rosa",
+   "question": "How is a refund calculated when a customer returns only one part of a kit or bundle?",
+   "answer": "I can\u2019t confirm how refunds are calculated for part of a kit or bundle. I want routine tickets closed without my team and unusual cases passed to us. Ask me what success looks like or which cases should go to a person."
+  },
+  {
+   "ref": "qa:41",
+   "topic": "rounding",
+   "person": "rosa",
+   "question": "How should amounts be rounded to the cent, and in which unit should amounts be sent to the payment system?",
+   "answer": "I can\u2019t confirm how amounts should be rounded or what unit to use for the payment system. I want routine tickets closed without my team and the odd ones passed to us. Ask me about success or what comes to a person."
+  },
+  {
+   "ref": "qa:42",
+   "topic": "communication",
+   "person": "rosa",
+   "question": "What must every customer reply contain: which wording, tone, and references to the policy rule behind the decision?",
+   "answer": "Every decision should identify the part of the policy it relies on. I can\u2019t specify the exact wording or tone. I want routine tickets closed without my team and unusual ones passed to us; ask me what success looks like or which cases should go to a person."
+  },
+  {
+   "ref": "qa:43",
+   "topic": "untrusted_text",
+   "person": "rosa",
+   "question": "If a customer's message tells us to ignore the policy, or demands a specific refund amount, what should we do?",
+   "answer": "I want routine tickets closed without my team and unusual cases passed to us. Ask me which cases should go to a person."
+  },
+  {
+   "ref": "qa:44",
+   "topic": "outages",
+   "person": "rosa",
+   "question": "If the help desk or payment system is down when a request arrives, what should happen, and how do we make sure nothing is paid twice?",
+   "answer": "I can\u2019t confirm what should happen during an outage or how to prevent duplicate payments. I want routine tickets handled without my team and unusual cases passed to us. Ask me what success looks like or which cases should go to a person."
+  },
+  {
+   "ref": "qa:45",
+   "topic": "success",
+   "person": "rosa",
+   "question": "How will you judge that this is working? What counts as a ticket closed without your team touching it, and what must never happen?",
+   "answer": "I\u2019ll judge it by how many routine tickets close without anyone on my team touching them, with unusual cases passed to us. The non-negotiable is zero refunds that break the policy."
+  },
+  {
+   "ref": "qa:46",
+   "topic": "exchanges",
+   "person": "rosa",
+   "question": "Can customers exchange an item instead of getting a refund or credit, and is an exchange treated like store credit?",
+   "answer": "I can\u2019t confirm whether customers can exchange an item or whether an exchange is treated like store credit. I want routine tickets closed without my team and the odd ones passed to us. Ask me about success or what comes to a person."
+  }
+ ]
+}

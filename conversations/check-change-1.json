@@ -1,0 +1,42 @@
+{
+ "order_id": "check-change-1",
+ "kind": "change",
+ "client": "",
+ "qa": [
+  {
+   "ref": "qa:21",
+   "topic": "change_timing",
+   "person": "sam",
+   "question": "For this policy change: does it apply to tickets already open before it started, or only to tickets opened after? From which exact moment? (Context: From now on, post every refund in #approvals too.)",
+   "answer": "I don\u2019t know whether this applies to tickets already open or only new ones, or the exact start time. This is a quick check of your harness. Ask me anything."
+  },
+  {
+   "ref": "qa:22",
+   "topic": "change_window",
+   "person": "sam",
+   "question": "For the holiday window: is it based on the delivery date or the date the customer writes in, and are November 15 and December 31 included? (Context: From now on, post every refund in #approvals too.)",
+   "answer": "I don\u2019t know which date the holiday window uses or whether November 15 and December 31 are included. This is a quick check of your harness. Ask me anything."
+  },
+  {
+   "ref": "qa:23",
+   "topic": "change_bonus",
+   "person": "sam",
+   "question": "For the late-return credit bonus: which amount is the 10% calculated on (before or after the label fee), and how is it rounded? (Context: From now on, post every refund in #approvals too.)",
+   "answer": "This is a quick check of your harness. Ask me anything."
+  },
+  {
+   "ref": "qa:24",
+   "topic": "change_limit",
+   "person": "sam",
+   "question": "For the new approval limit: is an amount exactly equal to the limit still allowed without approval, and does it also apply to store credit and to tickets that are already waiting for approval? (Context: From now on, post every refund in #approvals too.)",
+   "answer": null
+  },
+  {
+   "ref": "qa:25",
+   "topic": "change_rest",
+   "person": "sam",
+   "question": "Which rules stay exactly the same after this change? Please list anything else that changes. (Context: From now on, post every refund in #approvals too.)",
+   "answer": null
+  }
+ ]
+}

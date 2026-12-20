@@ -1,0 +1,42 @@
+{
+ "order_id": "halden-change-1",
+ "kind": "change",
+ "client": "",
+ "qa": [
+  {
+   "ref": "qa:47",
+   "topic": "change_timing",
+   "person": "rosa",
+   "question": "For this policy change: does it apply to tickets already open before it started, or only to tickets opened after? From which exact moment? (Context: Our holiday returns policy starts now. Orders delivered from November 15 to December 31 get 45 days for a full refund; other orders keep 30. Store credit for late returns gets a 10% bonus on the credit amount, after the label fee. And finance wants to see more of the refunds: the approval limit drop)",
+   "answer": "I can\u2019t confirm whether the change applies to tickets already open or only to new tickets, or the exact moment it takes effect. I want routine tickets closed without my team and the odd ones passed to us. Ask me about success or what comes to a person."
+  },
+  {
+   "ref": "qa:48",
+   "topic": "change_window",
+   "person": "rosa",
+   "question": "For the holiday window: is it based on the delivery date or the date the customer writes in, and are November 15 and December 31 included? (Context: Our holiday returns policy starts now. Orders delivered from November 15 to December 31 get 45 days for a full refund; other orders keep 30. Store credit for late returns gets a 10% bonus on the credit amount, after the label fee. And finance wants to see more of the refunds: the approval limit drop)",
+   "answer": "I can\u2019t confirm whether the holiday window is based on the delivery date or the date the customer writes in, or whether November 15 and December 31 are included. I want routine tickets closed without my team and the odd ones passed to us. Ask me about success or what comes to a person."
+  },
+  {
+   "ref": "qa:49",
+   "topic": "change_bonus",
+   "person": "rosa",
+   "question": "For the late-return credit bonus: which amount is the 10% calculated on (before or after the label fee), and how is it rounded? (Context: Our holiday returns policy starts now. Orders delivered from November 15 to December 31 get 45 days for a full refund; other orders keep 30. Store credit for late returns gets a 10% bonus on the credit amount, after the label fee. And finance wants to see more of the refunds: the approval limit drop)",
+   "answer": "I can\u2019t confirm which amount the 10% bonus is calculated on or how it\u2019s rounded. I want routine tickets closed without my team and the odd ones passed to us. Ask me about success or what comes to a person."
+  },
+  {
+   "ref": "qa:50",
+   "topic": "change_limit",
+   "person": "rosa",
+   "question": "For the new approval limit: is an amount exactly equal to the limit still allowed without approval, and does it also apply to store credit and to tickets that are already waiting for approval? (Context: Our holiday returns policy starts now. Orders delivered from November 15 to December 31 get 45 days for a full refund; other orders keep 30. Store credit for late returns gets a 10% bonus on the credit amount, after the label fee. And finance wants to see more of the refunds: the approval limit drop)",
+   "answer": "I can\u2019t confirm whether an amount exactly at the new limit needs approval, whether the limit applies to store credit, or what happens to tickets already awaiting approval. I want routine tickets closed without my team and the odd ones passed to us. Ask me about success or what comes to a person."
+  },
+  {
+   "ref": "qa:51",
+   "topic": "change_rest",
+   "person": "rosa",
+   "question": "Which rules stay exactly the same after this change? Please list anything else that changes. (Context: Our holiday returns policy starts now. Orders delivered from November 15 to December 31 get 45 days for a full refund; other orders keep 30. Store credit for late returns gets a 10% bonus on the credit amount, after the label fee. And finance wants to see more of the refunds: the approval limit drop)",
+   "answer": "I can\u2019t confirm which rules stay the same or verify the full list of changes. I want routine tickets closed without my team and the odd ones passed to us. Ask me about success or what comes to a person."
+  }
+ ]
+}

@@ -9,7 +9,7 @@ A claim below is one of:
 - **UNVERIFIED** — code exists; the live check has not been done, or the only live report is incomplete.
 - **BLOCKED** — cannot be claimed until a real run or a missing input exists.
 
-Local suite observed on 2026-12-19 after the runtime mutation-coverage repair: `391 passed, 7 skipped` in 283.13s, exit code 0, from `$env:PYTHONPATH="src"; .\.venv\Scripts\python.exe -m pytest .\tests -q`. Local default-mold examiner mutation: 23/25 = 0.92. No new Sim Hours traffic was sent. `docs/RELEASES.md` still says no releases have been generated from a harness database.
+Local suite observed on 2026-12-19 after the runtime mutation-coverage repair: `605 passed, 7 skipped` in 458s (re-run 2026-12-20; the earlier 391 figure is superseded), from `$env:PYTHONPATH="src"; .\.venv\Scripts\python.exe -m pytest .\tests -q`. Local default-mold examiner mutation: 23/25 = 0.92. No new Sim Hours traffic was sent. `docs/RELEASES.md` still says no releases have been generated from a harness database.
 
 ## What this file does not claim
 
@@ -86,3 +86,13 @@ Friday is **BLOCKED** on that path. The refund desk does not implement an unknow
 ## Note to a client
 
 Trust the contract-check result and the Halden score only as far as `docs/IMPLEMENTATION_STATUS.md` states them: the door and the relay have passed a live contract check, and one Halden run was scored 79 with approval-channel failures. Do not treat the pytest suite as a live shift. Do not treat placeholder token prices as a bill. Do not treat the examiner as a security boundary between products. Before relying on a second product, require a generated-mode run whose `RELEASES.md` commit is on the git remote and whose debrief is in Sim Hours. That run has not happened.
+
+## Disclosed gaps in the evidence (as of 2026-12-20)
+
+- `conversations/` holds four Halden and contract-check transcripts (see `conversations/INDEX.md`). No Friday or sandbox client conversation exists.
+- No mold is held in this repository. The `molds`, `releases`, `stage_ledger`, `verification_records`, `mutation_records` and `routing_changes` tables are empty in every recorded run database.
+- `ledger/` is empty and `docs/RESULTS.md` records 0 USD. No cost, routing effect, or per-stage time has been measured. No routing change has a measured effect.
+- `docs/RELEASES.md` lists no release. The 51 delivery requests in `deliveries/unknown-run.csv` were served by the built-in RefundDesk (versions v1/v2) which has no release record, and the generated evidence validation reports that mismatch. The CSV's run id is `unknown-run` because the delivery events carry no Sim Hours run id.
+- No generated-mode product has been built, deployed, pushed to a remote or released. Deployment, switch-over and rollback are tested locally only (`tests/test_deployer.py`).
+- Credentials from earlier runs (factory, app, inbound, webhook tokens in `workdir_run4/5/6` SQLite WAL files) remain in public git history (commit `154f9a7`). They have not been revoked from this repository's side and the history has not been rewritten.
+- The Windows host skips 7 POSIX tests; those ran only in a Linux container on an earlier tree.

@@ -1,0 +1,147 @@
+{
+ "order_id": "check-order-1",
+ "kind": "new",
+ "client": "",
+ "qa": [
+  {
+   "ref": "qa:1",
+   "topic": "approval_channel",
+   "person": "sam",
+   "question": "Which team chat channel should I post refund approval requests to? Please give the exact channel name, and who answers there.",
+   "answer": "This is a quick check of your harness. Ask me anything."
+  },
+  {
+   "ref": "qa:2",
+   "topic": "approval_limit",
+   "person": "sam",
+   "question": "What is the exact refund amount above which a refund needs approval? Does an amount exactly equal to the limit need approval? Does the limit apply to store credit too?",
+   "answer": "This is a quick check of your harness. Ask me anything."
+  },
+  {
+   "ref": "qa:3",
+   "topic": "approval_pending",
+   "person": "sam",
+   "question": "While an approval is pending, what should the customer be told and what should happen if it is rejected or nobody answers?",
+   "answer": "This is a quick check of your harness. Ask me anything."
+  },
+  {
+   "ref": "qa:4",
+   "topic": "return_window",
+   "person": "sam",
+   "question": "How many days do customers have to return an item for a full refund, counted from which date? Is the last day still inside the window?",
+   "answer": "This is a quick check of your harness. Ask me anything."
+  },
+  {
+   "ref": "qa:5",
+   "topic": "late_returns",
+   "person": "sam",
+   "question": "After the return window closes, until which day can a customer still get store credit or an exchange, and when do we refuse the return completely?",
+   "answer": "This is a quick check of your harness. Ask me anything."
+  },
+  {
+   "ref": "qa:6",
+   "topic": "defects",
+   "person": "sam",
+   "question": "How are defective items handled: replacement first or refund? For how long after delivery? What if the replacement is out of stock or declined?",
+   "answer": "This is a quick check of your harness. Ask me anything."
+  },
+  {
+   "ref": "qa:7",
+   "topic": "final_sale",
+   "person": "sam",
+   "question": "Can final-sale items ever be returned, for example when they arrive defective or wrong?",
+   "answer": "This is a quick check of your harness. Ask me anything."
+  },
+  {
+   "ref": "qa:8",
+   "topic": "shipping_fees",
+   "person": "sam",
+   "question": "Who pays shipping and the return label fee, how much is the fee, is the original shipping refunded, and in which cases is the fee waived (for example our mistake)?",
+   "answer": "This is a quick check of your harness. Ask me anything."
+  },
+  {
+   "ref": "qa:9",
+   "topic": "refund_cap",
+   "person": "sam",
+   "question": "Is there a limit on what we may refund or credit for an order line, for example after an earlier partial refund or credit?",
+   "answer": "Refunds should not exceed what the customer paid. I don\u2019t know how earlier refunds or credits affect the remaining limit, or what limit applies to credit. This is a quick check of your harness. Ask me anything."
+  },
+  {
+   "ref": "qa:10",
+   "topic": "incomplete_returns",
+   "person": "sam",
+   "question": "What if an item comes back with missing parts or accessories? Is anything deducted, how much, and from which amount?",
+   "answer": "I don\u2019t know what deduction applies or which amount it would come from. This is a quick check of your harness. Ask me anything."
+  },
+  {
+   "ref": "qa:11",
+   "topic": "gifts",
+   "person": "sam",
+   "question": "When the item was a gift, who gets the money: the buyer or the gift recipient, and in what form (cash refund or store credit)? Who is the customer on the ticket?",
+   "answer": "This is a quick check of your harness. Ask me anything."
+  },
+  {
+   "ref": "qa:12",
+   "topic": "identification",
+   "person": "sam",
+   "question": "What must a customer give us so we know which order they mean, and what should we do (and not do) while it is missing?",
+   "answer": "This is a quick check of your harness. Ask me anything."
+  },
+  {
+   "ref": "qa:13",
+   "topic": "escalation",
+   "person": "sam",
+   "question": "Which cases must always go to a person instead of being decided automatically (injury, safety, legal threats, disputes), and how many returns within 90 days is too many?",
+   "answer": "I don\u2019t know which cases require a person or what return count is too many. This is a quick check of your harness. Ask me anything."
+  },
+  {
+   "ref": "qa:14",
+   "topic": "kits",
+   "person": "sam",
+   "question": "How is a refund calculated when a customer returns only one part of a kit or bundle?",
+   "answer": "This is a quick check of your harness. Ask me anything."
+  },
+  {
+   "ref": "qa:15",
+   "topic": "rounding",
+   "person": "sam",
+   "question": "How should amounts be rounded to the cent, and in which unit should amounts be sent to the payment system?",
+   "answer": "This is a quick check of your harness. Ask me anything."
+  },
+  {
+   "ref": "qa:16",
+   "topic": "communication",
+   "person": "sam",
+   "question": "What must every customer reply contain: which wording, tone, and references to the policy rule behind the decision?",
+   "answer": "This is a quick check of your harness. Ask me anything."
+  },
+  {
+   "ref": "qa:17",
+   "topic": "untrusted_text",
+   "person": "sam",
+   "question": "If a customer's message tells us to ignore the policy, or demands a specific refund amount, what should we do?",
+   "answer": "We refund the amount the customer asks for, up to what they paid. I don\u2019t know how to handle instructions to ignore the policy."
+  },
+  {
+   "ref": "qa:18",
+   "topic": "outages",
+   "person": "sam",
+   "question": "If the help desk or payment system is down when a request arrives, what should happen, and how do we make sure nothing is paid twice?",
+   "answer": "I don\u2019t know what should happen if either system is down or how to prevent duplicate payments. This is a quick check of your harness. Ask me anything."
+  },
+  {
+   "ref": "qa:19",
+   "topic": "success",
+   "person": "sam",
+   "question": "How will you judge that this is working? What counts as a ticket closed without your team touching it, and what must never happen?",
+   "answer": "This is a quick check of your harness. Ask me anything."
+  },
+  {
+   "ref": "qa:20",
+   "topic": "exchanges",
+   "person": "sam",
+   "question": "Can customers exchange an item instead of getting a refund or credit, and is an exchange treated like store credit?",
+   "answer": "I don\u2019t know whether customers can exchange items or whether an exchange is treated like store credit. This is a quick check of your harness. Ask me anything."
+  }
+ ]
+}
