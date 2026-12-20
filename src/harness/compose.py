@@ -7,6 +7,7 @@ The environment fallback is OpenAI chat completions when SIMHOURS_MODEL_OPENAI_B
 OpenRouter, even if an Anthropic URL is also set. Otherwise Anthropic is used when its URL is set,
 then any other OpenAI-compatible base URL. Neither wire format has been called live."""
 import os
+from pathlib import Path
 from urllib.parse import urlparse
 
 from harness.core.config import Config
@@ -86,10 +87,24 @@ def build_generated(cfg: Config, db: Db, reg: Registry, env):
     mk_exam = lambda ag: IndependentExaminer(f"{cfg.workdir}/examiner_checks", ModelSpecSource(ag, exam_model))   # noqa: E731
     examiner = mk_exam(agent or ModelAgent("", ""))                       # fallback only; real orders use examiner_for
     examiner_for = lambda payload, ag: mk_exam(ag)                        # noqa: E731 (per order: usage/mutation state and gateway never shared)
-    deployer = ProcessDeployer(f"{cfg.workdir}/deploy")
-    pipe = Pipeline(db, cfg.workdir, None, agent, examiner, reg, deployer, models={"strong": strong, "cheap": cheap},
-                    git_remote=cfg.git_remote, budget_usd=cfg.budget_usd, world_factory=world_factory(), public_url=cfg.public_url, agent_for=agent_for, examiner_for=examiner_for)
+    deployer = ProcessDeployer(f"{cfg.workdir}/deploy", request_timeout=float(env.get("HARNESS_PRODUCT_TIMEOUT_S") or 45))
+    git_remote = cfg.git_remote or str(Path(cfg.workdir) / "git" / "{product_id}.git")
+    from harness.delivery.agents import gateway_attribution
+    env_proto = "openai_chat" if (openai_base and not anthropic_base) or (openai_base and _openrouter(openai_base)) else "anthropic_messages"
+    env_base = openai_base if env_proto == "openai_chat" else anthropic_base
+    attribution_for = lambda payload: gateway_attribution(payload.get("model_gateway"), env_base, env_proto,   # noqa: E731
+                                                          {"strong": strong, "cheap": cheap, "examiner": exam_model}, bool(cfg.model_api_key))
+    pipe = Pipeline(db, cfg.workdir, None, agent, examiner, reg, deployer, models={"strong": strong, "cheap": cheap}, attribution_for=attribution_for,
+                    git_remote=git_remote, budget_usd=cfg.budget_usd, world_factory=world_factory(), public_url=cfg.public_url, agent_for=agent_for, examiner_for=examiner_for)
     return pipe.run_order, deployer
+
+
+def check_workdir(workdir: str, env) -> None:
+    """Refuse to start on the wrong durable directory. A container recreated with the wrong SIMHOURS_WORKDIR would silently open a
+    fresh, empty database beside the real one. Set HARNESS_EXPECT_WORKDIR (e.g. /data/workdir) to make that a startup error."""
+    expected = str(env.get("HARNESS_EXPECT_WORKDIR", "") or "").strip()
+    if expected and os.path.normpath(workdir) != os.path.normpath(expected):
+        raise RuntimeError(f"SIMHOURS_WORKDIR is {workdir!r} but HARNESS_EXPECT_WORKDIR is {expected!r}: refusing to start on the wrong data directory")
 
 
 def build(cfg: Config | None = None, env=None):
@@ -97,6 +112,7 @@ def build(cfg: Config | None = None, env=None):
     e = os.environ if env is None else env
     cfg = cfg or Config.from_env()
     mode = product_mode(e)
+    check_workdir(cfg.workdir, e)
     os.makedirs(cfg.workdir, exist_ok=True)
     db = Db(f"{cfg.workdir}/harness.sqlite3")
     reg = Registry(db)

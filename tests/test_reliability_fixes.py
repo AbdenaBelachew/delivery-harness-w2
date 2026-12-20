@@ -115,6 +115,38 @@ def test_successful_build_allows_a_change_order(tmp_path):
     assert w.live and w.live[0][0] == "o2"
 
 
+def test_new_run_id_restarts_a_failed_order():
+    from fastapi.testclient import TestClient
+    from harness.api.main import create_app
+    from harness.core.config import Config
+    from sw import headers
+    import base64
+
+    secret = "whsec_" + base64.b64encode(b"k" * 16).decode()
+    runs = []
+    db = Db()
+    app = create_app(Config("", "", "", 0.0, "", "./workdir", 8080, secret), db, pipeline=lambda oid: runs.append(oid))
+    client = TestClient(app)
+    order = {"order_id": "o1", "run_id": "r1", "kind": "new_product", "client_name": "Halden", "request_text": "refunds",
+             "virtual_now": "2026-12-01T00:00:00Z",
+             "world": {"mcp_url": "https://w/mcp", "factory_token": "f", "app_token": "a", "expires_at": "2026-12-31T00:00:00Z"}}
+
+    def submit(body):
+        raw = json.dumps({"jsonrpc": "2.0", "id": 1, "method": "tools/call", "params": {"name": "submit_order", "arguments": body}}).encode()
+        return client.post("/mcp", content=raw, headers=headers(secret, raw)).json()["result"]["structuredContent"]
+
+    assert submit(order)["accepted"]
+    db.conn.execute("UPDATE orders SET state='failed' WHERE order_id='o1'")
+    assert submit(order)["accepted"]
+    assert runs == ["o1"]
+    db.conn.execute("INSERT INTO discovery_log (order_id,topic,person_id,question,answer,asked_at) VALUES (?,?,?,?,?,?)",
+                    ("o1", "business_policies", "p1", "old question", "At 09:00: chatter", "t"))
+    restarted = submit({**order, "run_id": "r2"})
+    assert restarted["accepted"] and runs == ["o1", "o1"]
+    assert db.conn.execute("SELECT state FROM orders WHERE order_id='o1'").fetchone()[0] == "queued"
+    assert db.conn.execute("SELECT count(*) FROM discovery_log WHERE order_id='o1'").fetchone()[0] == 0
+
+
 def test_duplicate_submit_does_not_schedule_twice():
     from fastapi.testclient import TestClient
     from harness.api.main import create_app

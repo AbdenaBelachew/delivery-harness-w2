@@ -112,7 +112,7 @@ class ProcessDeployer:
     workdir: str
     python: str = sys.executable
     startup_timeout: float = 20.0
-    request_timeout: float = 10.0
+    request_timeout: float = 45.0   # a ticket takes several world round trips; the relay allows 60 s per delivery
     drain_seconds: float = 5.0
     max_processes: int = 8
     memory_bytes: int = 512 * 1024 * 1024

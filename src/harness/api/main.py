@@ -16,6 +16,8 @@ from harness.core.auth import AuthError, verify
 from harness.core.config import Config
 from harness.core.db import Db, utcnow
 from harness.core.idempotency import IdempotencyStore
+from harness.core.inbox import InboxStore
+from harness.core.jobs import JobStore
 from harness.core.registry import Registry
 
 log = logging.getLogger("harness")
@@ -27,13 +29,54 @@ def create_app(config: Config | None = None, db: Db | None = None, registry: Reg
     cfg = config or Config.from_env()
     db = db or Db(f"{cfg.workdir}/harness.sqlite3" if _mkdir(cfg.workdir) else ":memory:")
     store = IdempotencyStore(db)
+    jobs = JobStore(db)
+    inbox = InboxStore(db)
     reg = registry or Registry(db)
     from contextlib import asynccontextmanager
+
+    def run_job(order_id: str):
+        with db.lock:
+            row = db.conn.execute("SELECT payload, kind FROM orders WHERE order_id=?", (order_id,)).fetchone()
+        if not row or not pipeline:
+            return
+        payload = json.loads(row[0]) if row[0] else {}
+        run_id = str(payload.get("run_id") or "")
+        kind = row[1]
+        if run_id:
+            jobs.enqueue(order_id, run_id, kind)
+            if not jobs.run_open(run_id):
+                jobs.finish(order_id, run_id, "cancelled", "run_ended")
+                return
+            if not jobs.claim(order_id, run_id):
+                return
+        try:
+            pipeline(order_id)
+            state = _state(db, order_id)
+            if run_id:
+                failed = state == "failed"
+                jobs.finish(order_id, run_id, "failed" if failed else "completed", state)
+                if failed:
+                    jobs.end_run(run_id, "ended")
+        except Exception as e:
+            detail = type(e).__name__
+            with db.lock:
+                current = db.conn.execute("SELECT state FROM orders WHERE order_id=?", (order_id,)).fetchone()
+                if current and current[0] not in ("live", "failed"):
+                    db.conn.execute("UPDATE orders SET state='failed', updated_at=? WHERE order_id=?", (utcnow(), order_id))
+                    db.conn.execute("INSERT INTO audit_events (kind,ref,detail,created_at) VALUES ('order_failed',?,?,?)",
+                                    (order_id, detail, utcnow()))
+            if run_id:
+                jobs.finish(order_id, run_id, "failed", detail)
+                jobs.end_run(run_id, "ended")
+            raise
 
     @asynccontextmanager
     async def lifespan(_):
         if deployer is not None and hasattr(deployer, "recover"):
             deployer.recover(reg, db)  # relaunch active versions after a restart
+        if pipeline:
+            for order_id, _run_id in jobs.recover():
+                threading.Thread(target=run_job, args=(order_id,), daemon=True, name=f"job-{order_id}").start()
         relay = None
         if cfg.relay_url or cfg.relay_key:  # Relay transport: connect OUT to Sim Hours; no public address needed
             if not (cfg.relay_url and cfg.relay_key):
@@ -41,7 +84,7 @@ def create_app(config: Config | None = None, db: Db | None = None, registry: Reg
             else:
                 from harness.world.relay import RelayWorker
                 try:
-                    relay = RelayWorker(cfg.relay_url, cfg.relay_key, app.state.call_tool, app.state.dispatch_event, app.state.current_product)
+                    relay = RelayWorker(cfg.relay_url, cfg.relay_key, app.state.call_tool, app.state.dispatch_event, app.state.current_product, inbox=inbox)
                     relay.start()
                     app.state.relay = relay
                 except Exception as e:
@@ -54,7 +97,7 @@ def create_app(config: Config | None = None, db: Db | None = None, registry: Reg
             deployer.shutdown()  # graceful: stop product processes
 
     app = FastAPI(title="Verified Delivery Harness", lifespan=lifespan)
-    app.state.db, app.state.registry, app.state.store = db, reg, store
+    app.state.db, app.state.registry, app.state.store, app.state.jobs, app.state.inbox = db, reg, store, jobs, inbox
 
     def _authenticate(request: Request, raw: bytes) -> None:
         try:  # never log header values
@@ -67,6 +110,21 @@ def create_app(config: Config | None = None, db: Db | None = None, registry: Reg
     @app.get("/healthz")
     def healthz():
         return {"status": "ok"}
+
+    @app.get("/relay-status")
+    def relay_status():
+        """Sanitized relay diagnostics. Never includes keys, headers, or message payloads."""
+        relay = getattr(app.state, "relay", None)
+        pending_jobs = 0
+        try:
+            with db.lock:
+                pending_jobs = db.conn.execute("SELECT count(*) FROM jobs WHERE state IN ('pending','running')").fetchone()[0]
+        except Exception:
+            pending_jobs = 0
+        body = {"relay_configured": relay is not None, "pending_jobs": pending_jobs}
+        if relay is not None:
+            body.update(relay.health())
+        return body
 
     @app.get("/gateway-status")
     def gateway_status():
@@ -89,8 +147,12 @@ def create_app(config: Config | None = None, db: Db | None = None, registry: Reg
         else:
             provider = "openai_chat"
         calls = gateway_call_status()
+        from harness.delivery.agents import gateway_attribution
+        attribution = gateway_attribution(None, base, "openai_chat" if type(agent).__name__ == "OpenAIChatAgent" else "anthropic_messages",
+                                          {"strong": models.get("strong"), "cheap": models.get("cheap"), "examiner": exam}, configured)
         return {
             "gateway_configured": configured,
+            "attribution": attribution,
             "provider": provider,
             "models": {"strong": models.get("strong"), "cheap": models.get("cheap"), "examiner": exam},
             "budget_usd": getattr(pipe, "budget_usd", cfg.budget_usd),
@@ -148,11 +210,29 @@ def create_app(config: Config | None = None, db: Db | None = None, registry: Reg
             need(body, "product_id")
         product_id = body.get("product_id") or f"prod-{order_id}"
         now = utcnow()
+        run_id = body["run_id"]
         with db.lock:
-            cur = db.conn.execute("INSERT OR IGNORE INTO orders (order_id,kind,state,payload,created_at,updated_at) VALUES (?,?,?,?,?,?)",
-                                  (order_id, kind, "queued", json.dumps(body), now, now))
-            created = cur.rowcount == 1
-        log.info("order_accepted order_id=%s kind=%s product_id=%s duplicate=%s", order_id, kind, product_id, not created)
+            row = db.conn.execute("SELECT payload FROM orders WHERE order_id=?", (order_id,)).fetchone()
+            if row is None:
+                db.conn.execute("INSERT INTO orders (order_id,kind,state,payload,created_at,updated_at) VALUES (?,?,?,?,?,?)",
+                                (order_id, kind, "queued", json.dumps(body), now, now))
+                created, restarted = True, False
+            else:
+                previous = json.loads(row[0]) if row[0] else {}
+                if str(previous.get("run_id") or "") == run_id:
+                    created, restarted = False, False
+                else:
+                    # A new Sim Hours run may reuse order_id with a fresh run_id and world tokens.
+                    db.conn.execute("UPDATE orders SET kind=?, state='queued', payload=?, created_at=?, updated_at=? WHERE order_id=?",
+                                    (kind, json.dumps(body), now, now, order_id))
+                    db.conn.execute("DELETE FROM discovery_log WHERE order_id=?", (order_id,))
+                    created, restarted = True, True
+        if created:
+            world = body.get("world") if isinstance(body.get("world"), dict) else {}
+            jobs.activate_run(run_id, world.get("expires_at") if isinstance(world.get("expires_at"), str) else None)
+            jobs.enqueue(order_id, run_id, kind)
+        log.info("order_accepted order_id=%s kind=%s product_id=%s duplicate=%s restarted=%s",
+                 order_id, kind, product_id, not created, restarted)
         return {"accepted": True, "product_id": product_id, "order_id": order_id, "state": _state(db, order_id),
                 "duplicate": not created, "message": "order accepted"}, (order_id if created else None)
 
@@ -213,7 +293,8 @@ def create_app(config: Config | None = None, db: Db | None = None, registry: Reg
             event(None, "deferred", True)
             return {"request_id": request_id, "product_id": product_id, "replayed": True, "status": "deferred",
                     "reason": "in_progress_or_unreconciled", "version": None}
-        if out.get("status") == "deferred" and not replayed and "service unavailable" in json.dumps(out.get("body") or ""):
+        if out.get("status") == "deferred" and not replayed and ("service unavailable" in json.dumps(out.get("body") or "")
+                                                                  or (isinstance(out.get("body"), dict) and out["body"].get("retryable") is True)):
             # a clean outage deferral (the desk's steps all carry idempotency keys) is not final: a re-send of this request_id runs again.
             # A handler that RAISED stays cached: its state is unknown and it must not be repeated blindly.
             with db.lock:
@@ -260,7 +341,7 @@ def create_app(config: Config | None = None, db: Db | None = None, registry: Reg
             out, to_run = t_submit_order(args)
             if to_run and pipeline:  # same order_id never schedules processing twice
                 log.info("pipeline_scheduled order_id=%s", to_run)
-                schedule(pipeline, to_run)
+                schedule(run_job, to_run)
             return {k: out[k] for k in ("accepted", "product_id", "message")}
         if name == "order_status":
             o = t_order_status(args)
@@ -415,7 +496,7 @@ def create_app(config: Config | None = None, db: Db | None = None, registry: Reg
         out, to_run = t_submit_order(body)
         if to_run and pipeline:
             log.info("pipeline_scheduled order_id=%s", to_run)
-            bg.add_task(pipeline, to_run)
+            bg.add_task(run_job, to_run)
         return out
 
     app.post("/describe")(_rest(lambda b, bg: {**t_describe(b), "contract": "factory-v1", "order_kinds": ["new", "change"],

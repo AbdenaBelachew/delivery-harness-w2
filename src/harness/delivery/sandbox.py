@@ -285,9 +285,15 @@ def _pyvenv_base(exe: str) -> str | None:
                 continue
             key, value = line.split("=", 1)
             values[key.strip().lower()] = value.strip().strip('"')
-        target = values.get("executable") or (os.path.join(values["home"], "python.exe") if values.get("home") else "")
-        if target and os.path.isfile(target):
-            target = os.path.abspath(target)
+        candidates = []
+        if values.get("executable"):
+            candidates.append(values["executable"])
+        if values.get("home"):
+            candidates.append(os.path.join(values["home"], "python.exe"))
+        for candidate in candidates:
+            if not candidate or not os.path.isfile(candidate):
+                continue
+            target = os.path.abspath(candidate)
             if os.path.normcase(target) != os.path.normcase(origin):
                 return target
     return None

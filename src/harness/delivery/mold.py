@@ -20,6 +20,7 @@ class Requirement:
     default: Default | None = None
     decision_reason: str = ""
     supersedes: tuple[str, ...] = ()  # ids of earlier requirements this one replaces (change orders)
+    unknown: bool = False             # a topic discovery never explored: explicitly UNKNOWN, never a passing default
 
 
 @dataclass(frozen=True)
@@ -33,8 +34,10 @@ class Mold:
     def validate(self) -> list[str]:
         errs = []
         for r in self.requirements:
-            if not r.evidence and r.default is None:
+            if not r.evidence and r.default is None and not r.unknown:
                 errs.append(f"{r.id}: no evidence and not marked default")
+            if r.unknown and (r.evidence or r.default is not None):
+                errs.append(f"{r.id}: an unknown requirement must carry neither evidence nor a default")
             if r.default and not (r.default.reason and r.default.risk):
                 errs.append(f"{r.id}: default lacks reason/risk")
         return errs

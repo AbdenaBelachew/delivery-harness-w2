@@ -70,7 +70,15 @@ INSTRUCTIONS = {
                 "Each check: {id, category (functional|security|money|boundary|negative|duplicate|regression|integration), covers: [requirement ids], "
                 "critical: bool, runs: int, steps: [{payload: {...}, expect: {status | status_in | body (subset) | body_absent | identical_to_step}}]}. "
                 "Cover EVERY requirement id in only_cover with positive, negative and boundary cases; include duplicate-request, injection and money cases. "
-                "Use exact figures stated in the requirements; never invent policy."),
+                "Use exact figures stated in the requirements; never invent policy. "
+                "If a requirement says to identify the customer before any action, unidentified tickets must expect status deferred; "
+                "functional cases that expect handled must include a customer_id. "
+                "WORLD-BACKED CHECKS: when the input has `world`, the product acts through the listed tools on a world you describe. A real ticket event carries ONLY "
+                "ids (ticket_event); the ticket text, customer, order lines (name, paid in cents), subscription allergens and photo attachments live in the world, so a "
+                "check that depends on them adds `world: {tickets: {id: {ticket_id, customer_id, order_id, text, attachments?}}, orders: {id: {order_id, customer_id, "
+                "subscription_id, delivery_date, lines: [{line_id, name, paid}]}}, subscriptions: {id: {subscription_id, allergens: [..], next_delivery}}, cutoffs?}` "
+                "and may assert `expect.writes: {tool: exact count}` and `expect.wrote: [{tool, args: subset}]` (strings match by substring). "
+                "Never invent payload fields such as amount, meal_id or delivery_day for a ticket event; use only figures and names the requirements state."),
 }
 
 
@@ -413,3 +421,30 @@ def agent_from_gateway(gw, default: "Agent | None" = None, *, transport=None, no
     cls = OpenAIChatAgent if proto == "openai_chat" else ModelAgent
     prices = getattr(default, "prices", None)
     return cls(base, key, transport=transport, prices=dict(prices) if isinstance(prices, dict) else dict(PRICES_PER_MTOK))
+
+
+# Hosts that are public model providers. A call that goes straight to one of them with a key that is not Sim Hours' own is invisible
+# to Sim Hours: it cannot meter the tokens, so the run reports "no model gateway / cost not measured".
+PUBLIC_PROVIDER_HOSTS = ("openrouter.ai", "api.openai.com", "api.anthropic.com", "generativelanguage.googleapis.com", "api.deepseek.com",
+                         "api.groq.com", "api.together.xyz", "api.mistral.ai", "api.x.ai", "api.cohere.com")
+
+
+def gateway_attribution(gw, env_base: str = "", env_protocol: str = "", models: dict | None = None, key_present: bool = False) -> dict:
+    """Who sees this run's model traffic. No key, header or full URL is ever returned: only the host name and booleans.
+    `sim_hours_attributable` is True only when the order carries its own gateway, or the environment gateway is not a public provider
+    (i.e. it is the endpoint the sandbox supplied). Everything else is reported as unattributed, never assumed to be Sim Hours."""
+    from urllib.parse import urlparse
+    if isinstance(gw, dict) and gw:
+        source, base, proto = "order.model_gateway", str(gw.get("base_url") or ""), str(gw.get("protocol") or "anthropic_messages")
+        key_present = bool(gw.get("api_key"))
+    else:
+        source, base, proto = "environment", str(env_base or ""), str(env_protocol or "")
+    host = (urlparse(base).hostname or "").lower()
+    public = any(host == h or host.endswith("." + h) for h in PUBLIC_PROVIDER_HOSTS)
+    attributable = bool(host) and (source == "order.model_gateway" or not public)
+    note = ("model traffic goes through the gateway named in the order" if source == "order.model_gateway" else
+            "environment gateway is not a public provider: attributed to the sandbox-supplied endpoint" if attributable else
+            "environment gateway is a public provider reached with the operator's own key: Sim Hours cannot meter it, so it will report no model gateway and cost not measured" if host else
+            "no gateway host configured")
+    return {"source": source, "host": host, "protocol": proto, "public_provider": public, "credential_present": bool(key_present),
+            "sim_hours_attributable": attributable, "models": dict(models or {}), "note": note}

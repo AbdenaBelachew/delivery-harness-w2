@@ -15,8 +15,10 @@ COPY requirements.txt .
 RUN pip install --no-cache-dir -r requirements.txt
 COPY src ./src
 COPY migrations ./migrations
-ENV PYTHONPATH=/app/src PYTHONUNBUFFERED=1 PORT=8080 SIMHOURS_WORKDIR=/data
-RUN mkdir -p /data && chown harness /data
+# The durable state (SQLite, products, ledger, conversations) lives in /data/workdir. Do not change this default and do not let an
+# env file override it with ./workdir; recreate containers with -e SIMHOURS_WORKDIR=/data/workdir -e HARNESS_EXPECT_WORKDIR=/data/workdir.
+ENV PYTHONPATH=/app/src PYTHONUNBUFFERED=1 PORT=8080 SIMHOURS_WORKDIR=/data/workdir HARNESS_EXPECT_WORKDIR=/data/workdir
+RUN mkdir -p /data/workdir && chown -R harness /data
 USER harness
 EXPOSE 8080
 HEALTHCHECK --interval=10s --timeout=3s --start-period=5s CMD python -c "import os,urllib.request;urllib.request.urlopen('http://127.0.0.1:'+os.environ.get('PORT','8080')+'/healthz',timeout=2)"

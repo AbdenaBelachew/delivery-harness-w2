@@ -42,7 +42,7 @@ def app_world(w: dict) -> McpWorld:
     """Live-scenario services are called with the order's app token. There is deliberately no fallback to the factory token."""
     if not w.get("app_token"):
         raise ValueError("order carries no app_token: live services cannot be called (the factory token is never used for them)")
-    return McpWorld(w["mcp_url"], w["app_token"])
+    return McpWorld(w["mcp_url"], w["app_token"], expires_at=w.get("expires_at"))
 
 
 CONTRACT_CLIENTS = {"check-client_name", "contract check shop"}
@@ -55,7 +55,7 @@ def contract_probe(payload: dict) -> bool:
 
 def factory_world(w: dict) -> McpWorld:
     """Discovery, people, policy pages, mark_build_complete, report_change_live: the FACTORY token only."""
-    return McpWorld(w["mcp_url"], w["factory_token"])
+    return McpWorld(w["mcp_url"], w["factory_token"], expires_at=w.get("expires_at"))
 
 
 class RefundDeskProduct:

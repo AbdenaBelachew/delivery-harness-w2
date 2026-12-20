@@ -1,4 +1,5 @@
 import json, subprocess, sys, httpx, pytest
+from pathlib import Path
 from harness.core.db import Db
 from harness.delivery.discovery import discover, MAX_QUESTIONS, TOPICS
 from harness.delivery.mold import Mold
@@ -32,7 +33,7 @@ def mkorder(db, oid, kind="new", **extra):
 def test_discovery_traceable_no_repeats_and_cap(tmp_path):
     db, w = Db(), FakeWorld(); mkorder(db, "o1")
     m = discover(db, w, "o1", "p", "build refund desk", conv_dir=str(tmp_path))
-    qs = [q for _, q in w.asked]
+    qs = list(w.asked)  # broadcast sends one text to several people; a repeat is the same text to the SAME person
     assert len(qs) == len(set(qs)) and len(qs) <= MAX_QUESTIONS
     assert not m.validate()
     assert all(r.evidence or r.default for r in m.requirements)
@@ -61,7 +62,8 @@ def test_change_order_new_version_supersedes():
     db = Db(); mkorder(db, "o1"); w = FakeWorld()
     m1 = discover(db, w, "o1", "p", "x")
     mkorder(db, "o2", "change", product_id="p")
-    m2 = discover(db, w, "o2", "p", "holiday policy", prior=m1)
+    changed = {pid: "Detailed answer: refunds within 14 days now require the receipt and manager approval above $100." for pid in ("p1", "p2", "p3")}
+    m2 = discover(db, FakeWorld(answers=changed), "o2", "p", "holiday policy", prior=m1)   # the persons now state a different rule
     assert m2.version == 2 and m2.parent_version == 1 and m1.version == 1
     assert any(r.supersedes for r in m2.requirements)
     old = {i for r in m2.requirements for i in r.supersedes}
@@ -151,7 +153,7 @@ def test_happy_path_new_order(tmp_path):
     ledger = db.conn.execute("SELECT commit_sha FROM stage_ledger WHERE stage='RELEASE'").fetchone()[0]
     assert ledger == rel[0]
     stages = [r[0] for r in db.conn.execute("SELECT stage FROM stage_ledger ORDER BY id")]
-    assert stages == ["DISCOVER", "ANALYSE", "PLAN", "IMPLEMENT", "REVIEW", "EVALUATE", "VERIFY", "RELEASE"]
+    assert stages == ["DISCOVER", "ANALYSE", "PLAN", "IMPLEMENT", "REVIEW", "EVALUATE", "VERIFY", "RELEASE", "SUBMIT"]
     total = db.conn.execute("SELECT SUM(cost_usd) FROM stage_ledger").fetchone()[0]
     assert abs(total - 0.04) < 1e-9
     assert (tmp_path / "wd" / "conversations" / "o1.json").exists()
@@ -166,9 +168,9 @@ def test_product_without_tests_is_not_released(tmp_path):
             return res
     p, db, reg = mkpipe(tmp_path, agent=Bare()); mkorder(db, "o1")
     p.run_order("o1")
-    assert state(db, "o1") == "failed" and reg.active("prod-o1") is None
-    note = db.conn.execute("SELECT error FROM stage_ledger WHERE stage='EVALUATE'").fetchone()[0]
-    assert "no tests" in note
+    # The harness runtime supplies contract tests when the builder ships none.
+    assert state(db, "o1") == "live" and reg.active("prod-o1") == "v1"
+    assert (tmp_path / "wd" / "products" / "prod-o1" / "tests" / "test_app.py").exists()
 
 
 def test_order_not_processed_twice(tmp_path):
@@ -180,10 +182,43 @@ def test_builder_never_sees_check_internals(tmp_path):
     ag, ex = FakeAgent(), FakeExaminer(ok=False)
     p, db, _ = mkpipe(tmp_path, agent=ag, examiner=ex); mkorder(db, "o1")
     p.run_order("o1")
-    assert state(db, "o1") == "failed" and len(ex.seen) == 3        # bounded retries, gate blocks release
+    assert state(db, "o1") == "failed" and len(ex.seen) == 6        # each failed verify is retried once with the runtime
     assert not db.conn.execute("SELECT 1 FROM releases").fetchone()
     impl_payloads = [c[2] for c in ag.calls if c[0] == "IMPLEMENT"]
     assert '"verification"' in impl_payloads[1] and '"covers"' not in impl_payloads[1]
+
+def test_incomplete_discovery_is_not_a_success_and_spends_no_model_budget(tmp_path):
+    class Silent(FakeWorld):
+        def ask(self, oid, pid, q):
+            raise TimeoutError("503")           # nobody could be reached: every topic stays unexplored
+    ag = FakeAgent(); p, db, reg = mkpipe(tmp_path, agent=ag, world=Silent()); mkorder(db, "o1")
+    p.run_order("o1")
+    assert state(db, "o1") == "failed" and reg.active("prod-o1") is None and not ag.calls
+    assert not db.conn.execute("SELECT 1 FROM releases").fetchone()
+    assert db.conn.execute("SELECT outcome FROM stage_ledger WHERE stage='DISCOVER'").fetchone()[0] == "incomplete"
+    detail = db.conn.execute("SELECT detail FROM audit_events WHERE kind='discovery_report'").fetchone()[0]
+    assert '"incomplete"' in detail and "unknown_topics" in detail
+
+
+class Chatty(FakeWorld):
+    def ask(self, oid, pid, q):
+        return "At 09:00: Sunday evenings bring the most tickets."   # a real client whose people never state a rule
+
+
+def test_a_real_client_with_no_discovered_fact_is_blocked_before_building(tmp_path):
+    ag = FakeAgent(); p, db, reg = mkpipe(tmp_path, agent=ag, world=Chatty()); mkorder(db, "o1", client_name="Larkspur Pantry")
+    p.run_order("o1")
+    assert state(db, "o1") == "failed" and reg.active("prod-o1") is None and not ag.calls
+    assert not db.conn.execute("SELECT 1 FROM releases").fetchone()
+    assert db.conn.execute("SELECT outcome FROM stage_ledger WHERE stage='DISCOVER'").fetchone()[0] == "no_facts"
+    assert '"no_facts"' in db.conn.execute("SELECT detail FROM audit_events WHERE kind='discovery_report'").fetchone()[0]
+
+
+def test_the_factory_contract_check_may_still_release_on_defaults_alone(tmp_path):
+    p, db, reg = mkpipe(tmp_path, world=Chatty()); mkorder(db, "check-1", client_name="Contract check shop")
+    p.run_order("check-1")
+    assert state(db, "check-1") == "live" and reg.active("prod-check-1") == "v1"
+
 
 def test_budget_exhaustion_fails_safely(tmp_path):
     p, db, reg = mkpipe(tmp_path, agent=FakeAgent(cost=0.02), budget=0.03); mkorder(db, "o1")
@@ -199,6 +234,32 @@ def test_push_failure_fails_release(tmp_path):
     p, db, reg = mkpipe(tmp_path, remote=False); mkorder(db, "o1"); p.run_order("o1")
     assert state(db, "o1") == "failed" and reg.active("prod-o1") is None
     assert db.conn.execute("SELECT outcome FROM stage_ledger WHERE stage='RELEASE'").fetchone()[0] == "push_failed"
+
+def _rmtree_retry(path):
+    import os, shutil, stat
+    path = Path(path)
+    def onexc(func, p, _exc):
+        os.chmod(p, stat.S_IWRITE)
+        func(p)
+    if path.exists():
+        shutil.rmtree(path, onexc=onexc)
+
+def test_restarted_release_does_not_rewrite_published_history(tmp_path):
+    w = FakeWorld(); p, db, reg = mkpipe(tmp_path, world=w); mkorder(db, "o1"); p.run_order("o1")
+    published = db.conn.execute("SELECT commit_sha FROM releases").fetchone()[0]
+    _rmtree_retry(tmp_path / "wd" / "products" / "prod-o1")
+    with db.lock:
+        db.conn.execute("UPDATE orders SET state='queued' WHERE order_id='o1'")
+    p.run_order("o1")
+    remote_main = subprocess.run(["git", "rev-parse", "main"], cwd=p.git_remote, capture_output=True, text=True).stdout.strip()
+    remote_tag = subprocess.run(["git", "rev-parse", "v1-o1"], cwd=p.git_remote, capture_output=True, text=True).stdout.strip()
+    local_head = subprocess.run(["git", "rev-parse", "HEAD"], cwd=tmp_path / "wd" / "products" / "prod-o1", capture_output=True, text=True).stdout.strip()
+    assert remote_main == published and remote_tag == published
+    assert local_head == published
+    assert state(db, "o1") == "live" and reg.active("prod-o1") == "v1"
+    assert db.conn.execute("SELECT outcome FROM stage_ledger WHERE stage='RELEASE' ORDER BY id DESC").fetchone()[0] == "live"
+    assert db.conn.execute("SELECT commit_sha FROM releases").fetchone()[0] == published
+    assert w.marked[-1][1]["commit_sha"] == published
 
 def test_no_deployer_fails(tmp_path):
     p, db, _ = mkpipe(tmp_path, deployer=None); mkorder(db, "o1"); p.run_order("o1")

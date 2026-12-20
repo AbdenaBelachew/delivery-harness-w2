@@ -63,6 +63,7 @@ def test_order_without_gateway_uses_the_environment_openrouter_agent(tmp_path):
         chosen = pipe.agent_for({"order_id": "o1"})
         assert chosen is pipe.agent and type(chosen) is OpenAIChatAgent
         assert pipe.examiner.source.model == "provider/examiner-model"
+        assert pipe.git_remote.endswith("{product_id}.git")
     finally:
         k["deployer"].shutdown()
 

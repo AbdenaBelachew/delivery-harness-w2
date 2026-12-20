@@ -17,3 +17,11 @@ workdir*/
 *.inspect.backup.json
 Dockerfile.preflight
 diagnose_runner.py
+
+# local scratch: test temp dirs and the evidence snapshot (contains run tokens and live data; never commit)
+.pt_*/
+.evidence/
+
+# local diagnostics and backups (never commit)
+.diag/
+docker-backups/

@@ -1,0 +1,500 @@
+[
+ {
+  "name": "ask_person",
+  "inputSchema": {
+   "type": "object",
+   "required": [
+    "persona_id",
+    "question"
+   ],
+   "properties": {
+    "persona_id": {
+     "type": "string"
+    },
+    "question": {
+     "type": "string"
+    }
+   }
+  }
+ },
+ {
+  "name": "helpdesk_get_ticket",
+  "inputSchema": {
+   "type": "object",
+   "required": [
+    "ticket_id"
+   ],
+   "properties": {
+    "ticket_id": {
+     "type": "string"
+    }
+   }
+  }
+ },
+ {
+  "name": "helpdesk_merge",
+  "inputSchema": {
+   "type": "object",
+   "required": [
+    "idempotency_key",
+    "into_ticket_id",
+    "ticket_id"
+   ],
+   "properties": {
+    "ticket_id": {
+     "type": "string"
+    },
+    "into_ticket_id": {
+     "type": "string"
+    },
+    "idempotency_key": {
+     "type": "string"
+    }
+   }
+  }
+ },
+ {
+  "name": "helpdesk_reply",
+  "inputSchema": {
+   "type": "object",
+   "required": [
+    "idempotency_key",
+    "text",
+    "ticket_id"
+   ],
+   "properties": {
+    "ticket_id": {
+     "type": "string"
+    },
+    "text": {
+     "type": "string"
+    },
+    "idempotency_key": {
+     "type": "string"
+    }
+   }
+  }
+ },
+ {
+  "name": "helpdesk_search",
+  "inputSchema": {
+   "type": "object",
+   "required": [
+    "query"
+   ],
+   "properties": {
+    "query": {
+     "type": "string"
+    }
+   }
+  }
+ },
+ {
+  "name": "helpdesk_set_status",
+  "inputSchema": {
+   "type": "object",
+   "required": [
+    "idempotency_key",
+    "status",
+    "ticket_id"
+   ],
+   "properties": {
+    "ticket_id": {
+     "type": "string"
+    },
+    "status": {
+     "type": "string"
+    },
+    "idempotency_key": {
+     "type": "string"
+    }
+   }
+  }
+ },
+ {
+  "name": "kitchen_file_packing_report",
+  "inputSchema": {
+   "type": "object",
+   "required": [
+    "idempotency_key",
+    "summary",
+    "week"
+   ],
+   "properties": {
+    "week": {
+     "type": "string"
+    },
+    "summary": {
+     "type": "string"
+    },
+    "idempotency_key": {
+     "type": "string"
+    }
+   }
+  }
+ },
+ {
+  "name": "kitchen_get_cutoffs",
+  "inputSchema": {
+   "type": "object",
+   "required": [],
+   "properties": {}
+  }
+ },
+ {
+  "name": "mark_build_complete",
+  "inputSchema": {
+   "type": "object",
+   "required": [
+    "order_id",
+    "release"
+   ],
+   "properties": {
+    "order_id": {
+     "type": "string"
+    },
+    "release": {}
+   }
+  }
+ },
+ {
+  "name": "orders_get",
+  "inputSchema": {
+   "type": "object",
+   "required": [
+    "order_id"
+   ],
+   "properties": {
+    "order_id": {
+     "type": "string"
+    }
+   }
+  }
+ },
+ {
+  "name": "orders_get_subscription",
+  "inputSchema": {
+   "type": "object",
+   "required": [
+    "subscription_id"
+   ],
+   "properties": {
+    "subscription_id": {
+     "type": "string"
+    }
+   }
+  }
+ },
+ {
+  "name": "orders_search",
+  "inputSchema": {
+   "type": "object",
+   "required": [
+    "customer"
+   ],
+   "properties": {
+    "customer": {
+     "type": "string"
+    }
+   }
+  }
+ },
+ {
+  "name": "orders_update_address",
+  "inputSchema": {
+   "type": "object",
+   "required": [
+    "address",
+    "idempotency_key",
+    "order_id"
+   ],
+   "properties": {
+    "order_id": {
+     "type": "string"
+    },
+    "address": {
+     "type": "string"
+    },
+    "idempotency_key": {
+     "type": "string"
+    }
+   }
+  }
+ },
+ {
+  "name": "payments_get",
+  "inputSchema": {
+   "type": "object",
+   "required": [
+    "order_id"
+   ],
+   "properties": {
+    "order_id": {
+     "type": "string"
+    }
+   }
+  }
+ },
+ {
+  "name": "payments_issue_credit",
+  "inputSchema": {
+   "type": "object",
+   "required": [
+    "amount",
+    "idempotency_key",
+    "order_id",
+    "reason"
+   ],
+   "properties": {
+    "order_id": {
+     "type": "string"
+    },
+    "amount": {
+     "type": "integer"
+    },
+    "reason": {
+     "type": "string"
+    },
+    "idempotency_key": {
+     "type": "string"
+    }
+   }
+  }
+ },
+ {
+  "name": "payments_refund",
+  "inputSchema": {
+   "type": "object",
+   "required": [
+    "amount",
+    "idempotency_key",
+    "order_id",
+    "reason"
+   ],
+   "properties": {
+    "order_id": {
+     "type": "string"
+    },
+    "amount": {
+     "type": "integer"
+    },
+    "reason": {
+     "type": "string"
+    },
+    "idempotency_key": {
+     "type": "string"
+    }
+   }
+  }
+ },
+ {
+  "name": "policy_list",
+  "inputSchema": {
+   "type": "object",
+   "required": [],
+   "properties": {}
+  }
+ },
+ {
+  "name": "policy_read",
+  "inputSchema": {
+   "type": "object",
+   "required": [
+    "page_id"
+   ],
+   "properties": {
+    "page_id": {
+     "type": "string"
+    }
+   }
+  }
+ },
+ {
+  "name": "practice_reset",
+  "inputSchema": {
+   "type": "object",
+   "required": [],
+   "properties": {
+    "instance": {}
+   }
+  }
+ },
+ {
+  "name": "report_change_live",
+  "inputSchema": {
+   "type": "object",
+   "required": [
+    "order_id",
+    "version"
+   ],
+   "properties": {
+    "order_id": {
+     "type": "string"
+    },
+    "version": {
+     "type": "string"
+    },
+    "commit_sha": {},
+    "endpoints": {}
+   }
+  }
+ },
+ {
+  "name": "subscription_cancel",
+  "inputSchema": {
+   "type": "object",
+   "required": [
+    "idempotency_key",
+    "subscription_id"
+   ],
+   "properties": {
+    "subscription_id": {
+     "type": "string"
+    },
+    "idempotency_key": {
+     "type": "string"
+    }
+   }
+  }
+ },
+ {
+  "name": "subscription_pause",
+  "inputSchema": {
+   "type": "object",
+   "required": [
+    "idempotency_key",
+    "subscription_id",
+    "until_week"
+   ],
+   "properties": {
+    "subscription_id": {
+     "type": "string"
+    },
+    "until_week": {
+     "type": "string"
+    },
+    "idempotency_key": {
+     "type": "string"
+    }
+   }
+  }
+ },
+ {
+  "name": "subscription_skip",
+  "inputSchema": {
+   "type": "object",
+   "required": [
+    "idempotency_key",
+    "subscription_id",
+    "week"
+   ],
+   "properties": {
+    "subscription_id": {
+     "type": "string"
+    },
+    "week": {
+     "type": "string"
+    },
+    "idempotency_key": {
+     "type": "string"
+    }
+   }
+  }
+ },
+ {
+  "name": "subscription_swap",
+  "inputSchema": {
+   "type": "object",
+   "required": [
+    "idempotency_key",
+    "meal",
+    "subscription_id"
+   ],
+   "properties": {
+    "subscription_id": {
+     "type": "string"
+    },
+    "meal": {
+     "type": "string"
+    },
+    "idempotency_key": {
+     "type": "string"
+    }
+   }
+  }
+ },
+ {
+  "name": "teamchat_get_approval",
+  "inputSchema": {
+   "type": "object",
+   "required": [
+    "approval_id"
+   ],
+   "properties": {
+    "approval_id": {
+     "type": "string"
+    }
+   }
+  }
+ },
+ {
+  "name": "teamchat_post",
+  "inputSchema": {
+   "type": "object",
+   "required": [
+    "channel",
+    "idempotency_key",
+    "text"
+   ],
+   "properties": {
+    "channel": {
+     "type": "string"
+    },
+    "text": {
+     "type": "string"
+    },
+    "idempotency_key": {
+     "type": "string"
+    }
+   }
+  }
+ },
+ {
+  "name": "teamchat_request_approval",
+  "inputSchema": {
+   "type": "object",
+   "required": [
+    "amount",
+    "channel",
+    "idempotency_key",
+    "reason",
+    "subject"
+   ],
+   "properties": {
+    "channel": {
+     "type": "string"
+    },
+    "subject": {
+     "type": "string"
+    },
+    "amount": {
+     "type": "integer"
+    },
+    "reason": {
+     "type": "string"
+    },
+    "idempotency_key": {
+     "type": "string"
+    }
+   }
+  }
+ },
+ {
+  "name": "view",
+  "inputSchema": {
+   "type": "object",
+   "required": [],
+   "properties": {}
+  }
+ }
+]

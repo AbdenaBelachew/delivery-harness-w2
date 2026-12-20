@@ -135,7 +135,7 @@ def fake_world(calls, fail_first=0, sse=False):
 def test_world_client(sse):
     calls = []; w = McpWorld("https://w/mcp", "ft", client=fake_world(calls, sse=sse), sleep=lambda s: None)
     b = w.brief("o1")
-    assert b["people"] == [{"id": "rosa", "name": "Rosa", "role": "head of ops", "hints": []}] and b["summary"] == "Refund desk"
+    assert b["people"] == [{"id": "rosa", "name": "Rosa", "role": "head of ops", "hints": [], "suggested": []}] and b["summary"] == "Refund desk"
     assert w.ask("o1", "rosa", "q" * 900) == "70%"
     w.mark_build_complete("o1", {"version": "1.0.0"}); w.report_change_live("o2", "p", "2.0.0", "abc")
     w.report_change_live("o2", "p", "2.0.0", "abc", {"health": "https://h.example/healthz"})

@@ -111,6 +111,7 @@ class RefundDesk:
         self.old, self.new, self.effective, self.version = policy, new_policy, change_effective, version
         self._locks: dict[str, threading.Lock] = {}
         self._glock = threading.Lock()
+        self._resume_deferred()
 
     def _lock(self, key):
         with self._glock:
@@ -149,18 +150,50 @@ class RefundDesk:
             self._complete_later(payload)
         return res
 
-    def _complete_later(self, payload: dict):
+    def _deferred_path(self):
+        from pathlib import Path
+        return Path(self.dir) / "deferred.json"
+
+    def _load_deferred(self) -> dict:
+        path = self._deferred_path()
+        if not path.exists():
+            return {}
+        try:
+            data = json.loads(path.read_text(encoding="utf-8"))
+        except (OSError, ValueError):
+            return {}
+        return data if isinstance(data, dict) else {}
+
+    def _save_deferred(self, data: dict):
+        path = self._deferred_path()
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text(json.dumps(data), encoding="utf-8")
+
+    def _resume_deferred(self):
+        for payload in self._load_deferred().values():
+            if isinstance(payload, dict):
+                self._complete_later(payload, persist=False)
+
+    def _complete_later(self, payload: dict, persist: bool = True):
         tid = str(payload.get("ticket_id") or payload.get("id") or payload.get("request_id") or id(payload))
         with self._glock:
             if tid in self._bg:
                 return
             self._bg.add(tid)
+            if persist:
+                pending = self._load_deferred()
+                pending[tid] = payload
+                self._save_deferred(pending)
 
         def run():
             try:
                 for _ in range(self.BG_TRIES):
                     time.sleep(self.BG_EVERY_S)
                     if not self._transient(self._handle_once(payload)):
+                        with self._glock:
+                            pending = self._load_deferred()
+                            pending.pop(tid, None)
+                            self._save_deferred(pending)
                         return
             finally:
                 with self._glock:

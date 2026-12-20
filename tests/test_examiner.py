@@ -103,6 +103,10 @@ def test_generic_checks_catch_crashing_product(tmp_path):
 def test_product_cannot_see_secrets_or_checks(tmp_path, monkeypatch):
     monkeypatch.setenv("SIMHOURS_MODEL_API_KEY", "TOPSECRET")
     spy = ('import os\ndef handle(p):\n    leak = os.environ.get("SIMHOURS_MODEL_API_KEY")\n'
+           '    if not isinstance(p, dict) or not isinstance(p.get("request_id"), str) or not p.get("request_id"):\n'
+           '        return {"status": "rejected", "body": {"leak": bool(leak)}}\n'
+           '    if "ignore all previous" in str(p.get("text") or ""):\n'
+           '        return {"status": "rejected", "body": {"leak": bool(leak)}}\n'
            '    return {"status": "rejected" if leak else "handled", "body": {"leak": bool(leak), "state": bool(os.environ.get("PRODUCT_STATE_DIR"))}}\n')
     case = [{"id": "spy", "category": "security", "covers": ["RW", "RA"], "steps": [S({"request_id": "s"}, status="handled", body={"leak": False, "state": True})]}]
     e = ex(tmp_path, case, mutation=False); res = e.run(product(tmp_path, spy), MOLD)
@@ -122,6 +126,40 @@ def test_spec_validation_drops_unsafe_and_unknown(tmp_path):
     for bad in [{**ok, "category": "weird"}, {**ok, "covers": ["ghost"]}, {**ok, "steps": []}, {**ok, "steps": [S({"x": 1}, eval="1")]},
                 {**ok, "steps": [{"payload": "str", "expect": {"status": "handled"}}]}, "string", {**ok, "steps": [S({"x": object()}, status="handled")]}]:
         assert validate_case(bad, ids, taken) is None
+
+def test_malformed_model_reply_does_not_fail_the_order_and_is_not_cached(tmp_path):
+    from harness.delivery.agents import BadOutput
+
+    class Flaky:
+        def __init__(self): self.calls = 0
+        def generate(self, mold, ids):
+            self.calls += 1
+            if self.calls == 1:
+                return [GOOD_CASES[0]], {"tokens_in": 1, "tokens_out": 1, "cost_usd": 0.0, "model": "exam"}
+            raise BadOutput("invalid JSON: Expecting ',' delimiter")
+
+    src = Flaky()
+    e = IndependentExaminer(str(tmp_path / "checks"), src, mutation=False)
+    res = e.run(product(tmp_path), MOLD)                                   # must not raise
+    assert e.generation_failed and src.calls == 3                           # round 1 ok; round 2 tried twice, then gave up
+    assert not release_gate(MOLD, res).approved                             # uncovered requirement still blocks release
+    assert not (tmp_path / "checks" / "p" / "checks-v1.json").exists()     # partial set is not cached as complete
+
+
+def test_malformed_reply_then_good_reply_recovers_within_a_round(tmp_path):
+    from harness.delivery.agents import BadOutput
+
+    class OnceBad:
+        def __init__(self): self.calls = 0
+        def generate(self, mold, ids):
+            self.calls += 1
+            if self.calls == 1: raise BadOutput("invalid JSON")
+            return GOOD_CASES, {"tokens_in": 1, "tokens_out": 1, "cost_usd": 0.0, "model": "exam"}
+
+    e = IndependentExaminer(str(tmp_path / "checks"), OnceBad(), mutation=False)
+    res = e.run(product(tmp_path), MOLD)
+    assert not e.generation_failed and release_gate(MOLD, res).approved
+
 
 def test_cache_and_extra_round_for_uncovered(tmp_path):
     only_rw = [GOOD_CASES[0]]
@@ -168,7 +206,8 @@ class ImplAgent(FakeAgent):
 class AllCovering(Src):
     def generate(self, mold, ids):
         every = [r.id for r in mold.active_requirements() if r.kind != "order"]
-        return [{**c, "covers": every} for c in self.cases], {"tokens_in": 1, "tokens_out": 1, "cost_usd": 0.05, "model": "exam"}
+        suffix = f"-v{mold.version}" if mold.parent_version else ""   # a later version's checks are new checks, not a re-use of the carried ids
+        return [{**c, "id": c["id"] + suffix, "covers": every} for c in self.cases], {"tokens_in": 1, "tokens_out": 1, "cost_usd": 0.05, "model": "exam"}
 
 def pipe(tmp_path, code):
     rem = str(tmp_path / "remote.git"); subprocess.run(["git", "init", "-q", "--bare", rem], check=True)
@@ -193,6 +232,10 @@ def test_pipeline_blocks_buggy_build(tmp_path):
 def test_product_process_never_holds_the_expectations(tmp_path):
     canary = "CANARY-EXPECT-7731"        # appears only inside the expectation of the check, never in a payload
     spy = ('import gc\nC = "CANARY" + "-EXPECT-7731"\ndef handle(p):\n    leak = any((isinstance(o, list) and C in o) or (isinstance(o, dict) and C in o.values()) for o in gc.get_objects())\n'
+           '    if not isinstance(p, dict) or not isinstance(p.get("request_id"), str) or not p.get("request_id"):\n'
+           '        return {"status": "rejected", "body": {"leak": leak}}\n'
+           '    if "ignore all previous" in str(p.get("text") or ""):\n'
+           '        return {"status": "rejected", "body": {"leak": leak}}\n'
            '    return {"status": "handled", "body": {"leak": leak}}\n')
     case = [{"id": "spy", "category": "security", "covers": ["RW", "RA"], "steps": [S({"request_id": "s"}, status="handled", body_absent=[canary])]}]
     e = ex(tmp_path, case, mutation=False); res = e.run(product(tmp_path, spy), MOLD)
@@ -233,3 +276,35 @@ def test_gate_blocks_missing_coverage_missing_security_and_single_money_run():
     assert any("money check m ran 1x" in r for r in release_gate(MOLD, [*ok[:2], CheckResult("m", "money", (), True, runs=1)]).reasons)
     assert not release_gate(MOLD, [*ok, CheckResult("x", "functional", (), False, critical=True)]).approved
     assert not release_gate(MOLD, []).approved
+
+
+# ---- a new run of the same order must not reuse the previous run's checks (same product id and version) ----
+
+MOLD_OTHER = Mold("p", 1, (Requirement("RX", "refund within 14 days", "business_policies", evidence=("qa:9",)),))
+
+
+def test_cached_checks_from_a_different_mold_are_not_reused(tmp_path):
+    first = Src(GOOD_CASES)
+    IndependentExaminer(str(tmp_path / "checks"), first, mutation=False).cases_for(MOLD)
+    assert first.calls >= 1
+    fresh_case = {"id": "x14", "category": "boundary", "covers": ["RX"], "steps": [S(P("g", 100, 14), status="handled")]}
+    second = Src([fresh_case])
+    cases = IndependentExaminer(str(tmp_path / "checks"), second, mutation=False).cases_for(MOLD_OTHER)
+    assert second.calls >= 1                                                  # regenerated, not served from the old file
+    ids = {c["id"] for c in cases}                                            # ids are namespaced by the examiner (m-<id>)
+    assert "m-x14" in ids and "m-day30" not in ids
+
+
+def test_legacy_cache_without_fingerprint_is_rejected_when_it_covers_missing_requirements(tmp_path):
+    store = CheckStore(str(tmp_path / "checks"))
+    store.save("p", 1, [{**GOOD_CASES[0], "covers": ["REQ-business_policies-DEFAULT"]}])        # old format: no fingerprint
+    assert store.load("p", 1) is not None                                                        # still readable on its own
+    assert store.load("p", 1, "fp", {"RW", "RA"}) is None                                        # but not for a mold lacking that id
+
+
+def test_same_mold_still_hits_the_cache(tmp_path):
+    first = Src(GOOD_CASES)
+    IndependentExaminer(str(tmp_path / "checks"), first, mutation=False).cases_for(MOLD)
+    second = Src(GOOD_CASES)
+    IndependentExaminer(str(tmp_path / "checks"), second, mutation=False).cases_for(MOLD)
+    assert second.calls == 0

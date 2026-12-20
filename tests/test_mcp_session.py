@@ -88,6 +88,28 @@ def test_http_202_notification_is_accepted():
     assert notes == ["notifications/initialized"]
 
 
+def test_sse_keepalive_cannot_hold_a_call_past_the_read_deadline():
+    def handler(req):
+        message = _rpc(req)
+        if message.get("method") == "initialize":
+            return _ok(message["id"])
+        if "id" not in message:
+            return httpx.Response(202)
+
+        def body():
+            for _ in range(20):
+                time.sleep(0.05)
+                yield b": keepalive\n"
+
+        return httpx.Response(200, content=body(), headers={"content-type": "text/event-stream"})
+
+    started = time.monotonic()
+    with pytest.raises(WorldError) as exc:
+        world(handler, read_timeout=0.3, retries=1).list_tools()
+    assert exc.value.code == "ReadTimeout"
+    assert time.monotonic() - started < 2
+
+
 def test_sse_result_is_taken_without_waiting_for_the_stream_to_close():
     def handler(req):
         message = _rpc(req)
@@ -252,7 +274,7 @@ def test_keepalive_does_not_open_sessions_while_the_poll_is_outstanding():
                          lambda *a: {}, lambda: None,
                          client_factory=lambda: McpWorld("https://relay.example/mcp", "swrelay.v1.secret",
                                                          client=httpx.Client(transport=httpx.MockTransport(handler)), sleep=lambda s: None),
-                         wait_s=0, sleep=lambda s: None)
+                         wait_s=0, pollers=1, sleep=lambda s: None)
     worker.KEEPALIVE_S = 0.05
     worker.start()
     try:

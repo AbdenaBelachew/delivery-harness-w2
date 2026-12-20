@@ -39,7 +39,10 @@ def release_gate(mold: Mold, results: list[CheckResult], artifacts_ok: bool = Tr
         why.append("no security checks")
     why += [f"money check {r.id} ran {r.runs}x (< {MONEY_MIN_RUNS})" for r in results if r.category == "money" and r.runs < MONEY_MIN_RUNS]
     covered = {c for r in results for c in r.covers}
-    why += [f"requirement not covered: {q.id}" for q in mold.active_requirements() if q.kind != "order" and q.id not in covered]
+    # An unexplored topic is UNKNOWN: it can never be covered, defaulted or waved through. It blocks release explicitly.
+    why += [f"requirement unknown (discovery incomplete): {q.id}" for q in mold.active_requirements() if q.unknown]
+    why += [f"requirement not covered: {q.id}" for q in mold.active_requirements()
+            if q.kind != "order" and not q.unknown and q.id not in covered]
     if not artifacts_ok:
         why.append("build artifacts invalid")
     return GateDecision(not why, why)

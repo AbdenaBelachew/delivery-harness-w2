@@ -12,8 +12,9 @@ py -m uvicorn harness.api.main:app --host 0.0.0.0 --port 8080
 ## Tests
 ```powershell
 $env:PYTHONPATH = "src"
-py -m pytest -q -p no:cacheprovider --basetemp=.pt_tmp
+py -m pytest .\tests -q -p no:cacheprovider --basetemp=.pt_tmp
 ```
+Collect only `tests/`. Do not collect `docker-backups/`, `.venv/`, generated product repos, or runtime data directories.
 ## Config
 See `.env.example` (Sim Hours variables). Registered harnesses/models: TBD. Sim Hours registration: TBD (needs credentials).
 ## Credit / originality
@@ -24,7 +25,7 @@ No reused third-party code beyond FastAPI/uvicorn/httpx/pytest libraries. All so
 src/harness/
   api/           FastAPI app (main.py)
   core/          config, db, auth, idempotency, registry, approvals
-  delivery/      pipeline, agents, routing, discovery, mold, contract, repo, process_deployer
+  delivery/      pipeline, agents, routing, discovery, mold, contract, repo, process_deployer, runtime
   verification/  examiner, independent_examiner, mutation, evidence
   product/       RefundDesk product: refund_desk, policy, services, builtin
   world/         MCP world client (client.py) and relay worker (relay.py)
