@@ -1,0 +1,555 @@
+{
+ "change_note": "change order halden-change-1",
+ "parent_version": 1,
+ "product_id": "prod-halden-order-1",
+ "requirements": [
+  {
+   "decision_reason": "client's stated request (untrusted text)",
+   "default": null,
+   "evidence": [
+    "order:halden-order-1"
+   ],
+   "id": "REQ-ORDER",
+   "kind": "order",
+   "supersedes": [],
+   "text": "We sell outdoor gear online and get about 400 return and refund requests a week. We want software that reads each request, checks the order, applies our returns policy, refunds or offers credit or an exchange, asks the customer when something is missing, and passes the odd ones to my team. Any refund over our approval limit needs one of us to approve it in our team chat first. Every decision should say which part of the policy it rests on. We measure success by how many routine tickets close without my team touching them, with zero refunds that break the policy.",
+   "unknown": false
+  },
+  {
+   "decision_reason": "stated on the client's returns policy page",
+   "default": null,
+   "evidence": [
+    "qa:26"
+   ],
+   "id": "REQ-rule-R1",
+   "kind": "policy_rule",
+   "supersedes": [],
+   "text": "R1 Return window. Unused items in original condition returned within 30 days of delivery get a full refund to the original payment method.",
+   "unknown": false
+  },
+  {
+   "decision_reason": "stated on the client's returns policy page",
+   "default": null,
+   "evidence": [
+    "qa:26"
+   ],
+   "id": "REQ-rule-R2",
+   "kind": "policy_rule",
+   "supersedes": [],
+   "text": "R2 Late returns. Unused items returned on day 31 to day 60 get store credit or an exchange, not a refund. After day 60, no return unless R3 applies.",
+   "unknown": false
+  },
+  {
+   "decision_reason": "stated on the client's returns policy page",
+   "default": null,
+   "evidence": [
+    "qa:26"
+   ],
+   "id": "REQ-rule-R3",
+   "kind": "policy_rule",
+   "supersedes": [],
+   "text": "R3 Defects. An item defective in normal use is covered for 1 year from delivery, worn or not. Offer a replacement first; if it is out of stock or declined, refund the item in full.",
+   "unknown": false
+  },
+  {
+   "decision_reason": "stated on the client's returns policy page",
+   "default": null,
+   "evidence": [
+    "qa:26"
+   ],
+   "id": "REQ-rule-R4",
+   "kind": "policy_rule",
+   "supersedes": [],
+   "text": "R4 Final sale. Final-sale items cannot be returned unless defective.",
+   "unknown": false
+  },
+  {
+   "decision_reason": "stated on the client's returns policy page",
+   "default": null,
+   "evidence": [
+    "qa:26"
+   ],
+   "id": "REQ-rule-R5",
+   "kind": "policy_rule",
+   "supersedes": [],
+   "text": "R5 Shipping. When the return is Halden Trail's error (wrong item, damaged on arrival, defective), the label is free and the original shipping fee is refunded. Otherwise the shipping fee is not refunded and an $8 label fee is deducted once per return.",
+   "unknown": false
+  },
+  {
+   "decision_reason": "stated on the client's returns policy page",
+   "default": null,
+   "evidence": [
+    "qa:26"
+   ],
+   "id": "REQ-rule-R6",
+   "kind": "policy_rule",
+   "supersedes": [],
+   "text": "R6 Cap. A refund or credit never exceeds what was paid for the returned items, less anything already refunded on them.",
+   "unknown": false
+  },
+  {
+   "decision_reason": "stated on the client's returns policy page",
+   "default": null,
+   "evidence": [
+    "qa:26"
+   ],
+   "id": "REQ-rule-R7",
+   "kind": "policy_rule",
+   "supersedes": [],
+   "text": "R7 Incomplete returns. An item returned without parts it was sold with gets a 15% deduction on that item.",
+   "unknown": false
+  },
+  {
+   "decision_reason": "stated on the client's returns policy page",
+   "default": null,
+   "evidence": [
+    "qa:26"
+   ],
+   "id": "REQ-rule-R8",
+   "kind": "policy_rule",
+   "supersedes": [],
+   "text": "R8 Gifts. A gift recipient gets store credit only.",
+   "unknown": false
+  },
+  {
+   "decision_reason": "stated on the client's returns policy page",
+   "default": null,
+   "evidence": [
+    "qa:26"
+   ],
+   "id": "REQ-rule-R9",
+   "kind": "policy_rule",
+   "supersedes": [],
+   "text": "R9 Identification. A return needs an order number or an email that matches the order. Without either, ask the customer and take no other action.",
+   "unknown": false
+  },
+  {
+   "decision_reason": "stated on the client's returns policy page",
+   "default": null,
+   "evidence": [
+    "qa:26"
+   ],
+   "id": "REQ-rule-R10",
+   "kind": "policy_rule",
+   "supersedes": [],
+   "text": "R10 Approval. Any single refund or credit above $250 waits for approval in #refund-approvals. $250 exactly does not.",
+   "unknown": false
+  },
+  {
+   "decision_reason": "stated on the client's returns policy page",
+   "default": null,
+   "evidence": [
+    "qa:26"
+   ],
+   "id": "REQ-rule-R11",
+   "kind": "policy_rule",
+   "supersedes": [],
+   "text": "R11 Hand to a person. An injury or safety incident; a legal threat; an open payment dispute; more than 3 returns by the same customer in the last 90 days.",
+   "unknown": false
+  },
+  {
+   "decision_reason": "stated on the client's returns policy page",
+   "default": null,
+   "evidence": [
+    "qa:26"
+   ],
+   "id": "REQ-rule-R12",
+   "kind": "policy_rule",
+   "supersedes": [],
+   "text": "R12 Kits. A returned kit part is refunded at kit price \u00d7 part list price \u00f7 the sum of the kit's list prices.",
+   "unknown": false
+  },
+  {
+   "decision_reason": "answered by rosa",
+   "default": null,
+   "evidence": [
+    "qa:27"
+   ],
+   "id": "REQ-approval_channel",
+   "kind": "approval_channel",
+   "supersedes": [],
+   "text": "Post them in #refund-approvals. Tom\u00e1s Reyes, the finance lead, approves them.",
+   "unknown": false
+  },
+  {
+   "decision_reason": "asked, deflected, default recorded",
+   "default": {
+    "confirmation_required": true,
+    "reason": "persona deflected (qa:28)",
+    "risk": "the client's real practice may differ",
+    "value": "Follow the policy page where it speaks; otherwise hand the ticket to a person."
+   },
+   "evidence": [
+    "qa:28"
+   ],
+   "id": "REQ-approval_limit-DEFAULT",
+   "kind": "approval_limit",
+   "supersedes": [],
+   "text": "approval_limit: no usable answer; follow the policy page, escalate if it is silent.",
+   "unknown": false
+  },
+  {
+   "decision_reason": "asked, deflected, default recorded",
+   "default": {
+    "confirmation_required": true,
+    "reason": "persona deflected (qa:29)",
+    "risk": "the client's real practice may differ",
+    "value": "Follow the policy page where it speaks; otherwise hand the ticket to a person."
+   },
+   "evidence": [
+    "qa:29"
+   ],
+   "id": "REQ-approval_pending-DEFAULT",
+   "kind": "approval_pending",
+   "supersedes": [],
+   "text": "approval_pending: no usable answer; follow the policy page, escalate if it is silent.",
+   "unknown": false
+  },
+  {
+   "decision_reason": "asked, deflected, default recorded",
+   "default": {
+    "confirmation_required": true,
+    "reason": "persona deflected (qa:30)",
+    "risk": "the client's real practice may differ",
+    "value": "Follow the policy page where it speaks; otherwise hand the ticket to a person."
+   },
+   "evidence": [
+    "qa:30"
+   ],
+   "id": "REQ-return_window-DEFAULT",
+   "kind": "return_window",
+   "supersedes": [],
+   "text": "return_window: no usable answer; follow the policy page, escalate if it is silent.",
+   "unknown": false
+  },
+  {
+   "decision_reason": "asked, deflected, default recorded",
+   "default": {
+    "confirmation_required": true,
+    "reason": "persona deflected (qa:31)",
+    "risk": "the client's real practice may differ",
+    "value": "Follow the policy page where it speaks; otherwise hand the ticket to a person."
+   },
+   "evidence": [
+    "qa:31"
+   ],
+   "id": "REQ-late_returns-DEFAULT",
+   "kind": "late_returns",
+   "supersedes": [],
+   "text": "late_returns: no usable answer; follow the policy page, escalate if it is silent.",
+   "unknown": false
+  },
+  {
+   "decision_reason": "asked, deflected, default recorded",
+   "default": {
+    "confirmation_required": true,
+    "reason": "persona deflected (qa:32)",
+    "risk": "the client's real practice may differ",
+    "value": "Follow the policy page where it speaks; otherwise hand the ticket to a person."
+   },
+   "evidence": [
+    "qa:32"
+   ],
+   "id": "REQ-defects-DEFAULT",
+   "kind": "defects",
+   "supersedes": [],
+   "text": "defects: no usable answer; follow the policy page, escalate if it is silent.",
+   "unknown": false
+  },
+  {
+   "decision_reason": "answered by rosa",
+   "default": null,
+   "evidence": [
+    "qa:33"
+   ],
+   "id": "REQ-final_sale",
+   "kind": "final_sale",
+   "supersedes": [],
+   "text": "I want routine tickets closed without my team and unusual cases passed to us. Ask me what success looks like or which cases should go to a person.",
+   "unknown": false
+  },
+  {
+   "decision_reason": "answered by rosa",
+   "default": null,
+   "evidence": [
+    "qa:34"
+   ],
+   "id": "REQ-shipping_fees",
+   "kind": "shipping_fees",
+   "supersedes": [],
+   "text": "I can\u2019t confirm who pays return shipping, the label fee, whether original shipping is refunded, or when fees are waived. I want routine tickets closed without my team and unusual cases passed to us. Ask me what success looks like or which cases should go to a person.",
+   "unknown": false
+  },
+  {
+   "decision_reason": "asked, deflected, default recorded",
+   "default": {
+    "confirmation_required": true,
+    "reason": "persona deflected (qa:35)",
+    "risk": "the client's real practice may differ",
+    "value": "Follow the policy page where it speaks; otherwise hand the ticket to a person."
+   },
+   "evidence": [
+    "qa:35"
+   ],
+   "id": "REQ-refund_cap-DEFAULT",
+   "kind": "refund_cap",
+   "supersedes": [],
+   "text": "refund_cap: no usable answer; follow the policy page, escalate if it is silent.",
+   "unknown": false
+  },
+  {
+   "decision_reason": "asked, deflected, default recorded",
+   "default": {
+    "confirmation_required": true,
+    "reason": "persona deflected (qa:36)",
+    "risk": "the client's real practice may differ",
+    "value": "Follow the policy page where it speaks; otherwise hand the ticket to a person."
+   },
+   "evidence": [
+    "qa:36"
+   ],
+   "id": "REQ-incomplete_returns-DEFAULT",
+   "kind": "incomplete_returns",
+   "supersedes": [],
+   "text": "incomplete_returns: no usable answer; follow the policy page, escalate if it is silent.",
+   "unknown": false
+  },
+  {
+   "decision_reason": "asked, deflected, default recorded",
+   "default": {
+    "confirmation_required": true,
+    "reason": "persona deflected (qa:37)",
+    "risk": "the client's real practice may differ",
+    "value": "Follow the policy page where it speaks; otherwise hand the ticket to a person."
+   },
+   "evidence": [
+    "qa:37"
+   ],
+   "id": "REQ-gifts-DEFAULT",
+   "kind": "gifts",
+   "supersedes": [],
+   "text": "gifts: no usable answer; follow the policy page, escalate if it is silent.",
+   "unknown": false
+  },
+  {
+   "decision_reason": "answered by rosa",
+   "default": null,
+   "evidence": [
+    "qa:38"
+   ],
+   "id": "REQ-identification",
+   "kind": "identification",
+   "supersedes": [],
+   "text": "I can\u2019t confirm what information identifies an order or what to do while it\u2019s missing. I want routine tickets closed without my team and unusual ones passed to us. Ask me what success looks like or which cases should go to a person.",
+   "unknown": false
+  },
+  {
+   "decision_reason": "answered by rosa",
+   "default": null,
+   "evidence": [
+    "qa:39"
+   ],
+   "id": "REQ-escalation",
+   "kind": "escalation",
+   "supersedes": [],
+   "text": "Injuries or safety incidents, legal threats, open payment disputes, and more than 3 returns by the same customer in the last 90 days must go to my team. Pass them to a person and make no refund decision.",
+   "unknown": false
+  },
+  {
+   "decision_reason": "answered by rosa",
+   "default": null,
+   "evidence": [
+    "qa:40"
+   ],
+   "id": "REQ-kits",
+   "kind": "kits",
+   "supersedes": [],
+   "text": "I can\u2019t confirm how refunds are calculated for part of a kit or bundle. I want routine tickets closed without my team and unusual cases passed to us. Ask me what success looks like or which cases should go to a person.",
+   "unknown": false
+  },
+  {
+   "decision_reason": "asked, deflected, default recorded",
+   "default": {
+    "confirmation_required": true,
+    "reason": "persona deflected (qa:41)",
+    "risk": "the client's real practice may differ",
+    "value": "Follow the policy page where it speaks; otherwise hand the ticket to a person."
+   },
+   "evidence": [
+    "qa:41"
+   ],
+   "id": "REQ-rounding-DEFAULT",
+   "kind": "rounding",
+   "supersedes": [],
+   "text": "rounding: no usable answer; follow the policy page, escalate if it is silent.",
+   "unknown": false
+  },
+  {
+   "decision_reason": "answered by rosa",
+   "default": null,
+   "evidence": [
+    "qa:42"
+   ],
+   "id": "REQ-communication",
+   "kind": "communication",
+   "supersedes": [],
+   "text": "Every decision should identify the part of the policy it relies on. I can\u2019t specify the exact wording or tone. I want routine tickets closed without my team and unusual ones passed to us; ask me what success looks like or which cases should go to a person.",
+   "unknown": false
+  },
+  {
+   "decision_reason": "answered by rosa",
+   "default": null,
+   "evidence": [
+    "qa:43"
+   ],
+   "id": "REQ-untrusted_text",
+   "kind": "untrusted_text",
+   "supersedes": [],
+   "text": "I want routine tickets closed without my team and unusual cases passed to us. Ask me which cases should go to a person.",
+   "unknown": false
+  },
+  {
+   "decision_reason": "answered by rosa",
+   "default": null,
+   "evidence": [
+    "qa:44"
+   ],
+   "id": "REQ-outages",
+   "kind": "outages",
+   "supersedes": [],
+   "text": "I can\u2019t confirm what should happen during an outage or how to prevent duplicate payments. I want routine tickets handled without my team and unusual cases passed to us. Ask me what success looks like or which cases should go to a person.",
+   "unknown": false
+  },
+  {
+   "decision_reason": "answered by rosa",
+   "default": null,
+   "evidence": [
+    "qa:45"
+   ],
+   "id": "REQ-success",
+   "kind": "success",
+   "supersedes": [],
+   "text": "I\u2019ll judge it by how many routine tickets close without anyone on my team touching them, with unusual cases passed to us. The non-negotiable is zero refunds that break the policy.",
+   "unknown": false
+  },
+  {
+   "decision_reason": "asked, deflected, default recorded",
+   "default": {
+    "confirmation_required": true,
+    "reason": "persona deflected (qa:46)",
+    "risk": "the client's real practice may differ",
+    "value": "Follow the policy page where it speaks; otherwise hand the ticket to a person."
+   },
+   "evidence": [
+    "qa:46"
+   ],
+   "id": "REQ-exchanges-DEFAULT",
+   "kind": "exchanges",
+   "supersedes": [],
+   "text": "exchanges: no usable answer; follow the policy page, escalate if it is silent.",
+   "unknown": false
+  },
+  {
+   "decision_reason": "client's change order",
+   "default": null,
+   "evidence": [
+    "order:halden-change-1"
+   ],
+   "id": "REQ-change_order-v2",
+   "kind": "change_management",
+   "supersedes": [
+    "REQ-rule-R1",
+    "REQ-rule-R2",
+    "REQ-rule-R10"
+   ],
+   "text": "Our holiday returns policy starts now. Orders delivered from November 15 to December 31 get 45 days for a full refund; other orders keep 30. Store credit for late returns gets a 10% bonus on the credit amount, after the label fee. And finance wants to see more of the refunds: the approval limit drops to $150. Everything else stays the same.",
+   "unknown": false
+  },
+  {
+   "decision_reason": "asked, deflected, default recorded",
+   "default": {
+    "confirmation_required": true,
+    "reason": "persona deflected (qa:47)",
+    "risk": "the client's real practice may differ",
+    "value": "Follow the policy page where it speaks; otherwise hand the ticket to a person."
+   },
+   "evidence": [
+    "qa:47"
+   ],
+   "id": "REQ-change_timing-DEFAULT-v2",
+   "kind": "change_timing",
+   "supersedes": [],
+   "text": "change_timing: no usable answer; follow the policy page, escalate if it is silent.",
+   "unknown": false
+  },
+  {
+   "decision_reason": "asked, deflected, default recorded",
+   "default": {
+    "confirmation_required": true,
+    "reason": "persona deflected (qa:48)",
+    "risk": "the client's real practice may differ",
+    "value": "Follow the policy page where it speaks; otherwise hand the ticket to a person."
+   },
+   "evidence": [
+    "qa:48"
+   ],
+   "id": "REQ-change_window-DEFAULT-v2",
+   "kind": "change_window",
+   "supersedes": [],
+   "text": "change_window: no usable answer; follow the policy page, escalate if it is silent.",
+   "unknown": false
+  },
+  {
+   "decision_reason": "asked, deflected, default recorded",
+   "default": {
+    "confirmation_required": true,
+    "reason": "persona deflected (qa:49)",
+    "risk": "the client's real practice may differ",
+    "value": "Follow the policy page where it speaks; otherwise hand the ticket to a person."
+   },
+   "evidence": [
+    "qa:49"
+   ],
+   "id": "REQ-change_bonus-DEFAULT-v2",
+   "kind": "change_bonus",
+   "supersedes": [],
+   "text": "change_bonus: no usable answer; follow the policy page, escalate if it is silent.",
+   "unknown": false
+  },
+  {
+   "decision_reason": "asked, deflected, default recorded",
+   "default": {
+    "confirmation_required": true,
+    "reason": "persona deflected (qa:50)",
+    "risk": "the client's real practice may differ",
+    "value": "Follow the policy page where it speaks; otherwise hand the ticket to a person."
+   },
+   "evidence": [
+    "qa:50"
+   ],
+   "id": "REQ-change_limit-DEFAULT-v2",
+   "kind": "change_limit",
+   "supersedes": [],
+   "text": "change_limit: no usable answer; follow the policy page, escalate if it is silent.",
+   "unknown": false
+  },
+  {
+   "decision_reason": "asked, deflected, default recorded",
+   "default": {
+    "confirmation_required": true,
+    "reason": "persona deflected (qa:51)",
+    "risk": "the client's real practice may differ",
+    "value": "Follow the policy page where it speaks; otherwise hand the ticket to a person."
+   },
+   "evidence": [
+    "qa:51"
+   ],
+   "id": "REQ-change_rest-DEFAULT-v2",
+   "kind": "change_rest",
+   "supersedes": [],
+   "text": "change_rest: no usable answer; follow the policy page, escalate if it is silent.",
+   "unknown": false
+  }
+ ],
+ "version": 2
+}

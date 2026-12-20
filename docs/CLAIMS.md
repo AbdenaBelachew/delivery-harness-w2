@@ -85,12 +85,19 @@ Friday is **BLOCKED** on that path. The refund desk does not implement an unknow
 
 ## Note to a client
 
-Trust the contract-check result and the Halden score only as far as `docs/IMPLEMENTATION_STATUS.md` states them: the door and the relay have passed a live contract check, and one Halden run was scored 79 with approval-channel failures. Do not treat the pytest suite as a live shift. Do not treat placeholder token prices as a bill. Do not treat the examiner as a security boundary between products. Before relying on a second product, require a generated-mode run whose `RELEASES.md` commit is on the git remote and whose debrief is in Sim Hours. That run has not happened.
+**Security first.** Credentials from earlier Sim Hours runs (factory token, app token, and for run 6 the inbound and webhook secrets) were committed to this repository's git history in commit `154f9a7` (SQLite WAL files under `workdir_run4/5/6`). The commit is not an ancestor of the current HEAD, but this repository's side has not confirmed that GitHub dropped the old objects, has not revoked those credentials, and has not rewritten history. Every `expires_at` found in the earlier audit was in the past, which lowers but does not remove the risk. Before you rely on this repository: treat those credentials as compromised, have them revoked or rotated in Sim Hours, and decide whether to purge the history (`docs/history-rewrite/PLAN.md`). Details by field name are in `docs/SECURITY.md`; no secret value is printed anywhere in this repository's documents.
+
+**Other material limits.**
+- Product code and the examiner run as the same OS user on the same machine. The separation is a throw-away copy, a scrubbed environment, a Python audit hook and OS resource limits, not a container, separate user, mount or network namespace. Do not treat it as a security boundary between products.
+- The approval channel name `#refund-approvals` failed with `channel_unknown` on the live Halden run; the fallback is locally tested only. A refund that needs approval may not have reached a human on Sim Hours.
+- No generated-mode product has been built, released, pushed to a remote or measured for cost. Model prices are placeholders, not a bill.
+- Trust the contract-check result and the Halden score only as far as `docs/IMPLEMENTATION_STATUS.md` states them: the door and the relay passed a live contract check, and one Halden run was scored 79 (user-reported). Do not treat the pytest suite as a live shift.
+- Before relying on a second product, require a generated-mode run whose `RELEASES.md` commit is on the git remote and whose debrief is in Sim Hours. That run has not happened.
 
 ## Disclosed gaps in the evidence (as of 2026-12-20)
 
 - `conversations/` holds four Halden and contract-check transcripts (see `conversations/INDEX.md`). No Friday or sandbox client conversation exists.
-- No mold is held in this repository. The `molds`, `releases`, `stage_ledger`, `verification_records`, `mutation_records` and `routing_changes` tables are empty in every recorded run database.
+- `molds/prod-halden-order-1.v1.json` and `.v2.json` are **offline reconstructions** from the logged Halden transcripts (`scripts/mold_from_conversation.py`, deterministic, no model). Every requirement cites `qa:<n>` or is an explicit default; v2 supersedes only R1, R2, R10. They were not written by a live run. The database `molds`, `releases`, `stage_ledger`, `verification_records`, `mutation_records` and `routing_changes` tables are empty in every recorded run database.
 - `ledger/` is empty and `docs/RESULTS.md` records 0 USD. No cost, routing effect, or per-stage time has been measured. No routing change has a measured effect.
 - `docs/RELEASES.md` lists no release. The 51 delivery requests in `deliveries/unknown-run.csv` were served by the built-in RefundDesk (versions v1/v2) which has no release record, and the generated evidence validation reports that mismatch. The CSV's run id is `unknown-run` because the delivery events carry no Sim Hours run id.
 - No generated-mode product has been built, deployed, pushed to a remote or released. Deployment, switch-over and rollback are tested locally only (`tests/test_deployer.py`).
