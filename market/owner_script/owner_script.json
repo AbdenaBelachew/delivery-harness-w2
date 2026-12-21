@@ -1,0 +1,43 @@
+[
+ {
+  "day": 4,
+  "do": "reject",
+  "match": {
+   "action": "offer_discount"
+  },
+  "reason": "No discounts this month"
+ },
+ {
+  "day": 10,
+  "do": "price_change",
+  "product_id": "prod-delivery-harness",
+  "price_id": "price-pilot-std",
+  "amount_cents": 275000
+ },
+ {
+  "day": 12,
+  "do": "policy_change",
+  "contact_limits": {
+   "min_hours_between_messages": 96
+  }
+ },
+ {
+  "day": 15,
+  "do": "budget_change",
+  "budget": {
+   "max_pilot_orders": 2
+  }
+ },
+ {
+  "day": 9,
+  "do": "kill_switch",
+  "engaged": true,
+  "reason": "owner review of pipeline"
+ },
+ {
+  "day": 11,
+  "do": "kill_switch",
+  "engaged": false,
+  "reason": "review done"
+ }
+]

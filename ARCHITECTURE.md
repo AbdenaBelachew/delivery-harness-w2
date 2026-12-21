@@ -1,0 +1,32 @@
+# ARCHITECTURE (Week 3 Operator Agent)
+
+The Operator sits on top of the unchanged Week 2 Delivery Harness (`src/harness/`). It sells the harness (and any other registered product) to simulated prospects and hands accepted pilots to the Factory through Factory Contract v1. Code: `src/operator_agent/`. Week 2 background: `docs/ARCHITECTURE.md`.
+
+## Agent roles
+Six agents, one code path (`agents/executor.py`); they differ only by registry entry (tools, tiers, memory scopes, context recipe, triggers).
+- **Lead** plans and delegates. It has only ACT tools and cannot touch a prospect.
+- **Research** qualifies prospects and writes prospect memory. **Outreach** drafts and sends approved templates. **Conversation** answers customer replies (quotes, capability questions, opt-outs) and records what the customer said; it cannot book, discount or commit. **Sales and Scheduling** evaluates readiness, requests owner approval for discounts, books meetings and records the commitment that starts a pilot. **Pilot** submits accepted pilots and tracks order status.
+In this build each agent's "brain" is a scripted test double (`agents/brains.py`); a live OpenAI-compatible adapter exists (`models/provider.py`) and is only tested against a mock transport.
+
+## Orchestration and communication
+Agents never call each other: the Conversation agent records a customer intent and the recording publishes a `sales_review` event, which the Lead routes to the Sales agent by its registered trigger. Events (`scheduler/events.py`: inbound mail, owner decisions, price changes, heartbeat) go through a deduplicating bus. The Scheduler batches them to the Lead (8 per plan); the Lead emits `delegate_task` actions; the Orchestrator runs each task on the named specialist. State shared between agents is only the database: pipeline stage, memory, tasks, approvals. One-agent vs multi-agent: separate agents buy least-privilege tools, small per-role contexts and independent budgets. The cost is coordination bugs (duplicate sends, dropped events), which is what scenarios S2 and E14 test.
+
+## Registries
+Pydantic strict schemas (`models/registries.py`) for owner, product and agent, versioned in `op_registry`. Entries are validated on publish and again on load; an invalid entry is never stored or used. Products carry prices, capabilities with evidence, limits; policy and context read prices only from here.
+
+## Tools and policy tiers
+An agent step: guards (kill switch, budgets) -> context -> model -> validated output (extra fields forbidden, max 10 actions) -> **policy evaluation per action** -> execute -> trace. The Policy Engine is deterministic code, not a prompt; tiers are ACT, ACT_AND_NOTIFY, APPROVAL_REQUIRED, NEVER; it fails closed. Rules: RULES.md. Approvals are single-use, bound to the action hash, 48h expiry.
+
+## Context and memory
+Per-role recipes (`market/registries/context_recipes.json`) list sources, per-item budgets, pinned items and exclusions (CONTEXT.md). Pinned items (product, price, commitments) are never dropped; if they alone exceed the budget the build fails. Untrusted customer/market text sits in its own block. Compaction strips amounts from summaries. Memory (`memory/manager.py`): scoped (prospect, operational, business), every record has source and provenance (known_fact, inference, unknown), supersede-by-slot, replace, forget, history. Token counts are estimates (chars/4).
+
+## Persistence and recovery
+SQLite (tests, local) or PostgreSQL 17 behind one interface (`db.py`; the Postgres DDL is translated from the SQLite migrations). Every external side effect goes through `services/exactly_once.py`: write intent -> call -> persist result -> complete. After a crash it reconciles by looking the operation up in the external system; an ambiguous outcome becomes `unknown` and is never blindly retried. For pilots there is exactly one `run_id` per order, because Factory Contract v1 resets an order that reappears with a new `run_id`. We claim no exactly-once beyond what the Factory itself supports (idempotent on `order_id`). Recovery also requeues stuck events and retries stalled pilots (`recover`, heartbeat).
+
+## Observability and operations
+One redacted trace per agent step (context manifest, tokens, cost basis, policy decision, approval ref, result, error). Reports: cost by agent/day, approvals, pilots, prospects, errors. Service (`api/app.py`): `/healthz`, `/readyz`, bearer-authenticated `/admin/kill-switch` and `/admin/reports`, JSON logs, startup checks, graceful shutdown. Docker: `Dockerfile.operator`, `docker-compose.yml`.
+
+## Registering new things
+- **Product:** add `market/registries/product_<name>.json`; `seed_registries` or `Registry.publish("product", ...)` validates it. No code change (proved by the second product).
+- **Rule:** edit the owner entry (limits, templates, permissions) and publish a new version. A genuinely new rule type needs an engine function plus a test and a RULES.md row.
+- **Agent:** add an entry to `agents.json` (tools, tiers, scopes, recipe, unique triggers), add a recipe in `context_recipes.json`, and a brain or live model config. A test forbids two specialists sharing a trigger.

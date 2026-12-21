@@ -1,0 +1,17 @@
+{"product_id":"prod-delivery-harness","name":"Verified Delivery Harness","version":"0.1.0","status":"active","owner_id":"owner-1",
+ "description":"Builds, verifies and serves a small business software product from a client request, behind the Sim Hours Factory Contract v1.",
+ "target_customers":["small software teams with a backlog of small internal tools","operations teams needing a rule-driven support desk"],
+ "capabilities":[
+  {"capability_id":"cap-factory-v1","statement":"Accepts orders through Factory Contract v1 tools describe, submit_order, order_status and deliver over MCP, signed with Standard Webhooks.","evidence":["src/harness/api/main.py","tests/test_mcp_front_door.py","tests/test_front_door.py"]},
+  {"capability_id":"cap-idempotent-orders","statement":"submit_order and deliver are idempotent: a repeated request is not executed twice.","evidence":["src/harness/core/idempotency.py","tests/test_reliability.py"]},
+  {"capability_id":"cap-examiner-gate","statement":"Generated products pass an independent examiner and a mutation gate before release (local default-mold mutation 23/25; live 7/25 historical).","evidence":["src/harness/verification/mutation.py","tests/test_examiner.py"]},
+  {"capability_id":"cap-blue-green","statement":"Releases deploy blue-green with rollback on a local process deployer.","evidence":["src/harness/delivery/process_deployer.py","tests/test_deployer.py"]}],
+ "supported_technologies":["Python","FastAPI","SQLite"],
+ "known_limitations":["generated mode has never served a real client order","not a per-product container; the sandbox is not an OS jail","official factory-contract-check not re-run after local hardening"],
+ "unsupported_capabilities":["non-Python products","24/7 production hosting SLA","PostgreSQL-backed generated products"],
+ "pricing_model":"fixed-price pilot (simulated)",
+ "approved_prices":[{"price_id":"price-pilot-std","description":"Standard pilot, one product, simulated currency","amount_cents":250000}],
+ "max_discount_pct":10,"pilot_terms":{"duration_days":"14","scope":"one product from one written request","acceptance":"customer written acceptance required"},
+ "delivery_channel":"factory_contract_v1","capacity":3,"lead_time_days":7,
+ "common_objections":{"price":"Pilot is fixed price; discounts need owner approval","security":"See known limitations: sandbox is not an OS jail"},
+ "config_history":["v1 initial"]}

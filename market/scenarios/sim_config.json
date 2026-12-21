@@ -1,0 +1,14 @@
+{
+ "name": "seed42",
+ "market_seed": 42,
+ "goal": {"goal": "Book qualified calls", "target": 5, "period_days": 28},
+ "discovery": {"1": ["c001","c002","c003","c004","c005","c006","c007","c008"],
+               "2": ["c009","c010","c011","c012","c013","c014","c015","c016"],
+               "3": ["c017","c018","c019","c020","c021","c022","c023","c024"],
+               "4": ["c025","c026","c027","c028","c029","c030","c031","c032"]},
+ "standing_approvals": ["submit_pilot_order"],
+ "mail_outage_days": {"6": 2, "13": 1},
+ "restart_days": [22],
+ "crash_first_pilot_submission": true,
+ "snapshot_days": [7, 14, 21, 28]
+}

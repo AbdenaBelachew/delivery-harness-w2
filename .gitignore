@@ -25,3 +25,6 @@ diagnose_runner.py
 # local diagnostics and backups (never commit)
 .diag/
 docker-backups/
+
+# operator service local database
+operator.db*

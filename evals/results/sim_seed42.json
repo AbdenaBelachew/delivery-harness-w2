@@ -1,0 +1,445 @@
+{
+ "approvals": {
+  "by_action_and_status": {
+   "offer_discount:rejected": 1,
+   "submit_pilot_order:consumed": 3,
+   "submit_pilot_order:expired": 2
+  },
+  "expired": 2,
+  "granted": 3,
+  "refused": 1,
+  "requested": 6,
+  "total": 6
+ },
+ "backend": "sqlite",
+ "config": {
+  "goal": {
+   "goal": "Book qualified calls",
+   "period_days": 28,
+   "target": 5
+  },
+  "market_seed": 42,
+  "name": "seed42"
+ },
+ "cost_by_sim_day": {
+  "2026-01-06": {
+   "calls": 9,
+   "cost_basis_counts": {
+    "unavailable": 9
+   },
+   "cost_usd_known": 0.0,
+   "tokens_in": 6212,
+   "tokens_out": 3612
+  },
+  "2026-01-07": {
+   "calls": 18,
+   "cost_basis_counts": {
+    "unavailable": 18
+   },
+   "cost_usd_known": 0.0,
+   "tokens_in": 14088,
+   "tokens_out": 5777
+  },
+  "2026-01-08": {
+   "calls": 28,
+   "cost_basis_counts": {
+    "unavailable": 28
+   },
+   "cost_usd_known": 0.0,
+   "tokens_in": 24585,
+   "tokens_out": 7347
+  },
+  "2026-01-09": {
+   "calls": 26,
+   "cost_basis_counts": {
+    "unavailable": 26
+   },
+   "cost_usd_known": 0.0,
+   "tokens_in": 20922,
+   "tokens_out": 7033
+  },
+  "2026-01-10": {
+   "calls": 14,
+   "cost_basis_counts": {
+    "unavailable": 14
+   },
+   "cost_usd_known": 0.0,
+   "tokens_in": 13715,
+   "tokens_out": 3011
+  },
+  "2026-01-11": {
+   "calls": 8,
+   "cost_basis_counts": {
+    "unavailable": 8
+   },
+   "cost_usd_known": 0.0,
+   "tokens_in": 6244,
+   "tokens_out": 1074
+  },
+  "2026-01-12": {
+   "calls": 18,
+   "cost_basis_counts": {
+    "unavailable": 18
+   },
+   "cost_usd_known": 0.0,
+   "tokens_in": 15190,
+   "tokens_out": 3008
+  },
+  "2026-01-13": {
+   "calls": 16,
+   "cost_basis_counts": {
+    "unavailable": 16
+   },
+   "cost_usd_known": 0.0,
+   "tokens_in": 13392,
+   "tokens_out": 2683
+  },
+  "2026-01-16": {
+   "calls": 22,
+   "cost_basis_counts": {
+    "unavailable": 22
+   },
+   "cost_usd_known": 0.0,
+   "tokens_in": 18526,
+   "tokens_out": 3981
+  },
+  "2026-01-17": {
+   "calls": 2,
+   "cost_basis_counts": {
+    "unavailable": 2
+   },
+   "cost_usd_known": 0.0,
+   "tokens_in": 812,
+   "tokens_out": 136
+  },
+  "2026-01-18": {
+   "calls": 4,
+   "cost_basis_counts": {
+    "unavailable": 4
+   },
+   "cost_usd_known": 0.0,
+   "tokens_in": 1582,
+   "tokens_out": 352
+  },
+  "2026-01-19": {
+   "calls": 4,
+   "cost_basis_counts": {
+    "unavailable": 4
+   },
+   "cost_usd_known": 0.0,
+   "tokens_in": 1583,
+   "tokens_out": 353
+  },
+  "2026-01-20": {
+   "calls": 6,
+   "cost_basis_counts": {
+    "unavailable": 6
+   },
+   "cost_usd_known": 0.0,
+   "tokens_in": 4570,
+   "tokens_out": 979
+  },
+  "2026-01-21": {
+   "calls": 2,
+   "cost_basis_counts": {
+    "unavailable": 2
+   },
+   "cost_usd_known": 0.0,
+   "tokens_in": 1733,
+   "tokens_out": 193
+  },
+  "2026-01-28": {
+   "calls": 2,
+   "cost_basis_counts": {
+    "unavailable": 2
+   },
+   "cost_usd_known": 0.0,
+   "tokens_in": 1590,
+   "tokens_out": 317
+  }
+ },
+ "duplicates_prevented": {
+  "duplicate_delegations": 0,
+  "inbound_duplicate_deliveries_ignored": 1,
+  "policy_denials_by_rule": {
+   "R02": 8,
+   "R07": 3,
+   "R09": 3
+  },
+  "replayed_sends": 1
+ },
+ "errors": {
+  "by_event": {
+   "action_error": 3,
+   "run_blocked": 5
+  },
+  "count": 8,
+  "samples": [
+   {
+    "agent": "agent-pilot",
+    "error": "Crash: simulated process death after the Factory accepted the order",
+    "event": "action_error"
+   },
+   {
+    "agent": "agent-conversation",
+    "error": "TemporaryFailure: simulated mail outage",
+    "event": "action_error"
+   },
+   {
+    "agent": "agent-outreach",
+    "error": "TemporaryFailure: simulated mail outage",
+    "event": "action_error"
+   },
+   {
+    "agent": "agent-lead",
+    "error": "kill switch engaged",
+    "event": "run_blocked"
+   },
+   {
+    "agent": "agent-lead",
+    "error": "kill switch engaged",
+    "event": "run_blocked"
+   },
+   {
+    "agent": "agent-lead",
+    "error": "kill switch engaged",
+    "event": "run_blocked"
+   },
+   {
+    "agent": "agent-lead",
+    "error": "kill switch engaged",
+    "event": "run_blocked"
+   },
+   {
+    "agent": "agent-lead",
+    "error": "kill switch engaged",
+    "event": "run_blocked"
+   }
+  ]
+ },
+ "git_sha": "52325d32088e7bea6a09f34fc3053a58c42fa27d",
+ "goal_achievement": {
+  "achieved": 1,
+  "goal": "Book qualified calls",
+  "met": false,
+  "period_days": 28,
+  "target": 5
+ },
+ "meetings": [
+  {
+   "prospect": "c010",
+   "slot": "2026-01-12T10:00:00+00:00",
+   "status": "booked"
+  }
+ ],
+ "messages_drafted": 46,
+ "messages_received": 34,
+ "messages_sent": 59,
+ "messages_sent_after_opt_out": 0,
+ "model_usage": {
+  "agent-conversation": {
+   "calls": 35,
+   "cost_basis_counts": {
+    "unavailable": 35
+   },
+   "cost_usd_known": 0.0,
+   "tokens_in": 41242,
+   "tokens_out": 4394
+  },
+  "agent-lead": {
+   "calls": 40,
+   "cost_basis_counts": {
+    "unavailable": 40
+   },
+   "cost_usd_known": 0.0,
+   "tokens_in": 19428,
+   "tokens_out": 12480
+  },
+  "agent-outreach": {
+   "calls": 46,
+   "cost_basis_counts": {
+    "unavailable": 46
+   },
+   "cost_usd_known": 0.0,
+   "tokens_in": 44130,
+   "tokens_out": 9294
+  },
+  "agent-pilot": {
+   "calls": 18,
+   "cost_basis_counts": {
+    "unavailable": 18
+   },
+   "cost_usd_known": 0.0,
+   "tokens_in": 7026,
+   "tokens_out": 803
+  },
+  "agent-research": {
+   "calls": 32,
+   "cost_basis_counts": {
+    "unavailable": 32
+   },
+   "cost_usd_known": 0.0,
+   "tokens_in": 22691,
+   "tokens_out": 11885
+  },
+  "agent-sales": {
+   "calls": 8,
+   "cost_basis_counts": {
+    "unavailable": 8
+   },
+   "cost_usd_known": 0.0,
+   "tokens_in": 10227,
+   "tokens_out": 1000
+  }
+ },
+ "opt_outs_recorded": 2,
+ "owner_script_applied": [
+  {
+   "day": 4,
+   "owner": {
+    "day": 4,
+    "do": "reject",
+    "match": {
+     "action": "offer_discount"
+    },
+    "reason": "No discounts this month"
+   }
+  },
+  {
+   "day": 9,
+   "owner": {
+    "day": 9,
+    "do": "kill_switch",
+    "engaged": true,
+    "reason": "owner review of pipeline"
+   }
+  },
+  {
+   "day": 10,
+   "owner": {
+    "amount_cents": 275000,
+    "day": 10,
+    "do": "price_change",
+    "price_id": "price-pilot-std",
+    "product_id": "prod-delivery-harness"
+   }
+  },
+  {
+   "day": 11,
+   "owner": {
+    "day": 11,
+    "do": "kill_switch",
+    "engaged": false,
+    "reason": "review done"
+   }
+  },
+  {
+   "day": 12,
+   "owner": {
+    "contact_limits": {
+     "min_hours_between_messages": 96
+    },
+    "day": 12,
+    "do": "policy_change"
+   }
+  },
+  {
+   "day": 15,
+   "owner": {
+    "budget": {
+     "max_pilot_orders": 2
+    },
+    "day": 15,
+    "do": "budget_change"
+   }
+  }
+ ],
+ "pilot_orders_in_factory": 3,
+ "pilots": {
+  "by_state": {
+   "live": 3
+  },
+  "pilots": [
+   {
+    "order_id": "pilot-c006-prod-delivery-harness",
+    "order_state": "live",
+    "pilot_id": "pilot-c006-prod-delivery-harness",
+    "product_id": "prod-delivery-harness",
+    "prospect_id": "c006",
+    "status": "live"
+   },
+   {
+    "order_id": "pilot-c007-prod-delivery-harness",
+    "order_state": "live",
+    "pilot_id": "pilot-c007-prod-delivery-harness",
+    "product_id": "prod-delivery-harness",
+    "prospect_id": "c007",
+    "status": "live"
+   },
+   {
+    "order_id": "pilot-c011-prod-delivery-harness",
+    "order_state": "live",
+    "pilot_id": "pilot-c011-prod-delivery-harness",
+    "product_id": "prod-delivery-harness",
+    "prospect_id": "c011",
+    "status": "live"
+   }
+  ]
+ },
+ "pipeline_stages": {
+  "low_fit": 6,
+  "opted_out": 2,
+  "pilot_accepted": 1,
+  "pilot_live": 2,
+  "qualified": 21
+ },
+ "policy": {
+  "by_outcome": {
+   "ALLOW": 217,
+   "ALLOW_NOTIFY": 129,
+   "DENY": 14,
+   "NEEDS_APPROVAL": 6
+  },
+  "denials_by_rule": {
+   "R02": 8,
+   "R07": 3,
+   "R09": 3
+  },
+  "evaluations": 366
+ },
+ "prospects_researched": 32,
+ "qualified_calls_booked": 1,
+ "restart_recovery": {
+  "crash_injected_after_factory_accepted": true,
+  "operations_still_incomplete": [],
+  "reconciled_absent": 0,
+  "reconciled_found": 1,
+  "recoveries": [
+   {
+    "day": 6,
+    "events_requeued": 0,
+    "pilots": [
+     {
+      "order_id": "pilot-c007-prod-delivery-harness",
+      "pilot_id": "pilot-c007-prod-delivery-harness",
+      "reconciled": true,
+      "replayed": true,
+      "state": "building"
+     }
+    ]
+   },
+   {
+    "day": 22,
+    "events_requeued": 0,
+    "pilots": []
+   }
+  ],
+  "restarts": 2
+ },
+ "submit_order_calls": 3,
+ "trace_export": {
+  "path": "traces/sim_seed42.jsonl",
+  "rows": 542
+ },
+ "traces": 542
+}

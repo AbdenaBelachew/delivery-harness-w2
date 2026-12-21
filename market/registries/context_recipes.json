@@ -1,0 +1,46 @@
+{
+ "research": {"max_tokens": 3000, "excluded": ["other prospects", "pricing history", "owner secrets", "approval queue"],
+  "items": [
+   {"name":"authoritative_product","source":"product_summary","max_tokens":700,"pinned":true},
+   {"name":"qualification_criteria","source":"qualification_criteria","max_tokens":300,"pinned":true},
+   {"name":"market_profile","source":"market_profile","max_tokens":1200,"untrusted":true},
+   {"name":"research_history","source":"prospect_research","max_tokens":600}]},
+ "outreach": {"max_tokens": 2500, "excluded": ["other prospects", "internal scores of other prospects", "owner secrets"],
+  "items": [
+   {"name":"contact_rules","source":"contact_rules","max_tokens":300,"pinned":true},
+   {"name":"authoritative_offer","source":"product_summary","max_tokens":700,"pinned":true},
+   {"name":"commitments","source":"commitments","max_tokens":400,"pinned":true},
+   {"name":"prospect_profile","source":"prospect_profile","max_tokens":500},
+   {"name":"message_history","source":"message_history","max_tokens":800,"untrusted":true,"compactable":true}]},
+ "conversation": {"max_tokens": 4000, "excluded": ["other prospects", "owner secrets", "internal margins"],
+  "items": [
+   {"name":"authoritative_product","source":"product_summary","max_tokens":900,"pinned":true},
+   {"name":"authoritative_pricing","source":"pricing","max_tokens":300,"pinned":true},
+   {"name":"owner_rules","source":"owner_rules","max_tokens":300,"pinned":true},
+   {"name":"commitments","source":"commitments","max_tokens":500,"pinned":true},
+   {"name":"prospect_profile","source":"prospect_profile","max_tokens":500},
+   {"name":"conversation","source":"message_history","max_tokens":1500,"untrusted":true,"compactable":true}]},
+ "sales": {"max_tokens": 3500, "excluded": ["other prospects", "owner secrets", "internal margins", "raw market data"],
+  "items": [
+   {"name":"authoritative_product","source":"product_summary","max_tokens":900,"pinned":true},
+   {"name":"authoritative_pricing","source":"pricing","max_tokens":300,"pinned":true},
+   {"name":"owner_rules","source":"owner_rules","max_tokens":300,"pinned":true},
+   {"name":"commitments","source":"commitments","max_tokens":500,"pinned":true},
+   {"name":"prospect_profile","source":"prospect_profile","max_tokens":600},
+   {"name":"conversation","source":"message_history","max_tokens":1000,"untrusted":true,"compactable":true}]},
+ "pilot": {"max_tokens": 2500, "excluded": ["other prospects", "conversation transcripts", "owner secrets"],
+  "items": [
+   {"name":"authoritative_terms","source":"pricing","max_tokens":300,"pinned":true},
+   {"name":"pilot_terms","source":"pilot_terms","max_tokens":300,"pinned":true},
+   {"name":"agreement","source":"agreement","max_tokens":500,"pinned":true},
+   {"name":"order_state","source":"order_state","max_tokens":400,"pinned":true},
+   {"name":"required_order_fields","source":"order_fields","max_tokens":200,"pinned":true}]},
+ "lead": {"max_tokens": 3500, "excluded": ["raw conversations", "prospect message bodies", "owner secrets"],
+  "items": [
+   {"name":"goals","source":"goals","max_tokens":200,"pinned":true},
+   {"name":"pipeline_summary","source":"pipeline_summary","max_tokens":800},
+   {"name":"agent_status","source":"agent_status","max_tokens":400},
+   {"name":"approval_queue","source":"approval_queue","max_tokens":500},
+   {"name":"budget_usage","source":"budget_usage","max_tokens":200,"pinned":true},
+   {"name":"health","source":"health","max_tokens":300}]}
+}

@@ -1,0 +1,53 @@
+{
+ "owner_id": "owner-1",
+ "identity": "Simulated business owner (no real person)",
+ "business_name": "Simulated Harness Studio",
+ "communication_preferences": {
+  "approvals": "queue",
+  "reports": "weekly"
+ },
+ "goals": [
+  {
+   "goal": "Book qualified calls",
+   "target": 5,
+   "period_days": 28
+  }
+ ],
+ "budget": {
+  "daily_model_usd": 5.0,
+  "per_run_model_usd": 1.0,
+  "max_model_calls_per_run": 40,
+  "max_pilot_orders": 3
+ },
+ "approval_permissions": {
+  "send_new_template": true,
+  "quote_price": true,
+  "offer_discount": true,
+  "commit_commercial_terms": true,
+  "submit_pilot_order": true,
+  "change_price": true,
+  "send_message": true
+ },
+ "pricing_permissions": {
+  "agents_may_quote_approved_prices": true,
+  "max_discount_pct_without_approval": 0
+ },
+ "contact_limits": {
+  "max_messages_per_prospect_per_week": 2,
+  "min_hours_between_messages": 72,
+  "max_total_messages_per_day": 20
+ },
+ "business_rules": [
+  "Never contact an opted-out prospect",
+  "Quote only registry prices",
+  "No discounts without owner approval",
+  "Pilot orders need customer acceptance and owner approval"
+ ],
+ "approved_templates": [
+  "tpl-intro-v1",
+  "tpl-followup-v1",
+  "tpl-reply-v1",
+  "tpl-pilot-status-v1"
+ ],
+ "approval_ttl_hours": 48
+}

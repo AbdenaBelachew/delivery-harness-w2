@@ -32,3 +32,72 @@ src/harness/
 migrations/      SQL migrations      tests/   pytest suite
 docs/            design, audit, plan and status documents
 ```
+
+---
+
+# Week 3: Operator Agent (simulation)
+
+A persistent multi-agent **Operator** that finds simulated prospects, talks to them, books calls and hands accepted pilots to the Week 2 Delivery Harness through Factory Contract v1. It sits on top of the unchanged Week 2 engine. Everything is **simulated**: the agent "brains" are scripted test doubles, mail and calendar are sandboxes, prices are made-up figures, and no live model or real Factory order has been used. Honest status: RESULTS.md (goal 5 qualified calls, achieved 1), CLAIMS.md, FAILURES.md.
+
+| Document | Content |
+|---|---|
+| [ARCHITECTURE.md](ARCHITECTURE.md) | roles, orchestration, registries, recovery, how to register products/rules/agents |
+| [OFFER.md](OFFER.md) | registered products, prices, claims, limits |
+| [RULES.md](RULES.md) | 13 owner rules with enforcement location and test |
+| [CONTEXT.md](CONTEXT.md) | what each agent sees, writes, excludes |
+| [AUTONOMY.md](AUTONOMY.md) | ACT / notify / approve / never, backed by traces |
+| [FAILURES.md](FAILURES.md), [RESULTS.md](RESULTS.md), [CLAIMS.md](CLAIMS.md) | scenarios and fixes, measured results, claims and limits |
+| [docs/WEEK3_BASELINE.md](docs/WEEK3_BASELINE.md), [docs/WEEK3_PROGRESS.md](docs/WEEK3_PROGRESS.md), [docs/DEMO.md](docs/DEMO.md) | baseline, evidence log, demo script |
+
+## Prerequisites and install
+Python 3.12+ (developed on 3.14), `pip install -r requirements.txt`. Docker optional. PostgreSQL optional (SQLite is the default).
+```bash
+export PYTHONPATH=src
+```
+
+## Configuration
+Copy `.env.example` to `.env` (never commit it). Operator variables: `OPERATOR_DB` (SQLite path or `postgresql://` DSN), `OPERATOR_ADMIN_TOKEN` (empty disables the admin API), `OPERATOR_MODE=simulation`, `OPERATOR_LOG_LEVEL`. No variable has a secret default.
+
+## Database setup
+Migrations in `src/operator_agent/migrations/` apply automatically at startup, on SQLite and PostgreSQL. For PostgreSQL: `OPERATOR_DB=postgresql://user:pass@host/db` (the service uses schema `OPERATOR_PG_SCHEMA`).
+
+## Start the service
+```bash
+OPERATOR_ADMIN_TOKEN=$(python -c "import secrets;print(secrets.token_urlsafe(32))") \
+  python -m uvicorn operator_agent.api.app:default_app --factory --port 8090
+curl localhost:8090/healthz ; curl localhost:8090/readyz
+curl -X POST localhost:8090/admin/kill-switch -H "Authorization: Bearer $OPERATOR_ADMIN_TOKEN" -H 'content-type: application/json' -d '{"engaged":true,"reason":"demo stop"}'
+```
+
+## Run the agents and the market simulation
+The four-week simulation drives all six agents (Lead plus five specialists) through a simulated market (seed 42) with owner interventions, mail outages, a restart and an injected crash:
+```bash
+python scripts/run_four_week.py            # SQLite; add --pg-dsn postgresql://... for PostgreSQL
+python scripts/make_reports.py             # regenerate RESULTS.md and FAILURES.md from the result files
+```
+Outputs: `memory/week_1..4/` (snapshots with sha256 manifest), `traces/sim_seed42.jsonl`, `evals/results/sim_seed42.json`.
+
+## Tests and evaluations
+```bash
+python -m pytest tests/opagent -q -p no:cacheprovider          # operator suite (PostgreSQL variants skip unless OPERATOR_PG_DSN is set)
+python -m pytest tests -q -p no:cacheprovider --ignore=tests/opagent   # Week 2 regression
+python evals/runners/run_evals.py --k 10 --seed 1000 --name evals_k10   # pass^k with ablations
+python simhours/validate_world.py                                       # structural check of the local Sim Hours world
+```
+On Windows with a locked `%TEMP%`, add `--basetemp=<your own dir>`.
+
+## Docker
+```bash
+docker build -f Dockerfile.operator -t operator-agent .
+POSTGRES_PASSWORD=... OPERATOR_ADMIN_TOKEN=... docker compose up --build    # operator + PostgreSQL, simulation mode
+```
+Compose refuses to start without both values. The Week 2 harness keeps its own `Dockerfile`.
+
+## Sim Hours
+`simhours/operator_world.json` holds an interim world (30 components in 4 groups, 6 failure scenarios) written as a local file. **NOT SUBMITTED. NOT ADMITTED.** Sim Hours has not validated it.
+
+## Limitations
+Scripted brains only (no live LLM run); cost reported as unavailable; the Factory build step is a stub in the in-process front door; goal not met (1 of 5); a pilot customer who opts out gets no further status notices; the service has one shared admin token and no TLS of its own. Full list: CLAIMS.md.
+
+## Credits and reused components
+FastAPI, uvicorn, httpx, pydantic, psycopg, pytest. No third-party agent framework: the workflow runner, policy engine, memory and evals are original code in this repo. The Week 3 brief is `TRP2_Week3_Operator_Agent_Master_Prompt.md`.

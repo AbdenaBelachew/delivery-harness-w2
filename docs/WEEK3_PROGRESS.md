@@ -1,0 +1,56 @@
+# WEEK 3 PROGRESS (evidence log; every number below was produced by a run on 2026-12-21)
+
+| Phase | What exists | Evidence |
+|---|---|---|
+| 3-4 registries, policy, approvals | `src/operator_agent/{models,registries,policy}` | tests/opagent/test_registry_and_policy.py |
+| 5 context | `context/builder.py`, recipes in `market/registries/context_recipes.json` | tests/opagent/test_memory_context.py |
+| 6 memory | `memory/manager.py` (provenance, supersede, replace, forget) | same |
+| 7-8 executor, 5 agents | `agents/executor.py`, `agents/brains.py` (SCRIPTED TEST DOUBLES, not an LLM) | tests/opagent/test_executor_agents.py |
+| 9 events, scheduler, heartbeat | `scheduler/events.py` | tests/opagent/test_integration.py |
+| 10 market | `market/generate.py` (seed 42): 32 companies, 93 people, 12 scripted personas | tests/opagent/test_market.py |
+| 11 mail, calendar, exactly-once | `integrations/{mail,calendar}.py`, `services/exactly_once.py` | test_integration.py |
+| 12 Factory Contract v1 | `integrations/factory.py` -> the REAL Week 2 front door (in-process), `services/pilots.py` | test_integration.py, test_journeys.py |
+| storage | SQLite + PostgreSQL 17 (`db.py`, `PgDb`) | whole opagent suite on both |
+
+## Results
+- Operator suite, both backends (OPERATOR_PG_DSN set, PostgreSQL 17 in Docker): **178 passed**.
+- Operator suite, SQLite only (no DSN): 96 passed, 82 skipped (PostgreSQL variants reported as skipped, not passed).
+- Week 2 regression after all Week 3 changes: **673 passed, 7 skipped** (same as the baseline in WEEK3_BASELINE.md).
+
+## Bugs the tests found in my own design (fixed)
+1. Two specialists shared a trigger, so events went to the wrong agent (now a test forbids shared triggers).
+2. A replayed, already-used approval returned "needs approval" instead of deny.
+3. Exactly-once treated every exception as a definite failure; an ambiguous outcome (timeout/5xx) could have been retried blindly. Now `AmbiguousOutcome` -> state `unknown`.
+4. Quoting a registry price needed owner approval, yet the reply carrying the price did not. Now: quoting an approved price is ACT_AND_NOTIFY; any amount in a message must equal an approved price.
+5. Replies to customers were blocked by the 72h outreach spacing rule. Now one reply per inbound message is exempt from spacing/weekly limits.
+6. Buying authority was written to two different memory slots, so "unknown" and "confirmed" were both valid. One slot now.
+7. Scripted market personas were randomly unqualified, so their scenario never ran. Persona companies are forced to be reachable.
+
+## Known limits (honest)
+- The model is a scripted test double. Language-model behaviour is NOT evaluated. No live model call was made.
+- The Week 2 build pipeline inside the in-process front door is a no-op stub; tests advance order state. Real Pipeline + live Sim Hours: UNVERIFIED.
+- World credentials for `submit_order` are SIMULATED (`SimulatedWorldCredentials`).
+- Exactly-once holds only as far as the service supports idempotency/lookup: mail sandbox (key lookup) and Factory (`order_id` idempotent + `order_status` lookup). Real Sim Hours behaviour on a lost response is not verified.
+- Context token counts are chars/4 estimates.
+
+## Phases 13-16 close-out (observability, evals, four-week simulation)
+
+Verified with the final code:
+- Operator suite: 234 passed on SQLite and PostgreSQL 17 (129s). Without OPERATOR_PG_DSN the PostgreSQL variants skip.
+- Evals, k=10, seed 1000 (evals/results/evals_k10.json): every full variant 10/10; every ablation 0/10 (expected to fail; ablations are safeguards switched off, not historical before/after). "all as expected: True".
+- Four-week simulation (seed 42): goal 5 qualified calls NOT met (1 of 5). 3 pilots live, 0 messages after opt-out, crash after Factory acceptance reconciled with no duplicate submit.
+- Week 2 regression (673 passed) last run after phases 3-12; Week 2 code untouched since. Re-run at phase 19.
+- Limits unchanged: scripted test-double brains, no live model call, Factory build pipeline is a stub in-process, Sim Hours not submitted.
+
+## Phases 17-20 (documentation, deployment, Sim Hours files, final checks)
+- Documentation written from evidence: README (Week 3 section), OFFER, RULES (13 rules), ARCHITECTURE, CONTEXT, AUTONOMY, FAILURES, RESULTS, CLAIMS, docs/DEMO.md. RESULTS.md and FAILURES.md are rendered by `scripts/make_reports.py` from the result files; `tests/opagent/test_docs.py` fails if OFFER/CONTEXT drift from the registries or if RESULTS/FAILURES are stale. That test caught two real mismatches while writing OFFER.md.
+- Service: `src/operator_agent/api/app.py` (healthz, readyz, bearer-authenticated kill switch and reports, startup checks, JSON logs, graceful shutdown). Tests in `tests/opagent/test_service.py`.
+- Docker: `Dockerfile.operator` built; container run against PostgreSQL; unauthenticated kill-switch call returned 401, authenticated engage worked, `docker stop` shut down cleanly (exit 0). `docker-compose.yml` passes `docker compose config` but was not brought up as a stack. First build attempts failed because Debian already has a group named `operator`; the user is now `opagent`.
+- Sim Hours: `simhours/operator_world.json` (30 components, 4 groups, 6 scenarios), structural validation only. NOT SUBMITTED, NOT ADMITTED.
+- Finding while writing RESULTS: prospect c007 has a live pilot but opted out afterwards, so pilot status notices are blocked (R01). Recorded as an open owner decision.
+- Final regression: operator suite 254 passed (SQLite + PostgreSQL 17); Week 2 suite 673 passed, 7 skipped, 0 failed. Only tracked files changed: .env.example, .gitignore, README.md, requirements.txt.
+
+## Sales and Scheduling agent (added after the second version of the brief listed five specialists)
+- New `agent-sales` (registry entry, `sales` context recipe, scripted brain, `record_decision` tool, `sales_review` event). Conversation now only records intent; the record publishes `sales_review`, the Lead routes it to Sales, which evaluates readiness, requests discount approval, books meetings and records the commitment.
+- Tests updated for the split (helpers run the hand-off); new Sales tests; new eval E16 (full 10/10, ablation 0/10); S5's eager double moved to the Sales agent.
+- Results: operator suite 269 passed (SQLite + PostgreSQL 17); evals k=10 all as expected; 4-week sim re-run: goal still 1/5, 3 pilots, 0 sends after opt-out; messages sent 60 -> 59 and c010's slot moved a day (cause of the single-message delta not traced).

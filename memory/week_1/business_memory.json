@@ -1,0 +1,55 @@
+{
+ "kill_switch_engaged": false,
+ "owner_budget": {
+  "daily_model_usd": 5.0,
+  "max_model_calls_per_run": 40,
+  "max_pilot_orders": 3,
+  "per_run_model_usd": 1.0
+ },
+ "owner_config_version": 1,
+ "owner_contact_limits": {
+  "max_messages_per_prospect_per_week": 2,
+  "max_total_messages_per_day": 20,
+  "min_hours_between_messages": 72.0
+ },
+ "owner_decisions": [
+  {
+   "action": "offer_discount",
+   "approval": "apr-9932c3b929af-1767862800",
+   "decided_at": "2026-01-09T09:00:00+00:00",
+   "reason": "No discounts this month",
+   "status": "rejected"
+  },
+  {
+   "action": "submit_pilot_order",
+   "approval": "apr-8b3399eebcc7-1767949200",
+   "decided_at": "2026-01-10T09:00:00+00:00",
+   "reason": "standing owner decision",
+   "status": "consumed"
+  }
+ ],
+ "products": {
+  "prod-compliance-reports": {
+   "approved_prices": [
+    {
+     "amount_cents": 49000,
+     "currency": "USD",
+     "description": "Monthly, simulated currency",
+     "price_id": "price-monthly"
+    }
+   ],
+   "version": 1
+  },
+  "prod-delivery-harness": {
+   "approved_prices": [
+    {
+     "amount_cents": 250000,
+     "currency": "USD",
+     "description": "Standard pilot, one product, simulated currency",
+     "price_id": "price-pilot-std"
+    }
+   ],
+   "version": 1
+  }
+ }
+}

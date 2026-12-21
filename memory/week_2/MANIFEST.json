@@ -1,0 +1,25 @@
+{
+ "files": {
+  "business_memory.json": {
+   "bytes": 2060,
+   "sha256": "4160a24e4f48dc4d2bffc88b4e3c517ab162ce070d0f6e510bd61d4d90daad96"
+  },
+  "operational_memory.json": {
+   "bytes": 1738,
+   "sha256": "1e605e073956cf70ae3b7b9cecb917c95df11c15c8f991494f57e6c00fa39dda"
+  },
+  "pipeline.json": {
+   "bytes": 3664,
+   "sha256": "fbd3c86e2f044c35c12e61847e049d5bbe2073d596a6d2d38eb63b9498c17825"
+  },
+  "prospect_memory.json": {
+   "bytes": 150752,
+   "sha256": "4401b672e8745276116732e8b659c36e72383ef3db178b0371813bc01faf7aee"
+  }
+ },
+ "git_sha": "52325d32088e7bea6a09f34fc3053a58c42fa27d",
+ "market_seed": 42,
+ "sim_date": "2026-01-19T09:00:00+00:00",
+ "sim_day": 14,
+ "week": 2
+}

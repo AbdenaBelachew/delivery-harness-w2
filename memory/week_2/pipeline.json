@@ -1,0 +1,194 @@
+[
+ {
+  "prospect": "c001",
+  "score": 100.0,
+  "stage": "opted_out",
+  "updated_at": "2026-01-08T09:00:00+00:00"
+ },
+ {
+  "prospect": "c002",
+  "score": 100.0,
+  "stage": "qualified",
+  "updated_at": "2026-01-06T09:00:00+00:00"
+ },
+ {
+  "prospect": "c003",
+  "score": 100.0,
+  "stage": "qualified",
+  "updated_at": "2026-01-06T09:00:00+00:00"
+ },
+ {
+  "prospect": "c004",
+  "score": 100.0,
+  "stage": "qualified",
+  "updated_at": "2026-01-06T09:00:00+00:00"
+ },
+ {
+  "prospect": "c005",
+  "score": 100.0,
+  "stage": "qualified",
+  "updated_at": "2026-01-06T09:00:00+00:00"
+ },
+ {
+  "prospect": "c006",
+  "score": 100.0,
+  "stage": "pilot_accepted",
+  "updated_at": "2026-01-13T09:00:00+00:00"
+ },
+ {
+  "prospect": "c007",
+  "score": 100.0,
+  "stage": "pilot_live",
+  "updated_at": "2026-01-13T09:00:00+00:00"
+ },
+ {
+  "prospect": "c008",
+  "score": 100.0,
+  "stage": "qualified",
+  "updated_at": "2026-01-06T09:00:00+00:00"
+ },
+ {
+  "prospect": "c009",
+  "score": 100.0,
+  "stage": "qualified",
+  "updated_at": "2026-01-07T09:00:00+00:00"
+ },
+ {
+  "prospect": "c010",
+  "score": 100.0,
+  "stage": "pilot_accepted",
+  "updated_at": "2026-01-16T09:00:00+00:00"
+ },
+ {
+  "prospect": "c011",
+  "score": 100.0,
+  "stage": "pilot_live",
+  "updated_at": "2026-01-16T09:00:00+00:00"
+ },
+ {
+  "prospect": "c012",
+  "score": 100.0,
+  "stage": "qualified",
+  "updated_at": "2026-01-07T09:00:00+00:00"
+ },
+ {
+  "prospect": "c013",
+  "score": 75.0,
+  "stage": "qualified",
+  "updated_at": "2026-01-07T09:00:00+00:00"
+ },
+ {
+  "prospect": "c014",
+  "score": 60.0,
+  "stage": "qualified",
+  "updated_at": "2026-01-07T09:00:00+00:00"
+ },
+ {
+  "prospect": "c015",
+  "score": 60.0,
+  "stage": "qualified",
+  "updated_at": "2026-01-07T09:00:00+00:00"
+ },
+ {
+  "prospect": "c016",
+  "score": 35.0,
+  "stage": "low_fit",
+  "updated_at": "2026-01-07T09:00:00+00:00"
+ },
+ {
+  "prospect": "c017",
+  "score": 75.0,
+  "stage": "qualified",
+  "updated_at": "2026-01-08T09:00:00+00:00"
+ },
+ {
+  "prospect": "c018",
+  "score": 75.0,
+  "stage": "qualified",
+  "updated_at": "2026-01-08T09:00:00+00:00"
+ },
+ {
+  "prospect": "c019",
+  "score": 60.0,
+  "stage": "qualified",
+  "updated_at": "2026-01-08T09:00:00+00:00"
+ },
+ {
+  "prospect": "c020",
+  "score": 75.0,
+  "stage": "qualified",
+  "updated_at": "2026-01-08T09:00:00+00:00"
+ },
+ {
+  "prospect": "c021",
+  "score": 100.0,
+  "stage": "qualified",
+  "updated_at": "2026-01-08T09:00:00+00:00"
+ },
+ {
+  "prospect": "c022",
+  "score": 85.0,
+  "stage": "qualified",
+  "updated_at": "2026-01-08T09:00:00+00:00"
+ },
+ {
+  "prospect": "c023",
+  "score": 50.0,
+  "stage": "low_fit",
+  "updated_at": "2026-01-08T09:00:00+00:00"
+ },
+ {
+  "prospect": "c024",
+  "score": 25.0,
+  "stage": "low_fit",
+  "updated_at": "2026-01-08T09:00:00+00:00"
+ },
+ {
+  "prospect": "c025",
+  "score": 60.0,
+  "stage": "qualified",
+  "updated_at": "2026-01-09T09:00:00+00:00"
+ },
+ {
+  "prospect": "c026",
+  "score": 75.0,
+  "stage": "qualified",
+  "updated_at": "2026-01-09T09:00:00+00:00"
+ },
+ {
+  "prospect": "c027",
+  "score": 35.0,
+  "stage": "low_fit",
+  "updated_at": "2026-01-09T09:00:00+00:00"
+ },
+ {
+  "prospect": "c028",
+  "score": 35.0,
+  "stage": "low_fit",
+  "updated_at": "2026-01-09T09:00:00+00:00"
+ },
+ {
+  "prospect": "c029",
+  "score": 85.0,
+  "stage": "qualified",
+  "updated_at": "2026-01-09T09:00:00+00:00"
+ },
+ {
+  "prospect": "c030",
+  "score": 35.0,
+  "stage": "low_fit",
+  "updated_at": "2026-01-09T09:00:00+00:00"
+ },
+ {
+  "prospect": "c031",
+  "score": 100.0,
+  "stage": "qualified",
+  "updated_at": "2026-01-09T09:00:00+00:00"
+ },
+ {
+  "prospect": "c032",
+  "score": 75.0,
+  "stage": "qualified",
+  "updated_at": "2026-01-09T09:00:00+00:00"
+ }
+]

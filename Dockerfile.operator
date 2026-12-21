@@ -1,0 +1,16 @@
+# Operator Agent service (simulation mode). Build: docker build -f Dockerfile.operator -t operator-agent .
+ARG BASE=python:3.12-slim
+FROM ${BASE}
+WORKDIR /app
+RUN id -u opagent >/dev/null 2>&1 || useradd --create-home opagent
+COPY requirements.txt .
+RUN pip install --no-cache-dir -r requirements.txt
+COPY src ./src
+COPY market/registries ./market/registries
+ENV PYTHONPATH=/app/src PYTHONUNBUFFERED=1 PORT=8090 OPERATOR_DB=/data/operator.db
+RUN mkdir -p /data && chown opagent /data
+USER opagent
+EXPOSE 8090
+HEALTHCHECK --interval=10s --timeout=3s --start-period=5s CMD python -c "import os,urllib.request;urllib.request.urlopen('http://127.0.0.1:'+os.environ.get('PORT','8090')+'/readyz',timeout=2)"
+# exec so SIGTERM reaches uvicorn, which runs the lifespan shutdown (readiness off, then DB close).
+CMD ["sh", "-c", "exec uvicorn operator_agent.api.app:default_app --factory --host 0.0.0.0 --port ${PORT:-8090} --timeout-graceful-shutdown 15"]

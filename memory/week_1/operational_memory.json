@@ -1,0 +1,54 @@
+{
+ "approvals": {
+  "by_action_and_status": {
+   "offer_discount:rejected": 1,
+   "submit_pilot_order:consumed": 1,
+   "submit_pilot_order:pending": 1
+  },
+  "expired": 0,
+  "granted": 1,
+  "refused": 1,
+  "requested": 3,
+  "total": 3
+ },
+ "events": {
+  "customer_reply:done": 25,
+  "follow_up_due:done": 7,
+  "heartbeat:done": 7,
+  "new_prospect:done": 32,
+  "outreach_due:done": 26,
+  "owner_approval:done": 1,
+  "owner_rejection:done": 1,
+  "pilot_accepted:done": 2,
+  "pilot_status_changed:done": 2,
+  "sales_review:done": 5
+ },
+ "meetings": [],
+ "messages_sent": 44,
+ "operations_by_state": {
+  "complete": 45,
+  "failed": 1
+ },
+ "pilots": {
+  "by_state": {
+   "deploying": 1
+  },
+  "pilots": [
+   {
+    "order_id": "pilot-c007-prod-delivery-harness",
+    "order_state": "deploying",
+    "pilot_id": "pilot-c007-prod-delivery-harness",
+    "product_id": "prod-delivery-harness",
+    "prospect_id": "c007",
+    "status": "submitted"
+   }
+  ]
+ },
+ "tasks": {
+  "agent-conversation:done": 25,
+  "agent-outreach:done": 33,
+  "agent-pilot:done": 4,
+  "agent-research:done": 32,
+  "agent-sales:done": 5
+ }
+}

@@ -1,0 +1,14 @@
+{"product_id":"prod-compliance-reports","name":"Compliance Report Pack (simulated product)","version":"1.0.0","status":"active","owner_id":"owner-1",
+ "description":"A SIMULATED second product used to prove the agents sell any registered product without code changes. It does not exist as software.",
+ "target_customers":["finance teams needing monthly compliance summaries"],
+ "capabilities":[
+  {"capability_id":"cap-monthly-pdf","statement":"Produces a monthly compliance summary document from supplied ledger exports (simulated).","evidence":["market/registries/product_compliance_reports.json"]},
+  {"capability_id":"cap-audit-trail","statement":"Includes an audit trail table of source rows (simulated).","evidence":["market/registries/product_compliance_reports.json"]}],
+ "supported_technologies":["CSV","XLSX"],
+ "known_limitations":["simulated product: no real software behind it","no live data connectors"],
+ "unsupported_capabilities":["real-time dashboards","regulatory filing submission"],
+ "pricing_model":"monthly subscription (simulated)",
+ "approved_prices":[{"price_id":"price-monthly","description":"Monthly, simulated currency","amount_cents":49000}],
+ "max_discount_pct":5,"pilot_terms":{"duration_days":"30","scope":"one monthly report"},
+ "delivery_channel":"simulated_internal","capacity":10,"lead_time_days":3,
+ "common_objections":{"data":"Only CSV and XLSX inputs are supported"},"config_history":["v1 initial"]}

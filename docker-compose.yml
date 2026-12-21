@@ -1,0 +1,26 @@
+# Operator Agent with PostgreSQL. Usage:  POSTGRES_PASSWORD=... OPERATOR_ADMIN_TOKEN=... docker compose up --build
+# Both values are required and have no default, so nothing secret is committed. Simulation mode only.
+services:
+  postgres:
+    image: postgres:17-alpine
+    environment:
+      POSTGRES_USER: operator
+      POSTGRES_DB: operator
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?set POSTGRES_PASSWORD}
+    volumes: ["pgdata:/var/lib/postgresql/data"]
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U operator -d operator"]
+      interval: 5s
+      timeout: 3s
+      retries: 10
+  operator:
+    build: { context: ., dockerfile: Dockerfile.operator }
+    depends_on: { postgres: { condition: service_healthy } }
+    environment:
+      OPERATOR_DB: postgresql://operator:${POSTGRES_PASSWORD}@postgres:5432/operator
+      OPERATOR_ADMIN_TOKEN: ${OPERATOR_ADMIN_TOKEN:?set OPERATOR_ADMIN_TOKEN}
+      OPERATOR_MODE: simulation
+    ports: ["127.0.0.1:8090:8090"]
+    stop_grace_period: 20s
+volumes:
+  pgdata:
