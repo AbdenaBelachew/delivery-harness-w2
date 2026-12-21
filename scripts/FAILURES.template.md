@@ -61,6 +61,9 @@ Two kinds of evidence are kept apart on purpose.
 | 11 | simulation | Buying authority stored in two slots ("unknown" and "confirmed" both valid) | single slot | S5 |
 | 12 | evals | Eval E03's ablation passed vacuously (task lacked `kind`) | fixed case; a vacuous eval is a failed eval | `test_evals.py` |
 | 13 | simulation | The kill-switch window sat where nothing was sent, so the check was vacuous | moved to days 9-11 with before/during/after assertions | `test_four_week.py` |
+| 14 | pre-push review (simulation delta) | A follow-up whose send failed in a mail outage was never retried: its event key used the count of successful sends, which did not change, so the heartbeat's duplicate-protection ignored the retry | retry with a new key (`:retryN`), bounded at 3 attempts, only when the last attempt hit a transient send ERROR (a policy denial or a suppressed duplicate is final). A first version retried every follow-up that produced no new message row and caused 18 pointless replays; narrowed before commit | `test_integration.py::test_failed_followup_is_retried_*`, `test_followup_retry_stops_once_the_customer_replies`, `test_followup_not_retried_when_the_send_was_denied_*` |
+
+The fix changes no figure in the 4-week run (c014 replied the next day, so no retry was due); it matters when a silent prospect's follow-up hits an outage.
 
 ## Still failing or unfixed
 - The 4-week goal (5 qualified calls) is not reached (1). See RESULTS.md.

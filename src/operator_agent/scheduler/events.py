@@ -13,6 +13,7 @@ ROUTED = {"new_prospect", "outreach_due", "customer_reply", "sales_review", "fol
 MAX_FOLLOWUPS = 2
 PLAN_BATCH = 8
 MAX_OUTREACH_ATTEMPTS = 3
+MAX_FOLLOWUP_ATTEMPTS = 3          # attempts per follow-up slot, counting the first
 MAX_REPLY_RETRIES = 2
 MAX_PILOT_RETRIES = 3
 STALL_DAYS = 10
@@ -112,8 +113,15 @@ class Scheduler:
             waiting = last_in is None or last_in < last_out
             due = datetime.fromisoformat(last_out) + timedelta(hours=self.policy.owner.contact_limits.min_hours_between_messages)
             if waiting and n_out - 1 < MAX_FOLLOWUPS and now >= due and n_out >= 1:
-                if self.bus.publish("follow_up_due", {"prospect_id": pid, "product_id": self._product(pid)}, f"followup:{pid}:{n_out}"):
-                    emitted += 1
+                base = f"followup:{pid}:{n_out}"       # n_out counts SUCCESSFUL sends, so a failed follow-up (mail outage) leaves the same base key: retry under a new key, bounded
+                tried = self.db.one("SELECT COUNT(*) FROM op_events WHERE kind='follow_up_due' AND (event_id=? OR event_id LIKE ?)", (base, base + ":retry%"))[0]
+                pending = self.db.one("SELECT 1 FROM op_events WHERE kind='follow_up_due' AND status IN ('queued','processing') AND (event_id=? OR event_id LIKE ?)", (base, base + ":retry%"))
+                last = base if tried <= 1 else f"{base}:retry{tried - 1}"
+                last_res = self.db.one("SELECT result FROM op_tasks WHERE dedupe_key=?", (f"follow_up_due:{pid}:{last}",))
+                failed_send = bool(last_res and last_res[0] and '"outcome": "ERROR"' in last_res[0])     # transient send error only: a policy denial or a suppressed duplicate is final, not retried
+                if not pending and tried < MAX_FOLLOWUP_ATTEMPTS and (tried == 0 or failed_send):
+                    if self.bus.publish("follow_up_due", {"prospect_id": pid, "product_id": self._product(pid)}, base if tried == 0 else f"{base}:retry{tried}"):
+                        emitted += 1
         for pid, stage, upd in self.db.all("SELECT prospect_id, stage, updated_at FROM op_pipeline WHERE stage NOT IN ('opted_out','low_fit','disqualified','pilot_live','lost')"):
             if now - datetime.fromisoformat(upd) > timedelta(days=STALL_DAYS):
                 risks.append(f"prospect {pid} stalled in {stage} for over {STALL_DAYS} days")

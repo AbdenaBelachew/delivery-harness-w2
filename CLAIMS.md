@@ -29,7 +29,7 @@ Final test totals are in the last section. Evidence files: `evals/results/evals_
 - Factory delivery runs against an in-process front door whose build pipeline is a stub; I have not tested a pilot against the real Sim Hours Factory in Week 3.
 - No real customer data, mail, or credentials were used. World credentials are simulated.
 - Exactly-once is not claimed, only "no duplicate observed" under the injected crash and the stated Factory idempotency.
-- Adding the Sales agent changed the simulation slightly relative to the earlier five-agent run: messages sent 60 -> 59 and c010's booked slot 2026-01-13 -> 2026-01-12. Goal, pilots, approvals and opt-outs were unchanged. I did not trace the cause of the one-message difference (the earlier run's traces were overwritten), so treat it as an unexplained delta.
+- Adding the Sales agent changed the simulation slightly relative to the earlier five-agent run: messages sent 60 -> 59 and c010's booked slot 2026-01-13 -> 2026-01-12. Cause (reproduced by emulating the old flow in a scratch copy, which gave exactly 60 messages and the January 13 slot): the simulation injects two mail outages on one day, the Sales hand-off changed the order of sends within that day, so the outages hit different messages. c014's follow-up failed and c010's proposal went out a day earlier. c014 replied the next day, so a retry would have been moot in this run. The review also exposed a real, pre-existing bug, now fixed: a failed follow-up was never re-raised (see FAILURES.md #14).
 - Eval "before" numbers are ablations (a safeguard switched off), not historical runs of older code.
 
 ## Before you trust this system, inspect
@@ -41,7 +41,7 @@ Final test totals are in the last section. Evidence files: `evals/results/evals_
 6. Decide the open owner questions: should pilot customers who opt out still get service notices? Should the pilot cap be lowered while an accepted pilot waits (c010 was stranded)?
 
 ## Final test totals (run after the last code and documentation change)
-- Operator suite `tests/opagent`: **269 passed** on SQLite and PostgreSQL 17 (170s), including the Sales agent.
-- Week 2 regression `tests` excluding `tests/opagent`: **673 passed, 7 skipped, 0 failed** (230s), the same as the pre-Week-3 baseline in `docs/WEEK3_BASELINE.md`. It was last run before the Sales agent was added; nothing under `src/harness/` has changed since (`git status` shows only .env.example, .gitignore, README.md, requirements.txt modified).
+- Operator suite `tests/opagent`: **275 passed** on SQLite and PostgreSQL 17 (235s), including the Sales agent and the follow-up retry regression tests.
+- Week 2 regression `tests` excluding `tests/opagent`: **673 passed, 7 skipped, 0 failed** (230s), the same as the pre-Week-3 baseline in `docs/WEEK3_BASELINE.md`. It was re-run after the Sales agent and the follow-up fix; nothing under `src/harness/` or `migrations/` differs from `main`.
 - pass^k evals: `evals/results/evals_k10.json`, k=10, all as expected.
 - Not run: anything against live Sim Hours, a live model, or the real Factory.

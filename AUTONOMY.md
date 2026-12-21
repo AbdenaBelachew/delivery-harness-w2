@@ -1,6 +1,8 @@
 # AUTONOMY
 
-What the agents may do without asking. Source of truth: `BASE_TIER` in `src/operator_agent/policy/engine.py` and each agent's tool permissions in `market/registries/agents.json`. Evidence: `traces/sim_seed42.jsonl` (515 rows) and `evals/results/sim_seed42.json`. All of it is the scripted simulation.
+What the agents may do without asking. Source of truth: `BASE_TIER` in `src/operator_agent/policy/engine.py` and each agent's tool permissions in `market/registries/agents.json`. Evidence: `traces/sim_seed42.jsonl` (542 rows) and `evals/results/sim_seed42.json`. All of it is the scripted simulation.
+
+**Where the counts come from.** Outcome counts below are from the policy-evaluation table (`policy` in `evals/results/sim_seed42.json`: 366 evaluations). The trace file holds 354 of them (217 ALLOW, 119 ALLOW_NOTIFY, 6 NEEDS_APPROVAL, 12 DENY); the other 12 have no matching trace row: 11 are pilot-service status notices (`notify_customer`, 9 allowed, 2 denied) and 1 is a Sales `send_message` (checked by comparing the table with the trace file). The rows quoted as examples are in the trace file.
 
 ## 1. Independently (ACT)
 Read business info, research a prospect, analyze the pipeline, delegate a task, draft a message, generate a report.

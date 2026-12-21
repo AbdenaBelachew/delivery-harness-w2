@@ -430,3 +430,57 @@ def test_stalled_pilot_acceptance_is_re_raised_when_approval_expired(sim):
     st = {r[0]: r[1] for r in s.db.all("SELECT approval_id, status FROM op_approvals WHERE action_type='submit_pilot_order'")}
     assert st[first] == "expired" and len(st) >= 2
     assert s.db.one("SELECT COUNT(*) FROM op_pilots")[0] == 0
+
+
+def test_failed_followup_is_retried_after_outage_bounded_and_not_after_a_reply(sysm, clock):
+    """Regression (found in the pre-push review): the follow-up key used the count of SUCCESSFUL sends, so a follow-up whose send failed was never re-raised."""
+    from datetime import timedelta
+    sysm.db.execute("INSERT INTO op_pipeline VALUES ('p1','qualified',80,?, 'test')", (clock().isoformat(),))
+    sysm.db.execute("INSERT INTO op_messages (message_id,prospect_id,thread_id,template_id,body,status,idempotency_key,sent_at) VALUES ('m0','p1','t','tpl-intro-v1','hi','sent','k0',?)", (clock().isoformat(),))
+
+    def follow_ups():
+        return [r[0] for r in sysm.db.all("SELECT event_id FROM op_events WHERE kind='follow_up_due' ORDER BY rowid")]
+
+    def attempt(day):
+        clock.t += timedelta(days=1)
+        sysm.sched.heartbeat(f"hb-{day}")
+        for e in sysm.bus.claim_due():
+            if e["kind"] == "follow_up_due":                 # the task ran but its send failed (outage): no message row was written
+                sysm.db.execute("INSERT INTO op_tasks (task_id,from_agent,to_agent,kind,payload,status,result,created_at,updated_at,dedupe_key) VALUES (?,?,?,?,?,?,?,?,?,?)",
+                                (f"t-{e['event_id']}", "agent-lead", "agent-outreach", "follow_up_due", "{}", "done", '{"results": [{"action": "send_message", "outcome": "ERROR"}]}', "t", "t", f"follow_up_due:p1:{e['event_id']}"))
+            sysm.bus.finish(e["event_id"])
+    clock.t += timedelta(days=3)
+    attempt(1); attempt(2); attempt(3); attempt(4); attempt(5)
+    assert follow_ups() == ["followup:p1:1", "followup:p1:1:retry1", "followup:p1:1:retry2"]       # retried, bounded at 3 attempts, never an endless loop
+    assert sysm.db.one("SELECT COUNT(*) FROM op_messages WHERE template_id='tpl-followup-v1'")[0] == 0
+
+
+def test_followup_retry_stops_once_the_customer_replies(sysm, clock):
+    from datetime import timedelta
+    sysm.db.execute("INSERT INTO op_pipeline VALUES ('p1','qualified',80,?, 'test')", (clock().isoformat(),))
+    sysm.db.execute("INSERT INTO op_messages (message_id,prospect_id,thread_id,template_id,body,status,idempotency_key,sent_at) VALUES ('m0','p1','t','tpl-intro-v1','hi','sent','k0',?)", (clock().isoformat(),))
+    clock.t += timedelta(days=4)
+    sysm.sched.heartbeat("hb-a")
+    for e in sysm.bus.claim_due():
+        sysm.bus.finish(e["event_id"])
+    sysm.mail.receive("p1", "Thanks, noted.", "in-1")
+    clock.t += timedelta(days=1)
+    sysm.sched.heartbeat("hb-b")
+    assert [r[0] for r in sysm.db.all("SELECT event_id FROM op_events WHERE kind='follow_up_due'")] == ["followup:p1:1"]
+
+
+def test_followup_not_retried_when_the_send_was_denied_or_suppressed_as_duplicate(sysm, clock):
+    """Only a transient send ERROR is retried. A policy denial (R02) or a replayed duplicate is a final outcome."""
+    from datetime import timedelta
+    sysm.db.execute("INSERT INTO op_pipeline VALUES ('p1','qualified',80,?, 'test')", (clock().isoformat(),))
+    sysm.db.execute("INSERT INTO op_messages (message_id,prospect_id,thread_id,template_id,body,status,idempotency_key,sent_at) VALUES ('m0','p1','t','tpl-intro-v1','hi','sent','k0',?)", (clock().isoformat(),))
+    clock.t += timedelta(days=4)
+    for day in range(4):
+        sysm.sched.heartbeat(f"hb-{day}")
+        for e in sysm.bus.claim_due():
+            if e["kind"] == "follow_up_due":
+                sysm.db.execute("INSERT INTO op_tasks (task_id,from_agent,to_agent,kind,payload,status,result,created_at,updated_at,dedupe_key) VALUES (?,?,?,?,?,?,?,?,?,?)",
+                                (f"t-{e['event_id']}", "agent-lead", "agent-outreach", "follow_up_due", "{}", "done", '{"results": [{"action": "send_message", "outcome": "DENY"}]}', "t", "t", f"follow_up_due:p1:{e['event_id']}"))
+            sysm.bus.finish(e["event_id"])
+        clock.t += timedelta(days=1)
+    assert [r[0] for r in sysm.db.all("SELECT event_id FROM op_events WHERE kind='follow_up_due'")] == ["followup:p1:1"]

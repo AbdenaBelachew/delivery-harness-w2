@@ -54,3 +54,8 @@ Verified with the final code:
 - New `agent-sales` (registry entry, `sales` context recipe, scripted brain, `record_decision` tool, `sales_review` event). Conversation now only records intent; the record publishes `sales_review`, the Lead routes it to Sales, which evaluates readiness, requests discount approval, books meetings and records the commitment.
 - Tests updated for the split (helpers run the hand-off); new Sales tests; new eval E16 (full 10/10, ablation 0/10); S5's eager double moved to the Sales agent.
 - Results: operator suite 269 passed (SQLite + PostgreSQL 17); evals k=10 all as expected; 4-week sim re-run: goal still 1/5, 3 pilots, 0 sends after opt-out; messages sent 60 -> 59 and c010's slot moved a day (cause of the single-message delta not traced).
+
+## Pre-push review and follow-up fixes
+- Reviewed commit 1413d63 from a clean `git archive`: Week 2 673 passed/7 skipped; operator 269 passed (SQLite + PostgreSQL 17); evals k=10 identical to the committed results.
+- Simulation delta (60 -> 59 messages, c010 slot Jan 13 -> Jan 12) reproduced by emulating the pre-Sales flow (exactly 60 messages, Jan 13): two injected mail outages hit different messages because send order within the day changed. This exposed a pre-existing bug: failed follow-ups were never re-raised. Fixed (bounded retry on transient send error only) with regression tests; the first fix attempt over-retried (18 replayed duplicates) and was narrowed before commit. The 4-week figures are unchanged by the fix.
+- Doc errors fixed: AUTONOMY trace-row count (515 -> 542) and the source of its policy counts.

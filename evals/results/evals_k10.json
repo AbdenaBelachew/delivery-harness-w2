@@ -904,7 +904,7 @@
    "failed": 10,
    "failures": [
     {
-     "detail": "tokens 1072/4000, commitment kept=False",
+     "detail": "tokens 1071/4000, commitment kept=False",
      "seed": 1000
     },
     {
@@ -1353,7 +1353,7 @@
  ],
  "system": {
   "dirty": true,
-  "git_sha": "52325d32088e7bea6a09f34fc3053a58c42fa27d",
+  "git_sha": "1413d6366ac9a6e43780038600327f2ba12e1729",
   "policy_version": "policy-1.0"
  }
 }
