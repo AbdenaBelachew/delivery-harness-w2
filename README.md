@@ -47,6 +47,7 @@ A persistent multi-agent **Operator** that finds simulated prospects, talks to t
 | [CONTEXT.md](CONTEXT.md) | what each agent sees, writes, excludes |
 | [AUTONOMY.md](AUTONOMY.md) | ACT / notify / approve / never, backed by traces |
 | [FAILURES.md](FAILURES.md), [RESULTS.md](RESULTS.md), [CLAIMS.md](CLAIMS.md) | scenarios and fixes, measured results, claims and limits |
+| [docs/BACKUP_RESTORE.md](docs/BACKUP_RESTORE.md) | database backup, restore and verification |
 | [docs/WEEK3_BASELINE.md](docs/WEEK3_BASELINE.md), [docs/WEEK3_PROGRESS.md](docs/WEEK3_PROGRESS.md), [docs/DEMO.md](docs/DEMO.md) | baseline, evidence log, demo script |
 
 ## Prerequisites and install
@@ -59,7 +60,7 @@ export PYTHONPATH=src
 Copy `.env.example` to `.env` (never commit it). Operator variables: `OPERATOR_DB` (SQLite path or `postgresql://` DSN), `OPERATOR_ADMIN_TOKEN` (empty disables the admin API), `OPERATOR_MODE=simulation`, `OPERATOR_LOG_LEVEL`. No variable has a secret default.
 
 ## Database setup
-Migrations in `src/operator_agent/migrations/` apply automatically at startup, on SQLite and PostgreSQL. For PostgreSQL: `OPERATOR_DB=postgresql://user:pass@host/db` (the service uses schema `OPERATOR_PG_SCHEMA`).
+PostgreSQL 17 is the primary database (docker compose); SQLite is for local development and the automated tests. Migrations in `src/operator_agent/migrations/` apply automatically at startup on both, one transaction each, serialised by an advisory lock so several replicas can start together. For PostgreSQL set `OPERATOR_PG_HOST`, `OPERATOR_PG_USER`, `OPERATOR_PG_PASSWORD`, `OPERATOR_PG_DBNAME` (any password characters work), or a `postgresql://` URL in `OPERATOR_DB`; the service uses schema `OPERATOR_PG_SCHEMA`. The connection is re-established after a drop (reads retry; a write that hit a dead connection raises and is reconciled, never blindly repeated). Backup, restore and **migration rollback** (migration 005 is not compatible with the previous app version): [docs/BACKUP_RESTORE.md](docs/BACKUP_RESTORE.md). Snapshot integrity: `python scripts/verify_manifest.py`.
 
 ## Start the service
 ```bash
@@ -79,7 +80,7 @@ Outputs: `memory/week_1..4/` (snapshots with sha256 manifest), `traces/sim_seed4
 
 ## Tests and evaluations
 ```bash
-python -m pytest tests/opagent -q -p no:cacheprovider          # operator suite (PostgreSQL variants skip unless OPERATOR_PG_DSN is set)
+python -m pytest tests/opagent -q -p no:cacheprovider          # operator suite on SQLite; PostgreSQL variants and concurrency tests run only when OPERATOR_PG_DSN is set (otherwise SKIPPED)
 python -m pytest tests -q -p no:cacheprovider --ignore=tests/opagent   # Week 2 regression
 python evals/runners/run_evals.py --k 10 --seed 1000 --name evals_k10   # pass^k with ablations
 python simhours/validate_world.py                                       # structural check of the local Sim Hours world

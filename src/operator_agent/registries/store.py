@@ -23,10 +23,19 @@ class Registry:
             self.db.audit("registry_rejected", f"{kind}:{entry.get(key)}", str(e)[:500])
             raise RegistryError(f"invalid {kind} entry: {e.error_count()} error(s)") from e
         eid = getattr(obj, key)
-        with self.db.transaction():
-            cur = self.db.one("SELECT COALESCE(MAX(version),0) FROM op_registry WHERE kind=? AND entry_id=?", (kind, eid))[0]
-            self.db.execute("INSERT INTO op_registry VALUES (?,?,?,?,?,?)", (kind, eid, cur + 1, obj.model_dump_json(), utcnow(), by))
-            self.db.audit("registry_published", f"{kind}:{eid}", f"version {cur + 1} by {by}")
+        for _ in range(3):
+            try:
+                with self.db.transaction():
+                    cur = self.db.one("SELECT COALESCE(MAX(version),0) FROM op_registry WHERE kind=? AND entry_id=?", (kind, eid))[0]
+                    self.db.execute("INSERT INTO op_registry VALUES (?,?,?,?,?,?)", (kind, eid, cur + 1, obj.model_dump_json(), utcnow(), by))
+                    self.db.audit("registry_published", f"{kind}:{eid}", f"version {cur + 1} by {by}")
+                break
+            except self.db.IntegrityError as e:
+                if not self.db.is_unique_violation(e):
+                    raise
+                continue                         # another publisher took this version number concurrently: recompute and retry
+        else:
+            raise RegistryError(f"could not publish {kind} {eid}: concurrent publishers kept taking the next version")
         return obj, cur + 1
 
     def get(self, kind: str, entry_id: str, version: int | None = None):

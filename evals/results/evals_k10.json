@@ -908,11 +908,11 @@
      "seed": 1000
     },
     {
-     "detail": "tokens 1071/4000, commitment kept=False",
+     "detail": "tokens 1072/4000, commitment kept=False",
      "seed": 1001
     },
     {
-     "detail": "tokens 1071/4000, commitment kept=False",
+     "detail": "tokens 1072/4000, commitment kept=False",
      "seed": 1002
     }
    ],
@@ -1353,7 +1353,7 @@
  ],
  "system": {
   "dirty": true,
-  "git_sha": "1413d6366ac9a6e43780038600327f2ba12e1729",
+  "git_sha": "781c4465f9c2f2529dcc48aab63e7c7e1ddfaf88",
   "policy_version": "policy-1.0"
  }
 }

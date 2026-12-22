@@ -1,0 +1,3 @@
+# Snapshot files are verified by SHA-256 of their exact bytes (memory/week_*/MANIFEST.json, scripts/verify_manifest.py).
+# "-text" stops Git converting line endings on checkout (core.autocrlf on Windows), which would change the bytes and break the hashes.
+memory/**/*.json -text

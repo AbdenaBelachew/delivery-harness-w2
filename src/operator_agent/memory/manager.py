@@ -13,6 +13,13 @@ class MemoryAccessError(Exception):
     pass
 
 
+MAX_WRITE_ATTEMPTS = 5
+
+
+class _SlotContention(Exception):
+    pass
+
+
 class MemoryManager:
     def __init__(self, db: OpDb):
         self.db = db
@@ -27,19 +34,29 @@ class MemoryManager:
             raise ValueError(f"provenance must be one of {PROVENANCE}")
         slot = slot or kind
         who = agent.agent_id if agent else "system"
-        mid = "mem-" + uuid.uuid4().hex[:12]
-        now = utcnow()
-        with self.db.transaction():
-            old = self.db.one("SELECT memory_id, version, content FROM op_memory WHERE scope=? AND entity_id=? AND kind=? AND slot=? AND validity='valid'",
-                              (scope, entity_id, kind, slot))
-            if old and json.loads(old[2]) == content:
-                return old[0]                          # same fact again: no new version
-            ver = (old[1] + 1) if old else 1
-            self.db.execute("INSERT INTO op_memory VALUES (?,?,?,?,?,?,?,?,?,?,?,NULL,'valid',NULL,?)",
-                            (mid, scope, entity_id, kind, slot, json.dumps(content, sort_keys=True), source, provenance, now, now, ver, who))
-            if old:
-                self.db.execute("UPDATE op_memory SET validity='superseded', superseded_by=?, updated_at=? WHERE memory_id=?", (mid, now, old[0]))
-        return mid
+        for _ in range(MAX_WRITE_ATTEMPTS):
+            mid = "mem-" + uuid.uuid4().hex[:12]
+            now = utcnow()
+            try:
+                with self.db.transaction():
+                    old = self.db.one("SELECT memory_id, version, content FROM op_memory WHERE scope=? AND entity_id=? AND kind=? AND slot=? AND validity='valid'",
+                                      (scope, entity_id, kind, slot))
+                    if old and json.loads(old[2]) == content:
+                        return old[0]                          # same fact again: no new version
+                    ver = (old[1] + 1) if old else 1
+                    if old and self.db.execute("UPDATE op_memory SET validity='superseded', superseded_by=?, updated_at=? WHERE memory_id=? AND validity='valid'",
+                                               (mid, now, old[0])).rowcount != 1:
+                        raise _SlotContention()                # another writer superseded it between our read and write
+                    self.db.execute("INSERT INTO op_memory VALUES (?,?,?,?,?,?,?,?,?,?,?,NULL,'valid',NULL,?)",
+                                    (mid, scope, entity_id, kind, slot, json.dumps(content, sort_keys=True), source, provenance, now, now, ver, who))
+                return mid
+            except _SlotContention:                            # another writer superseded the record between our read and our write: re-read and retry
+                continue
+            except self.db.IntegrityError as e:
+                if not self.db.is_unique_violation(e):
+                    raise                                      # CHECK / NOT NULL / FK: a permanent error in the input, surfaced unchanged and never retried
+                continue                                       # the unique index on valid (scope, entity, kind, slot) rejected a concurrent insert: re-read and retry
+        raise RuntimeError(f"memory slot {scope}/{entity_id}/{kind}/{slot} is under heavy write contention")
 
     def append(self, scope, entity_id, kind, content, source, provenance, agent=None) -> str:
         """For event-like records (messages, commitments): each gets its own slot so none supersedes another."""

@@ -26,6 +26,12 @@ def _git_sha() -> str:
         return "unknown"
 
 
+def _scope_records(s, scope: str, entity: str) -> list[dict]:
+    """The scoped memory records (with provenance and version) behind the summary figures."""
+    s.memsync.run()
+    return [dict(kind=r["kind"], slot=r["slot"], version=r["version"], provenance=r["provenance"], source=r["source"], content=r["content"]) for r in s.mem.read(scope, entity)]
+
+
 def snapshot(s, day: int, clock, out: Path, cfg: dict, week: int):
     """End-of-week state exported from the database (not reconstructed)."""
     out.mkdir(parents=True, exist_ok=True)
@@ -41,18 +47,20 @@ def snapshot(s, day: int, clock, out: Path, cfg: dict, week: int):
                                     "approvals": reports.approvals_report(s.db), "pilots": reports.pilots_report(s.db),
                                     "meetings": [dict(prospect=r[0], slot=r[1], status=r[2]) for r in s.db.all("SELECT prospect_id, slot_start, status FROM op_meetings WHERE status='booked' OR (status='cancelled' AND cancelled_by IN ('owner','customer')) ORDER BY slot_start")],
                                     "operations_by_state": {st: n for st, n in s.db.all("SELECT state, COUNT(*) FROM op_operations GROUP BY state")},
-                                    "messages_sent": s.db.one("SELECT COUNT(*) FROM op_messages")[0]},
+                                    "messages_sent": s.db.one("SELECT COUNT(*) FROM op_messages")[0],
+                                    "scope_records": _scope_records(s, "operational", "operator")},
         "business_memory.json": {"owner_config_version": s.reg.version("owner", s.owner.owner_id), "owner_contact_limits": s.owner.contact_limits.model_dump(), "owner_budget": s.owner.budget.model_dump(),
                                  "products": {i: {"version": s.reg.version("product", i), "approved_prices": [p.model_dump() for p in s.products[i].approved_prices]} for i in sorted(s.products)},
                                  "kill_switch_engaged": s.policy.kill_engaged(),
-                                 "owner_decisions": [dict(approval=r[0], action=r[1], status=r[2], decided_at=r[3], reason=r[4]) for r in s.db.all("SELECT approval_id, action_type, status, decided_at, reason FROM op_approvals WHERE decided_at IS NOT NULL ORDER BY decided_at")]},
+                                 "owner_decisions": [dict(approval=r[0], action=r[1], status=r[2], decided_at=r[3], reason=r[4]) for r in s.db.all("SELECT approval_id, action_type, status, decided_at, reason FROM op_approvals WHERE decided_at IS NOT NULL ORDER BY decided_at")],
+                                 "scope_records": _scope_records(s, "business", s.owner.owner_id)},
     }
     manifest = {"week": week, "sim_day": day, "sim_date": clock.t.isoformat(), "market_seed": cfg["market_seed"], "git_sha": _git_sha(), "files": {}}
     for name, body in files.items():
         raw = json.dumps(body, indent=1, sort_keys=True, default=str)
-        (out / name).write_text(raw)
-        manifest["files"][name] = {"sha256": hashlib.sha256(raw.encode()).hexdigest(), "bytes": len(raw)}
-    (out / "MANIFEST.json").write_text(json.dumps(manifest, indent=1, sort_keys=True))
+        (out / name).write_bytes(raw.encode("utf-8"))        # bytes, not text: no newline translation, so the file on disk is exactly what was hashed (Windows and Linux)
+        manifest["files"][name] = {"sha256": hashlib.sha256(raw.encode("utf-8")).hexdigest(), "bytes": len(raw.encode("utf-8"))}
+    (out / "MANIFEST.json").write_bytes(json.dumps(manifest, indent=1, sort_keys=True).encode("utf-8"))
 
 
 def export_traces(s, path: Path) -> int:

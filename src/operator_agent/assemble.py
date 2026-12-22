@@ -9,6 +9,7 @@ from operator_agent.agents.tools import default_tools
 from operator_agent.context.builder import ContextBuilder
 from operator_agent.db import OpDb
 from operator_agent.memory.manager import MemoryManager
+from operator_agent.memory.sync import MemorySync
 from operator_agent.models.provider import ScriptedProvider
 from operator_agent.observability.traces import TraceManager
 from operator_agent.orchestration.orchestrator import Orchestrator
@@ -38,7 +39,7 @@ def seed_registries(reg: Registry, data: Path = DATA, by: str = "seed"):
 class System:
     db: OpDb; reg: Registry; owner: object; products: dict; agents: dict; policy: PolicyEngine; mem: MemoryManager
     builder: ContextBuilder; executor: Executor; orch: Orchestrator; traces: TraceManager; tools: dict; provider: object
-    bus: EventBus = None; sched: Scheduler = None; mail: MailSandbox = None; cal: CalendarSandbox = None; eo: ExactlyOnce = None; messenger: Messenger = None; pilots: PilotService = None
+    bus: EventBus = None; memsync: MemorySync = None; sched: Scheduler = None; mail: MailSandbox = None; cal: CalendarSandbox = None; eo: ExactlyOnce = None; messenger: Messenger = None; pilots: PilotService = None
 
 
 def build(db: OpDb | None = None, provider=None, market=None, factory=None, eo_hook=lambda p: None, now=lambda: datetime.now(timezone.utc), seed: bool = True, data: Path = DATA) -> System:
@@ -67,4 +68,5 @@ def build(db: OpDb | None = None, provider=None, market=None, factory=None, eo_h
     tools = integration_tools(db, mem, products, bus, mail, cal, messenger, pilots, default_tools(db, mem, agents, products))
     ex = Executor(db, owner, agents, policy, builder, provider, tools, traces, now)
     orch = Orchestrator(db, ex)
-    return System(db, reg, owner, products, agents, policy, mem, builder, ex, orch, traces, tools, provider, bus, Scheduler(db, bus, orch, policy, now), mail, cal, eo, messenger, pilots)
+    memsync = MemorySync(db, mem, owner, products, reg)
+    return System(db, reg, owner, products, agents, policy, mem, builder, ex, orch, traces, tools, provider, bus, memsync, Scheduler(db, bus, orch, policy, now, memsync), mail, cal, eo, messenger, pilots)

@@ -59,3 +59,13 @@ Verified with the final code:
 - Reviewed commit 1413d63 from a clean `git archive`: Week 2 673 passed/7 skipped; operator 269 passed (SQLite + PostgreSQL 17); evals k=10 identical to the committed results.
 - Simulation delta (60 -> 59 messages, c010 slot Jan 13 -> Jan 12) reproduced by emulating the pre-Sales flow (exactly 60 messages, Jan 13): two injected mail outages hit different messages because send order within the day changed. This exposed a pre-existing bug: failed follow-ups were never re-raised. Fixed (bounded retry on transient send error only) with regression tests; the first fix attempt over-retried (18 replayed duplicates) and was narrowed before commit. The 4-week figures are unchanged by the fix.
 - Doc errors fixed: AUTONOMY trace-row count (515 -> 542) and the source of its policy counts.
+
+## Database hardening (uncommitted at time of writing)
+Gaps from the database audit and their fixes: (1) unique index + compare-and-set writes for memory slots (migration 005); (2) PostgreSQL reconnect, timeouts, restart policy; (3) atomic migrations under an advisory lock; (4) `OPERATOR_PG_*` fields for any password; (5) business and operational memory as scoped records (`memory/sync.py`); (6) `docs/BACKUP_RESTORE.md` + `scripts/operator_backup.py`. Verified: operator suite 312 passed with PostgreSQL 17 (183 passed + 129 PostgreSQL variants skipped without it); Week 2 673 passed, 7 skipped; evals k=10 all as expected; 4-week figures unchanged; compose stack run with an awkward password, in-place restore and connection-drop recovery checked by hand.
+
+## Final review corrections (uncommitted at time of writing)
+- Memory writes retry only UNIQUE violations; permanent errors (invalid scope etc.) surface unchanged. Registry publish follows the same rule.
+- A derived-memory (memsync) failure no longer stops the heartbeat: it is traced (`memory_sync_failed`), audited, logged and shown as a risk.
+- Migration advisory-lock wait is bounded (60s default). Snapshot manifests verify byte for byte (`scripts/verify_manifest.py`, `.gitattributes -text`, files written as exact bytes).
+- Docs: migration 005 rollback procedure and compatibility limit, Compose `$$` escaping, claims table sorted and row 13 corrected.
+- Verified: operator 338 passed with PostgreSQL 17 (198 passed + 140 PostgreSQL variants skipped without it); Week 2 673 passed, 7 skipped; evals k=10 all as expected; mutation checks confirmed the new regression tests fail when the fixes are removed.

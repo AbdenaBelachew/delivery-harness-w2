@@ -44,6 +44,221 @@
    }
   ]
  },
+ "scope_records": [
+  {
+   "content": {
+    "errors": 0,
+    "model_calls": 32,
+    "tasks": {
+     "done": 32
+    }
+   },
+   "kind": "agent_execution",
+   "provenance": "verified_evidence",
+   "slot": "agent-research",
+   "source": "table:op_traces,op_tasks",
+   "version": 4
+  },
+  {
+   "content": [
+    {
+     "action": "book_meeting",
+     "count": 1,
+     "outcome": "ALLOW_NOTIFY"
+    },
+    {
+     "action": "delegate_task",
+     "count": 99,
+     "outcome": "ALLOW"
+    },
+    {
+     "action": "draft_message",
+     "count": 33,
+     "outcome": "ALLOW"
+    },
+    {
+     "action": "notify_customer",
+     "count": 2,
+     "outcome": "ALLOW_NOTIFY"
+    },
+    {
+     "action": "offer_discount",
+     "count": 1,
+     "outcome": "NEEDS_APPROVAL"
+    },
+    {
+     "action": "quote_price",
+     "count": 7,
+     "outcome": "ALLOW_NOTIFY"
+    },
+    {
+     "action": "record_decision",
+     "count": 5,
+     "outcome": "ALLOW_NOTIFY"
+    },
+    {
+     "action": "record_incoming_message",
+     "count": 25,
+     "outcome": "ALLOW_NOTIFY"
+    },
+    {
+     "action": "research_prospect",
+     "count": 32,
+     "outcome": "ALLOW"
+    },
+    {
+     "action": "send_message",
+     "count": 44,
+     "outcome": "ALLOW_NOTIFY"
+    },
+    {
+     "action": "submit_pilot_order",
+     "count": 1,
+     "outcome": "ALLOW_NOTIFY"
+    },
+    {
+     "action": "submit_pilot_order",
+     "count": 2,
+     "outcome": "NEEDS_APPROVAL"
+    },
+    {
+     "action": "update_pipeline",
+     "count": 3,
+     "outcome": "ALLOW_NOTIFY"
+    }
+   ],
+   "kind": "tool_usage",
+   "provenance": "verified_evidence",
+   "slot": "tools",
+   "source": "table:op_policy_evals",
+   "version": 8
+  },
+  {
+   "content": {
+    "errors": 1,
+    "model_calls": 33,
+    "tasks": {
+     "done": 33
+    }
+   },
+   "kind": "agent_execution",
+   "provenance": "verified_evidence",
+   "slot": "agent-outreach",
+   "source": "table:op_traces,op_tasks",
+   "version": 6
+  },
+  {
+   "content": {
+    "Crash: simulated process death after the Factory accepted the order": 1,
+    "TemporaryFailure: simulated mail outage": 2
+   },
+   "kind": "failure",
+   "provenance": "verified_evidence",
+   "slot": "failures",
+   "source": "table:op_traces",
+   "version": 3
+  },
+  {
+   "content": [
+    "2 mail send error(s) occurred: failed outreach, follow-up and reply sends are retried, bounded; a failed send never counts as sent"
+   ],
+   "kind": "lesson",
+   "provenance": "inference",
+   "slot": "lessons",
+   "source": "derived:observed counts",
+   "version": 2
+  },
+  {
+   "content": {
+    "errors": 0,
+    "model_calls": 5,
+    "tasks": {
+     "done": 5
+    }
+   },
+   "kind": "agent_execution",
+   "provenance": "verified_evidence",
+   "slot": "agent-sales",
+   "source": "table:op_traces,op_tasks",
+   "version": 4
+  },
+  {
+   "content": {
+    "errors": 1,
+    "model_calls": 4,
+    "tasks": {
+     "done": 4
+    }
+   },
+   "kind": "agent_execution",
+   "provenance": "verified_evidence",
+   "slot": "agent-pilot",
+   "source": "table:op_traces,op_tasks",
+   "version": 4
+  },
+  {
+   "content": {
+    "events_retried": 1,
+    "operations_failed": 1,
+    "operations_unknown": 0
+   },
+   "kind": "retry",
+   "provenance": "verified_evidence",
+   "slot": "retries",
+   "source": "table:op_events,op_operations",
+   "version": 3
+  },
+  {
+   "content": {
+    "operations_failed": 1,
+    "operations_unknown": 0,
+    "pilot_orders": 1
+   },
+   "kind": "service",
+   "provenance": "verified_evidence",
+   "slot": "factory",
+   "source": "table:op_pilots,op_operations",
+   "version": 4
+  },
+  {
+   "content": {
+    "errors": 1,
+    "model_calls": 25,
+    "tasks": {
+     "done": 25
+    }
+   },
+   "kind": "agent_execution",
+   "provenance": "verified_evidence",
+   "slot": "agent-conversation",
+   "source": "table:op_traces,op_tasks",
+   "version": 5
+  },
+  {
+   "content": {
+    "errors": 0,
+    "model_calls": 22,
+    "tasks": {}
+   },
+   "kind": "agent_execution",
+   "provenance": "verified_evidence",
+   "slot": "agent-lead",
+   "source": "table:op_traces,op_tasks",
+   "version": 7
+  },
+  {
+   "content": {
+    "available": false,
+    "messages_sent": 44,
+    "send_errors_seen": 2
+   },
+   "kind": "service",
+   "provenance": "verified_evidence",
+   "slot": "mail",
+   "source": "table:op_messages,op_traces",
+   "version": 7
+  }
+ ],
  "tasks": {
   "agent-conversation:done": 25,
   "agent-outreach:done": 33,

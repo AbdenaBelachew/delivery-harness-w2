@@ -7,7 +7,7 @@ import hmac
 import logging
 import os
 from contextlib import asynccontextmanager
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 
 from fastapi import Depends, FastAPI, Header, HTTPException
 from pydantic import BaseModel, Field
@@ -20,17 +20,26 @@ log = logging.getLogger("operator_agent.api")
 
 @dataclass
 class Settings:
-    db: str = "operator.db"            # SQLite path, or a postgresql:// DSN
+    db: str = field(default="operator.db", repr=False)    # SQLite path, PostgreSQL URL, or libpq key/value string (may contain a password: never repr/log it)
     pg_schema: str = "operator"
-    admin_token: str = ""              # required for /admin/*; empty means the admin API is disabled (fail closed)
+    admin_token: str = field(default="", repr=False)       # required for /admin/*; empty means the admin API is disabled (fail closed)
     mode: str = "simulation"           # only "simulation" exists: the live model adapter is not wired into this service
     log_level: str = "INFO"
 
     @classmethod
     def from_env(cls) -> "Settings":
         g = os.environ.get
-        return cls(db=g("OPERATOR_DB", "operator.db"), pg_schema=g("OPERATOR_PG_SCHEMA", "operator"),
-                   admin_token=g("OPERATOR_ADMIN_TOKEN", ""), mode=g("OPERATOR_MODE", "simulation"), log_level=g("OPERATOR_LOG_LEVEL", "INFO"))
+        db = g("OPERATOR_DB", "operator.db")
+        if g("OPERATOR_PG_HOST"):                          # separate fields: the password may contain any character (no URL escaping needed)
+            from psycopg.conninfo import make_conninfo
+            db = make_conninfo(host=g("OPERATOR_PG_HOST"), port=g("OPERATOR_PG_PORT", "5432"), user=g("OPERATOR_PG_USER", "operator"),
+                               password=g("OPERATOR_PG_PASSWORD") or None, dbname=g("OPERATOR_PG_DBNAME", "operator"))
+        return cls(db=db, pg_schema=g("OPERATOR_PG_SCHEMA", "operator"), admin_token=g("OPERATOR_ADMIN_TOKEN", ""), mode=g("OPERATOR_MODE", "simulation"),
+                   log_level=g("OPERATOR_LOG_LEVEL", "INFO"))
+
+    @property
+    def is_postgres(self) -> bool:
+        return self.db.startswith(("postgresql://", "postgres://")) or "host=" in self.db
 
 
 class StartupError(RuntimeError):
@@ -38,7 +47,7 @@ class StartupError(RuntimeError):
 
 
 def open_db(s: Settings):
-    if s.db.startswith(("postgresql://", "postgres://")):
+    if s.is_postgres:
         from operator_agent.db import PgDb
         return PgDb(s.db, s.pg_schema)
     from operator_agent.db import OpDb
@@ -55,7 +64,12 @@ def startup_checks(s: Settings, db, system) -> dict:
     n = db.one("SELECT COUNT(*) FROM op_schema_version")[0]
     if not n:
         raise StartupError("no migrations applied")
+    from operator_agent.db import MIGRATIONS
+    expected = len(list(MIGRATIONS.glob("*.sql")))
+    if n != expected:
+        raise StartupError(f"{n} migrations applied but {expected} exist")
     checks["migrations"] = n
+    checks["backend"] = db.backend
     if not system.owner or not system.products or not system.agents:
         raise StartupError("owner, products and agents registries must be non-empty")
     checks["registries"] = {"products": len(system.products), "agents": len(system.agents)}

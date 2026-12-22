@@ -35,7 +35,7 @@ Agent-level token budgets in the registry (Lead 8000, others 6000) cap the model
 | Sales | business r; prospect r/w; operational r/w | writes `decision` (readiness), commitments and the agreement; never sees market data |
 | Pilot | business r; prospect **r only**; operational r/w | order and pilot state |
 
-The memory manager rejects a write outside an agent's scope (`MemoryManager._check`). Provenance values: `known_fact`, `inference`, `unknown`.
+Business and operational memory records are written by the system (`memory/sync.py`, refreshed on every heartbeat), not by agents; agents read them within their scopes (the only agent-written operational record is a scheduled follow-up). The memory manager rejects a write outside an agent's scope (`MemoryManager._check`). Provenance values: `known_fact`, `inference`, `unknown`.
 
 ## Limits
 - The "market_profile" is the market simulator's public view only; hidden facts are never in context (eval E09 with a leaky-market ablation).

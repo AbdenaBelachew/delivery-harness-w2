@@ -1,0 +1,2 @@
+UPDATE op_memory SET validity='superseded' WHERE validity='valid' AND EXISTS (SELECT 1 FROM op_memory m2 WHERE m2.scope=op_memory.scope AND m2.entity_id=op_memory.entity_id AND m2.kind=op_memory.kind AND m2.slot=op_memory.slot AND m2.validity='valid' AND m2.memory_id<>op_memory.memory_id AND (m2.created_at>op_memory.created_at OR (m2.created_at=op_memory.created_at AND m2.memory_id>op_memory.memory_id)));
+CREATE UNIQUE INDEX IF NOT EXISTS op_memory_one_valid_per_slot ON op_memory(scope, entity_id, kind, slot) WHERE validity='valid';

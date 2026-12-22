@@ -1,5 +1,6 @@
 # Operator Agent with PostgreSQL. Usage:  POSTGRES_PASSWORD=... OPERATOR_ADMIN_TOKEN=... docker compose up --build
 # Both values are required and have no default, so nothing secret is committed. Simulation mode only.
+# A "$" in a password must be written "$$" when the value is placed in a Compose .env file or interpolated by Compose (single "$" starts a variable).
 services:
   postgres:
     image: postgres:17-alpine
@@ -7,6 +8,7 @@ services:
       POSTGRES_USER: operator
       POSTGRES_DB: operator
       POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?set POSTGRES_PASSWORD}
+    restart: unless-stopped
     volumes: ["pgdata:/var/lib/postgresql/data"]
     healthcheck:
       test: ["CMD-SHELL", "pg_isready -U operator -d operator"]
@@ -16,8 +18,13 @@ services:
   operator:
     build: { context: ., dockerfile: Dockerfile.operator }
     depends_on: { postgres: { condition: service_healthy } }
+    restart: unless-stopped
     environment:
-      OPERATOR_DB: postgresql://operator:${POSTGRES_PASSWORD}@postgres:5432/operator
+      # Separate fields, not a URL: the password may contain any character.
+      OPERATOR_PG_HOST: postgres
+      OPERATOR_PG_USER: operator
+      OPERATOR_PG_PASSWORD: ${POSTGRES_PASSWORD}
+      OPERATOR_PG_DBNAME: operator
       OPERATOR_ADMIN_TOKEN: ${OPERATOR_ADMIN_TOKEN:?set OPERATOR_ADMIN_TOKEN}
       OPERATOR_MODE: simulation
     ports: ["127.0.0.1:8090:8090"]

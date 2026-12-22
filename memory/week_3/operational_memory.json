@@ -68,6 +68,238 @@
    }
   ]
  },
+ "scope_records": [
+  {
+   "content": {
+    "errors": 0,
+    "model_calls": 32,
+    "tasks": {
+     "done": 32
+    }
+   },
+   "kind": "agent_execution",
+   "provenance": "verified_evidence",
+   "slot": "agent-research",
+   "source": "table:op_traces,op_tasks",
+   "version": 4
+  },
+  {
+   "content": [
+    "2 mail send error(s) occurred: failed outreach, follow-up and reply sends are retried, bounded; a failed send never counts as sent",
+    "the kill switch was used: approvals that arrive while it is engaged are deferred, not dropped"
+   ],
+   "kind": "lesson",
+   "provenance": "inference",
+   "slot": "lessons",
+   "source": "derived:observed counts",
+   "version": 3
+  },
+  {
+   "content": {
+    "Crash: simulated process death after the Factory accepted the order": 1,
+    "TemporaryFailure: simulated mail outage": 2,
+    "kill switch engaged: kill switch engaged": 5
+   },
+   "kind": "failure",
+   "provenance": "verified_evidence",
+   "slot": "failures",
+   "source": "table:op_traces",
+   "version": 5
+  },
+  {
+   "content": {
+    "errors": 0,
+    "model_calls": 8,
+    "tasks": {
+     "done": 8
+    }
+   },
+   "kind": "agent_execution",
+   "provenance": "verified_evidence",
+   "slot": "agent-sales",
+   "source": "table:op_traces,op_tasks",
+   "version": 6
+  },
+  {
+   "content": {
+    "events_retried": 4,
+    "operations_failed": 2,
+    "operations_unknown": 0
+   },
+   "kind": "retry",
+   "provenance": "verified_evidence",
+   "slot": "retries",
+   "source": "table:op_events,op_operations",
+   "version": 6
+  },
+  {
+   "content": {
+    "operations_failed": 2,
+    "operations_unknown": 0,
+    "pilot_orders": 3
+   },
+   "kind": "service",
+   "provenance": "verified_evidence",
+   "slot": "factory",
+   "source": "table:op_pilots,op_operations",
+   "version": 7
+  },
+  {
+   "content": {
+    "errors": 1,
+    "model_calls": 46,
+    "tasks": {
+     "done": 46
+    }
+   },
+   "kind": "agent_execution",
+   "provenance": "verified_evidence",
+   "slot": "agent-outreach",
+   "source": "table:op_traces,op_tasks",
+   "version": 9
+  },
+  {
+   "content": {
+    "errors": 1,
+    "model_calls": 18,
+    "tasks": {
+     "done": 18
+    }
+   },
+   "kind": "agent_execution",
+   "provenance": "verified_evidence",
+   "slot": "agent-pilot",
+   "source": "table:op_traces,op_tasks",
+   "version": 10
+  },
+  {
+   "content": {
+    "available": false,
+    "messages_sent": 58,
+    "send_errors_seen": 2
+   },
+   "kind": "service",
+   "provenance": "verified_evidence",
+   "slot": "mail",
+   "source": "table:op_messages,op_traces",
+   "version": 12
+  },
+  {
+   "content": {
+    "errors": 5,
+    "model_calls": 39,
+    "tasks": {}
+   },
+   "kind": "agent_execution",
+   "provenance": "verified_evidence",
+   "slot": "agent-lead",
+   "source": "table:op_traces,op_tasks",
+   "version": 16
+  },
+  {
+   "content": {
+    "errors": 1,
+    "model_calls": 34,
+    "tasks": {
+     "done": 34
+    }
+   },
+   "kind": "agent_execution",
+   "provenance": "verified_evidence",
+   "slot": "agent-conversation",
+   "source": "table:op_traces,op_tasks",
+   "version": 8
+  },
+  {
+   "content": [
+    {
+     "action": "book_meeting",
+     "count": 2,
+     "outcome": "ALLOW_NOTIFY"
+    },
+    {
+     "action": "delegate_task",
+     "count": 138,
+     "outcome": "ALLOW"
+    },
+    {
+     "action": "draft_message",
+     "count": 46,
+     "outcome": "ALLOW"
+    },
+    {
+     "action": "notify_customer",
+     "count": 9,
+     "outcome": "ALLOW_NOTIFY"
+    },
+    {
+     "action": "notify_customer",
+     "count": 2,
+     "outcome": "DENY"
+    },
+    {
+     "action": "offer_discount",
+     "count": 1,
+     "outcome": "NEEDS_APPROVAL"
+    },
+    {
+     "action": "quote_price",
+     "count": 11,
+     "outcome": "ALLOW_NOTIFY"
+    },
+    {
+     "action": "record_decision",
+     "count": 9,
+     "outcome": "ALLOW_NOTIFY"
+    },
+    {
+     "action": "record_incoming_message",
+     "count": 34,
+     "outcome": "ALLOW_NOTIFY"
+    },
+    {
+     "action": "research_prospect",
+     "count": 32,
+     "outcome": "ALLOW"
+    },
+    {
+     "action": "send_message",
+     "count": 53,
+     "outcome": "ALLOW_NOTIFY"
+    },
+    {
+     "action": "send_message",
+     "count": 8,
+     "outcome": "DENY"
+    },
+    {
+     "action": "submit_pilot_order",
+     "count": 3,
+     "outcome": "ALLOW_NOTIFY"
+    },
+    {
+     "action": "submit_pilot_order",
+     "count": 4,
+     "outcome": "DENY"
+    },
+    {
+     "action": "submit_pilot_order",
+     "count": 5,
+     "outcome": "NEEDS_APPROVAL"
+    },
+    {
+     "action": "update_pipeline",
+     "count": 5,
+     "outcome": "ALLOW_NOTIFY"
+    }
+   ],
+   "kind": "tool_usage",
+   "provenance": "verified_evidence",
+   "slot": "tools",
+   "source": "table:op_policy_evals",
+   "version": 17
+  }
+ ],
  "tasks": {
   "agent-conversation:done": 34,
   "agent-outreach:done": 46,

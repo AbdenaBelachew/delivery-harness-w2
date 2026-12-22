@@ -1,10 +1,13 @@
 """Durable event bus + heartbeat. Events are deduplicated by event_id (INSERT OR IGNORE on the primary key). A tick claims due events atomically, hands
 them to the Lead as one batch, then drains the task queue. Heartbeat derives follow-ups and risks from state; it never sends anything itself."""
 import json
+import logging
 from datetime import datetime, timedelta, timezone
 from typing import Callable
 
 from operator_agent.db import OpDb, utcnow
+
+log = logging.getLogger("operator_agent.scheduler")
 
 KINDS = ("new_prospect", "outreach_due", "customer_reply", "follow_up_due", "owner_approval", "owner_rejection", "price_change", "policy_change",
          "pilot_accepted", "pilot_status_changed", "system_recovery", "heartbeat", "sales_review")
@@ -51,8 +54,9 @@ class EventBus:
 
 
 class Scheduler:
-    def __init__(self, db: OpDb, bus: EventBus, orchestrator, policy, now: Callable[[], datetime]):
+    def __init__(self, db: OpDb, bus: EventBus, orchestrator, policy, now: Callable[[], datetime], memsync=None):
         self.db, self.bus, self.orch, self.policy, self.now = db, bus, orchestrator, policy, now
+        self.memsync = memsync          # refreshes business and operational memory records on every heartbeat
 
     def tick(self) -> dict:
         evs = self.bus.claim_due()
@@ -137,8 +141,26 @@ class Scheduler:
         spent = self.db.one("SELECT COALESCE(SUM(cost_usd),0) FROM op_model_usage WHERE substr(created_at,1,10)=?", (now.date().isoformat(),))[0]
         if spent >= 0.8 * self.policy.owner.budget.daily_model_usd:
             risks.append(f"model spend {spent:.2f} is at least 80% of the daily budget")
+        if self.memsync:
+            self._sync_memory(hb_id, risks)
         self.bus.publish("heartbeat", {"risks": risks}, hb_id)
         return {"followups_emitted": emitted, "risks": risks}
+
+    def _sync_memory(self, hb_id: str, risks: list) -> None:
+        """Business/operational memory is derived data: if refreshing it fails, the heartbeat (follow-ups, risk checks) still completes. The failure is
+        traced as an operational event, audited, logged and surfaced as a risk; the next heartbeat tries again."""
+        try:
+            self.memsync.run()
+        except Exception as e:
+            msg = f"{type(e).__name__}: {e}"[:300]
+            risks.append(f"memory sync failed: {msg}")
+            log.exception("memory sync failed during heartbeat %s", hb_id)
+            try:
+                self.orch.ex.traces.record("memory-sync", trigger_name="heartbeat", agent_id="memory-sync", event="memory_sync_failed", error=msg,
+                                           reason="business/operational memory refresh failed; heartbeat continued")
+                self.db.audit("memory_sync_failed", hb_id, msg)
+            except Exception:
+                log.exception("could not record the memory sync failure (database unavailable?)")
 
     def _retry_stalled_pilots(self) -> int:
         """A prospect that accepted (stage pilot_accepted) with no pilot, no open approval and no queued event: its approval expired or was blocked. Re-raise the event (bounded)."""
