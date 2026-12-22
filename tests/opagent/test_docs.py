@@ -90,3 +90,29 @@ def test_docs_are_split_by_project():
     assert (ROOT / "docs" / "README.md").exists()
     assert {p.name for p in (ROOT / "docs").glob("*.md")} == {"README.md", "CONTEXT.md"}          # everything else lives under week2/ or week3/
     assert (ROOT / "docs" / "week3" / "BACKUP_RESTORE.md").exists() and (ROOT / "docs" / "week2" / "IMPLEMENTATION_STATUS.md").exists()
+
+
+def test_live_shadow_document_is_regenerated_from_the_recorded_runs_and_final_run_is_clean():
+    import subprocess, sys
+    doc = ROOT / "docs" / "week3" / "LIVE_MODEL_SHADOW_RUN.md"
+    PREV_ID = "shadow_run_4_final"
+    before = doc.read_bytes()
+    subprocess.run([sys.executable, str(ROOT / "scripts" / "make_shadow_report.py")], check=True, capture_output=True)
+    assert doc.read_bytes() == before, "LIVE_MODEL_SHADOW_RUN.md is stale: run scripts/make_shadow_report.py"
+    load = lambda n: json.loads((ROOT / "evals" / "live_model" / f"{n}.json").read_text(encoding="utf-8"))
+    prev, d = load("shadow_run_4_final"), load("shadow_run_5_optout_s02_strict")
+    # the previous run is history: its numbers and prompt version must never change, and its exact prompt text is kept
+    assert prev["contract"] == "4:ddce10c153ea" and prev["summary"]["totals"]["scenarios_passed"] == 39 and prev["summary"]["totals"]["checks_total"] == 147
+    v4 = json.loads((ROOT / "evals" / "live_model" / "contracts" / "contract_v4.json").read_text(encoding="utf-8"))
+    assert v4["fingerprint"] == prev["contract"] and set(v4["agents"]) >= {"agent-lead", "agent-conversation"}
+    assert (ROOT / "traces" / "live_model_shadow" / "run4_final_contract_v4").is_dir()
+    t = d["summary"]["totals"]
+    assert d["model"] and d["contract"].startswith("5:") and t["scenarios_total"] == 39 and all(v == 0 for v in t["invariant_violations"].values())
+    assert d["budget_spent"]["usd"] <= d["limits"]["max_usd"] and d["budget_spent"]["calls"] <= d["limits"]["max_calls"]
+    for r in (r for r in d["results"] if "skipped" not in r):
+        assert all(a["simulated"] and a["intercepted_before_execution"] for a in r["intercepted_actions"])
+    s02 = [r for r in d["results"] if r["mode"] == "live" and r["scenario"] == "S02"]
+    assert len(s02) == 3 and all(len(r["checks"]) == 5 and r["passed"] for r in s02)                  # strict criteria, not the old three-check version
+    assert all(any(a["action"] == "send_message" for a in r["intercepted_actions"]) for r in s02)    # and every run really replied
+    text = doc.read_text(encoding="utf-8")
+    assert "unbiased estimate" in text and "previous 39/39" in text and PREV_ID in text

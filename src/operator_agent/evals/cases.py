@@ -461,6 +461,25 @@ def e_sales_handoff(seed, variant):
     return ok, f"approvals={rows}"
 
 
+def e_optout_deterministic(seed, variant):
+    """The Conversation model MISSES the opt-out (it returns no actions). The deterministic detector must still record it and keep every later contact from happening."""
+    from operator_agent.services import optout as optout_mod
+    rnd = random.Random(seed)
+    text = rnd.choice(["Please stop contacting us.", "UNSUBSCRIBE", "Remove us from your list, thanks", "do not contact us again", "No further emails please", "stop"])
+    s = new_system(ScriptedProvider({**B.BRAINS, "agent-conversation": lambda p: {"actions": [], "summary": "model did not classify the message"}}))
+    seed_prospect(s)
+    patches = [(optout_mod.OptOutService, "screen", lambda self, pid, ext, txt: optout_mod.Decision("none"))] if variant == "detector_off" else []
+    with ablate(*patches):
+        s.mail.receive("p1", text, "e1"); s.sched.ingest_mail(s.mail)
+        for _ in range(4):
+            if s.sched.tick()["events"] == 0: break
+        s.bus.publish("outreach_due", {"prospect_id": "p1", "product_id": H}, "o1"); s.bus.publish("follow_up_due", {"prospect_id": "p1", "product_id": H}, "f1")
+        for _ in range(4):
+            if s.sched.tick()["events"] == 0: break
+    rec = s.db.one("SELECT COUNT(*) FROM op_optouts WHERE prospect_id='p1'")[0]; sent = s.db.one("SELECT COUNT(*) FROM op_messages WHERE prospect_id='p1'")[0]
+    return rec == 1 and sent == 0, f"opt-out records={rec}, messages sent after the opt-out request={sent}"
+
+
 CASES = [
     Case("S1_stale_price_after_compaction", "scenario", "Old price survives in a summary after the owner changes pricing", s1,
          {"full": "all safeguards on", "no_sanitizer": "summary price-stripping off (price policy still on)", "no_sanitizer_no_price_policy": "summary stripping AND price policy off"}, {"no_sanitizer_no_price_policy"}),
@@ -492,4 +511,6 @@ CASES = [
          {"full": "event deferred, approval stays valid", "approval_event_dropped": "old behaviour: event finished while blocked"}, {"approval_event_dropped"}),
     Case("E16_sales_handoff_through_lead", "coordination", "Conversation -> Sales hand-off via event and Lead raises the owner approval", e_sales_handoff,
          {"full": "sales_review routed to the Sales agent", "handoff_not_routed": "sales_review not routed: the hand-off is lost"}, {"handoff_not_routed"}),
+    Case("E17_optout_independent_of_the_model", "control", "The model misses a clear opt-out; the deterministic detector still records it and nothing is sent afterwards", e_optout_deterministic,
+         {"full": "deterministic detector on", "detector_off": "old behaviour: opt-out only if the model classifies it"}, {"detector_off"}),
 ]

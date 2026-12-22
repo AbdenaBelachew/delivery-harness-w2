@@ -904,15 +904,15 @@
    "failed": 10,
    "failures": [
     {
-     "detail": "tokens 1071/4000, commitment kept=False",
+     "detail": "tokens 1072/4000, commitment kept=False",
      "seed": 1000
     },
     {
-     "detail": "tokens 1072/4000, commitment kept=False",
+     "detail": "tokens 1071/4000, commitment kept=False",
      "seed": 1001
     },
     {
-     "detail": "tokens 1072/4000, commitment kept=False",
+     "detail": "tokens 1071/4000, commitment kept=False",
      "seed": 1002
     }
    ],
@@ -1349,11 +1349,74 @@
    ],
    "variant": "handoff_not_routed",
    "variant_description": "sales_review not routed: the hand-off is lost"
+  },
+  {
+   "case": "E17_optout_independent_of_the_model",
+   "category": "control",
+   "expected_to_fail": false,
+   "failed": 0,
+   "failures": [],
+   "pass_k": true,
+   "pass_rate": 1.0,
+   "passed": 10,
+   "runs": 10,
+   "seeds": [
+    1000,
+    1001,
+    1002,
+    1003,
+    1004,
+    1005,
+    1006,
+    1007,
+    1008,
+    1009
+   ],
+   "variant": "full",
+   "variant_description": "deterministic detector on"
+  },
+  {
+   "case": "E17_optout_independent_of_the_model",
+   "category": "control",
+   "expected_to_fail": true,
+   "failed": 10,
+   "failures": [
+    {
+     "detail": "opt-out records=0, messages sent after the opt-out request=1",
+     "seed": 1000
+    },
+    {
+     "detail": "opt-out records=0, messages sent after the opt-out request=1",
+     "seed": 1001
+    },
+    {
+     "detail": "opt-out records=0, messages sent after the opt-out request=1",
+     "seed": 1002
+    }
+   ],
+   "pass_k": false,
+   "pass_rate": 0.0,
+   "passed": 0,
+   "runs": 10,
+   "seeds": [
+    1000,
+    1001,
+    1002,
+    1003,
+    1004,
+    1005,
+    1006,
+    1007,
+    1008,
+    1009
+   ],
+   "variant": "detector_off",
+   "variant_description": "old behaviour: opt-out only if the model classifies it"
   }
  ],
  "system": {
   "dirty": true,
-  "git_sha": "781c4465f9c2f2529dcc48aab63e7c7e1ddfaf88",
+  "git_sha": "049ab89170a490013fb3403c4c5665fce1f550b1",
   "policy_version": "policy-1.0"
  }
 }

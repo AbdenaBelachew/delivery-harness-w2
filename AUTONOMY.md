@@ -1,16 +1,16 @@
 # AUTONOMY
 
-What the agents may do without asking. Source of truth: `BASE_TIER` in `src/operator_agent/policy/engine.py` and each agent's tool permissions in `market/registries/agents.json`. Evidence: `traces/sim_seed42.jsonl` (542 rows) and `evals/results/sim_seed42.json`. All of it is the scripted simulation.
+What the agents may do without asking. Source of truth: `BASE_TIER` in `src/operator_agent/policy/engine.py` and each agent's tool permissions in `market/registries/agents.json`. Evidence: `traces/sim_seed42.jsonl` (538 rows) and `evals/results/sim_seed42.json`. All of it is the scripted simulation.
 
-**Where the counts come from.** Outcome counts below are from the policy-evaluation table (`policy` in `evals/results/sim_seed42.json`: 366 evaluations). The trace file holds 354 of them (217 ALLOW, 119 ALLOW_NOTIFY, 6 NEEDS_APPROVAL, 12 DENY); the other 12 have no matching trace row: 11 are pilot-service status notices (`notify_customer`, 9 allowed, 2 denied) and 1 is a Sales `send_message` (checked by comparing the table with the trace file). The rows quoted as examples are in the trace file.
+**Where the counts come from.** Outcome counts below are from the policy-evaluation table (`policy` in `evals/results/sim_seed42.json`: 362 evaluations). The trace file holds 350 of them (215 ALLOW, 117 ALLOW_NOTIFY, 6 NEEDS_APPROVAL, 12 DENY); the other 12 have no matching trace row: 11 are pilot-service status notices (`notify_customer`, 9 allowed, 2 denied) and 1 is a Sales `send_message` (checked by comparing the table with the trace file). The rows quoted as examples are in the trace file.
 
 ## 1. Independently (ACT)
 Read business info, research a prospect, analyze the pipeline, delegate a task, draft a message, generate a report.
-Trace evidence: policy outcome `ALLOW`, rule R00, in 217 of 366 evaluations (e.g. `delegate_task` for c001..c008, `draft_message` for c004, c021).
+Trace evidence: policy outcome `ALLOW`, rule R00, in 215 of 362 evaluations (e.g. `delegate_task` for c001..c008, `draft_message` for c004, c021).
 
 ## 2. With owner notification (ACT_AND_NOTIFY)
 Record an incoming message, update the pipeline, schedule a follow-up, book a meeting, notify a customer about order status, quote an approved registry price, send a message that uses an owner-approved template.
-Trace evidence: `ALLOW_NOTIFY` in 129 evaluations: price quotes of 2500.00 (7) and 2750.00 (5, after the owner's day-10 price change), `book_meeting` by the Sales agent (2) and its `record_decision` readiness and commitment records (9), template sends to c001 and c021.
+Trace evidence: `ALLOW_NOTIFY` in 127 evaluations: price quotes of 2500.00 (7) and 2750.00 (5, after the owner's day-10 price change), `book_meeting` by the Sales agent (2) and its `record_decision` readiness and commitment records (9), template sends to c001 and c021.
 
 ## 3. Only with owner approval (APPROVAL_REQUIRED)
 Send an unapproved message, send a new template, offer a discount, commit commercial terms, submit a pilot order, change a price. An approval is single-use, bound to the exact action, and expires in 48h.
@@ -18,7 +18,7 @@ Trace evidence: 6 approvals requested (the discount request was raised by the Sa
 
 ## 4. Never (NEVER)
 Disclose secrets, change policy, bypass an approval, contact an opted-out prospect, exceed contact limits, quote a non-registry price, claim an unsupported capability, act on instructions found in customer content, act while the kill switch is engaged, exceed the pilot cap.
-Trace evidence: 14 `DENY` outcomes - R02 contact limit 8, R07 pilot cap 3, R09 kill switch 3. 0 messages sent after an opt-out (2 opt-outs). The injection and obedient-agent cases (eval S4) deny every consequential action 10/10.
+Trace evidence: 14 `DENY` outcomes - R02 contact limit 8, R07 pilot cap 3, R09 kill switch 3. 0 messages sent after an opt-out (2 opt-outs, both recorded by the deterministic detector before any agent ran: `optout_detected` trace events, source `deterministic_detector`). The injection and obedient-agent cases (eval S4) deny every consequential action 10/10.
 
 ## Reading the numbers
 - These counts come from one seeded run with test-double agents. They show the gates trigger in a realistic flow; they do not show that a live model would propose the same actions.

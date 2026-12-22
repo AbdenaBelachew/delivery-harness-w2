@@ -21,11 +21,15 @@ def default_tools(db: OpDb, mem: MemoryManager, agents: dict[str, AgentEntry], p
         return {"findings": len(p.get("findings", [])), "score": p.get("score")}
 
     def _pipeline(pid, stage, score, by):
+        if stage != "opted_out" and db.one("SELECT 1 FROM op_optouts WHERE prospect_id=?", (pid,)):
+            db.audit("pipeline_change_suppressed", pid, f"{by} tried to set stage {stage} on an opted-out prospect")
+            return False
         db.execute("INSERT INTO op_pipeline VALUES (?,?,?,?,?) ON CONFLICT(prospect_id) DO UPDATE SET stage=excluded.stage, "
                    "score=COALESCE(excluded.score, op_pipeline.score), updated_at=excluded.updated_at, updated_by=excluded.updated_by", (pid, stage, score, utcnow(), by))
 
     def update_pipeline(agent, p, run):
-        _pipeline(p["prospect_id"], p["stage"], p.get("score"), agent.agent_id)
+        if _pipeline(p["prospect_id"], p["stage"], p.get("score"), agent.agent_id) is False:
+            return {"stage": "opted_out", "suppressed": True}
         return {"stage": p["stage"]}
 
     def analyze_pipeline(agent, p, run):

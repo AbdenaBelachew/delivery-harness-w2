@@ -12,6 +12,7 @@ Supporting material in [week3/](week3/):
 | [WEEK3_BASELINE.md](week3/WEEK3_BASELINE.md) | Week 2 test baseline (673 passed, 7 skipped) |
 | [WEEK3_PROGRESS.md](week3/WEEK3_PROGRESS.md) | evidence log: what was built, bugs found, verified results |
 | [BACKUP_RESTORE.md](week3/BACKUP_RESTORE.md) | database backup, restore and migration rollback |
+| [LIVE_MODEL_SHADOW_RUN.md](week3/LIVE_MODEL_SHADOW_RUN.md) | six agents on a real model in shadow mode: method, results, risks |
 | [DEMO.md](week3/DEMO.md) | interview demo script |
 | [TRP2_Week3_Operator_Agent_Master_Prompt.md](week3/TRP2_Week3_Operator_Agent_Master_Prompt.md) | the Week 3 assignment brief |
 

@@ -97,6 +97,9 @@ class MemoryManager:
         return [dict(memory_id=r[0], kind=r[1], slot=r[2], content=json.loads(r[3]), validity=r[4], version=r[5], superseded_by=r[6])
                 for r in self.db.all(q + " ORDER BY slot, version", p)]
 
-    def record_opt_out(self, prospect_id: str, source: str, reason: str = "") -> None:
-        self.db.execute("INSERT OR IGNORE INTO op_optouts VALUES (?,?,?,?)", (prospect_id, reason, source, utcnow()))
-        self.db.audit("opt_out", prospect_id, source)
+    def record_opt_out(self, prospect_id: str, source: str, reason: str = "") -> bool:
+        """Idempotent: the first record wins and is audited once; later records of the same prospect change nothing. Returns True if this call created it."""
+        new = self.db.execute("INSERT OR IGNORE INTO op_optouts VALUES (?,?,?,?)", (prospect_id, reason, source, utcnow())).rowcount == 1
+        if new:
+            self.db.audit("opt_out", prospect_id, source)
+        return new

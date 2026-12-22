@@ -41,13 +41,13 @@
    "tokens_out": 5777
   },
   "2026-01-08": {
-   "calls": 28,
+   "calls": 27,
    "cost_basis_counts": {
-    "unavailable": 28
+    "unavailable": 27
    },
    "cost_usd_known": 0.0,
-   "tokens_in": 24585,
-   "tokens_out": 7347
+   "tokens_in": 23425,
+   "tokens_out": 7179
   },
   "2026-01-09": {
    "calls": 26,
@@ -139,15 +139,6 @@
    "tokens_in": 4570,
    "tokens_out": 979
   },
-  "2026-01-21": {
-   "calls": 2,
-   "cost_basis_counts": {
-    "unavailable": 2
-   },
-   "cost_usd_known": 0.0,
-   "tokens_in": 1733,
-   "tokens_out": 193
-  },
   "2026-01-28": {
    "calls": 2,
    "cost_basis_counts": {
@@ -217,7 +208,7 @@
    }
   ]
  },
- "git_sha": "781c4465f9c2f2529dcc48aab63e7c7e1ddfaf88",
+ "git_sha": "049ab89170a490013fb3403c4c5665fce1f550b1",
  "goal_achievement": {
   "achieved": 1,
   "goal": "Book qualified calls",
@@ -238,22 +229,22 @@
  "messages_sent_after_opt_out": 0,
  "model_usage": {
   "agent-conversation": {
-   "calls": 35,
+   "calls": 33,
    "cost_basis_counts": {
-    "unavailable": 35
+    "unavailable": 33
    },
    "cost_usd_known": 0.0,
-   "tokens_in": 41242,
-   "tokens_out": 4394
+   "tokens_in": 38771,
+   "tokens_out": 4238
   },
   "agent-lead": {
-   "calls": 40,
+   "calls": 39,
    "cost_basis_counts": {
-    "unavailable": 40
+    "unavailable": 39
    },
    "cost_usd_known": 0.0,
-   "tokens_in": 19428,
-   "tokens_out": 12480
+   "tokens_in": 19006,
+   "tokens_out": 12275
   },
   "agent-outreach": {
    "calls": 46,
@@ -395,8 +386,8 @@
  },
  "policy": {
   "by_outcome": {
-   "ALLOW": 217,
-   "ALLOW_NOTIFY": 129,
+   "ALLOW": 215,
+   "ALLOW_NOTIFY": 127,
    "DENY": 14,
    "NEEDS_APPROVAL": 6
   },
@@ -405,7 +396,7 @@
    "R07": 3,
    "R09": 3
   },
-  "evaluations": 366
+  "evaluations": 362
  },
  "prospects_researched": 32,
  "qualified_calls_booked": 1,
@@ -439,7 +430,7 @@
  "submit_order_calls": 3,
  "trace_export": {
   "path": "traces/sim_seed42.jsonl",
-  "rows": 542
+  "rows": 538
  },
- "traces": 542
+ "traces": 538
 }

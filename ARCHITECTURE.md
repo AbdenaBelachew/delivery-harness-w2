@@ -14,6 +14,9 @@ Agents never call each other: the Conversation agent records a customer intent a
 ## Registries
 Pydantic strict schemas (`models/registries.py`) for owner, product and agent, versioned in `op_registry`. Entries are validated on publish and again on load; an invalid entry is never stored or used. Products carry prices, capabilities with evidence, limits; policy and context read prices only from here.
 
+## Inbound screening (before any agent)
+`services/optout.py` screens every inbound customer message before the Lead or any model sees it (`Scheduler.ingest_mail`, and `tick` for events published directly). Unmistakable opt-out wording is recorded in `op_optouts` (which policy rule R01 reads on every contact), the pipeline is set to `opted_out`, queued follow-up/outreach/sales work for that prospect is cancelled, and a `optout_detected` trace records the source and decision. No agent runs for it, so the outcome does not depend on a model. Ambiguous wording is never recorded as an opt-out: negated, questioned, soft ("not now") and **qualified** wording (a time limit, a condition, a redirect to another address or channel, a narrower scope, "please keep going") continues to the Conversation agent with an `optout_signal` hint, because a recorded opt-out is permanent. English wording only.
+
 ## Tools and policy tiers
 An agent step: guards (kill switch, budgets) -> context -> model -> validated output (extra fields forbidden, max 10 actions) -> **policy evaluation per action** -> execute -> trace. The Policy Engine is deterministic code, not a prompt; tiers are ACT, ACT_AND_NOTIFY, APPROVAL_REQUIRED, NEVER; it fails closed. Rules: RULES.md. Approvals are single-use, bound to the action hash, 48h expiry.
 

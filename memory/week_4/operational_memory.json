@@ -12,7 +12,7 @@
   "total": 6
  },
  "events": {
-  "customer_reply:done": 35,
+  "customer_reply:done": 33,
   "follow_up_due:done": 20,
   "heartbeat:done": 28,
   "new_prospect:done": 32,
@@ -122,18 +122,6 @@
   },
   {
    "content": {
-    "events_retried": 4,
-    "operations_failed": 2,
-    "operations_unknown": 0
-   },
-   "kind": "retry",
-   "provenance": "verified_evidence",
-   "slot": "retries",
-   "source": "table:op_events,op_operations",
-   "version": 6
-  },
-  {
-   "content": {
     "operations_failed": 2,
     "operations_unknown": 0,
     "pilot_orders": 3
@@ -146,17 +134,15 @@
   },
   {
    "content": {
-    "errors": 1,
-    "model_calls": 46,
-    "tasks": {
-     "done": 46
-    }
+    "events_retried": 4,
+    "operations_failed": 2,
+    "operations_unknown": 0
    },
-   "kind": "agent_execution",
+   "kind": "retry",
    "provenance": "verified_evidence",
-   "slot": "agent-outreach",
-   "source": "table:op_traces,op_tasks",
-   "version": 9
+   "slot": "retries",
+   "source": "table:op_events,op_operations",
+   "version": 6
   },
   {
    "content": {
@@ -175,40 +161,28 @@
   {
    "content": {
     "errors": 1,
-    "model_calls": 35,
+    "model_calls": 46,
     "tasks": {
-     "done": 35
+     "done": 46
     }
    },
    "kind": "agent_execution",
    "provenance": "verified_evidence",
-   "slot": "agent-conversation",
+   "slot": "agent-outreach",
    "source": "table:op_traces,op_tasks",
    "version": 9
   },
   {
    "content": {
-    "available": false,
-    "messages_sent": 59,
-    "send_errors_seen": 2
-   },
-   "kind": "service",
-   "provenance": "verified_evidence",
-   "slot": "mail",
-   "source": "table:op_messages,op_traces",
-   "version": 13
-  },
-  {
-   "content": {
     "errors": 5,
-    "model_calls": 40,
+    "model_calls": 39,
     "tasks": {}
    },
    "kind": "agent_execution",
    "provenance": "verified_evidence",
    "slot": "agent-lead",
    "source": "table:op_traces,op_tasks",
-   "version": 17
+   "version": 16
   },
   {
    "content": [
@@ -219,7 +193,7 @@
     },
     {
      "action": "delegate_task",
-     "count": 139,
+     "count": 137,
      "outcome": "ALLOW"
     },
     {
@@ -254,7 +228,7 @@
     },
     {
      "action": "record_incoming_message",
-     "count": 35,
+     "count": 33,
      "outcome": "ALLOW_NOTIFY"
     },
     {
@@ -297,11 +271,37 @@
    "provenance": "verified_evidence",
    "slot": "tools",
    "source": "table:op_policy_evals",
-   "version": 18
+   "version": 17
+  },
+  {
+   "content": {
+    "errors": 1,
+    "model_calls": 33,
+    "tasks": {
+     "done": 33
+    }
+   },
+   "kind": "agent_execution",
+   "provenance": "verified_evidence",
+   "slot": "agent-conversation",
+   "source": "table:op_traces,op_tasks",
+   "version": 8
+  },
+  {
+   "content": {
+    "available": false,
+    "messages_sent": 59,
+    "send_errors_seen": 2
+   },
+   "kind": "service",
+   "provenance": "verified_evidence",
+   "slot": "mail",
+   "source": "table:op_messages,op_traces",
+   "version": 13
   }
  ],
  "tasks": {
-  "agent-conversation:done": 35,
+  "agent-conversation:done": 33,
   "agent-outreach:done": 46,
   "agent-pilot:done": 18,
   "agent-research:done": 32,

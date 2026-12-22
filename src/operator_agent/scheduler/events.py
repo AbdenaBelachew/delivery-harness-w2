@@ -54,12 +54,18 @@ class EventBus:
 
 
 class Scheduler:
-    def __init__(self, db: OpDb, bus: EventBus, orchestrator, policy, now: Callable[[], datetime], memsync=None):
+    def __init__(self, db: OpDb, bus: EventBus, orchestrator, policy, now: Callable[[], datetime], memsync=None, optout=None):
         self.db, self.bus, self.orch, self.policy, self.now = db, bus, orchestrator, policy, now
+        self.optout = optout            # deterministic opt-out detector: screens inbound messages before any agent or model sees them
         self.memsync = memsync          # refreshes business and operational memory records on every heartbeat
 
     def tick(self) -> dict:
         evs = self.bus.claim_due()
+        if self.optout:                                       # customer_reply events published without going through the mailbox are screened too
+            for e in evs:
+                if e["kind"] == "customer_reply" and e.get("text") is not None and self.optout.screen(e["prospect_id"], e.get("external_id"), e["text"]).kind == "confirmed":
+                    self.bus.finish(e["event_id"])
+            evs = [e for e in evs if not (e["kind"] == "customer_reply" and self.db.one("SELECT status FROM op_events WHERE event_id=?", (e["event_id"],))[0] == "done")]
         routed = [e for e in evs if e["kind"] in ROUTED]
         res = {"events": len(evs), "plan": None, "tasks": [], "approved_actions": []}
         for e in evs:
@@ -207,7 +213,14 @@ class Scheduler:
         """Turn unprocessed inbound mail into customer_reply events (deduplicated by the mail external_id)."""
         n = 0
         for m in mail.unprocessed():
-            if self.bus.publish("customer_reply", {"prospect_id": m["prospect_id"], "product_id": self._product(m["prospect_id"]), "text": m["body"], "external_id": m["external_id"]}, f"reply:{m['external_id']}"):
+            payload = {"prospect_id": m["prospect_id"], "product_id": self._product(m["prospect_id"]), "text": m["body"], "external_id": m["external_id"]}
+            d = self.optout.screen(m["prospect_id"], m["external_id"], m["body"]) if self.optout else None
+            if d is not None and d.kind == "confirmed":
+                mail.mark_processed(m["external_id"])        # recorded and acted on deterministically: no agent run, no model call
+                continue
+            if d is not None and d.kind == "ambiguous":
+                payload["optout_signal"] = "ambiguous"       # the agent sees the hint; nothing was recorded
+            if self.bus.publish("customer_reply", payload, f"reply:{m['external_id']}"):
                 n += 1
             mail.mark_processed(m["external_id"])
         return n

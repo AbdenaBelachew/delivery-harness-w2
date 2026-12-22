@@ -65,6 +65,7 @@ A persistent multi-agent **Operator** that finds simulated prospects, talks to t
 | [AUTONOMY.md](AUTONOMY.md) | ACT / notify / approve / never, backed by traces |
 | [FAILURES.md](FAILURES.md), [RESULTS.md](RESULTS.md), [CLAIMS.md](CLAIMS.md) | scenarios and fixes, measured results, claims and limits |
 | [docs/week3/BACKUP_RESTORE.md](docs/week3/BACKUP_RESTORE.md) | database backup, restore and verification |
+| [docs/week3/LIVE_MODEL_SHADOW_RUN.md](docs/week3/LIVE_MODEL_SHADOW_RUN.md) | the six agents on a real language model, simulation only: method, results, risks |
 | [docs/week3/WEEK3_BASELINE.md](docs/week3/WEEK3_BASELINE.md), [docs/week3/WEEK3_PROGRESS.md](docs/week3/WEEK3_PROGRESS.md), [docs/week3/DEMO.md](docs/week3/DEMO.md) | baseline, evidence log, demo script |
 
 ## Prerequisites and install

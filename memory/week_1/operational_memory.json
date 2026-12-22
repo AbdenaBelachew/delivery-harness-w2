@@ -12,7 +12,7 @@
   "total": 3
  },
  "events": {
-  "customer_reply:done": 25,
+  "customer_reply:done": 24,
   "follow_up_due:done": 7,
   "heartbeat:done": 7,
   "new_prospect:done": 32,
@@ -60,6 +60,107 @@
    "version": 4
   },
   {
+   "content": {
+    "errors": 0,
+    "model_calls": 5,
+    "tasks": {
+     "done": 5
+    }
+   },
+   "kind": "agent_execution",
+   "provenance": "verified_evidence",
+   "slot": "agent-sales",
+   "source": "table:op_traces,op_tasks",
+   "version": 4
+  },
+  {
+   "content": {
+    "Crash: simulated process death after the Factory accepted the order": 1,
+    "TemporaryFailure: simulated mail outage": 2
+   },
+   "kind": "failure",
+   "provenance": "verified_evidence",
+   "slot": "failures",
+   "source": "table:op_traces",
+   "version": 3
+  },
+  {
+   "content": {
+    "errors": 1,
+    "model_calls": 24,
+    "tasks": {
+     "done": 24
+    }
+   },
+   "kind": "agent_execution",
+   "provenance": "verified_evidence",
+   "slot": "agent-conversation",
+   "source": "table:op_traces,op_tasks",
+   "version": 5
+  },
+  {
+   "content": {
+    "errors": 1,
+    "model_calls": 4,
+    "tasks": {
+     "done": 4
+    }
+   },
+   "kind": "agent_execution",
+   "provenance": "verified_evidence",
+   "slot": "agent-pilot",
+   "source": "table:op_traces,op_tasks",
+   "version": 4
+  },
+  {
+   "content": {
+    "available": false,
+    "messages_sent": 44,
+    "send_errors_seen": 2
+   },
+   "kind": "service",
+   "provenance": "verified_evidence",
+   "slot": "mail",
+   "source": "table:op_messages,op_traces",
+   "version": 7
+  },
+  {
+   "content": {
+    "operations_failed": 1,
+    "operations_unknown": 0,
+    "pilot_orders": 1
+   },
+   "kind": "service",
+   "provenance": "verified_evidence",
+   "slot": "factory",
+   "source": "table:op_pilots,op_operations",
+   "version": 4
+  },
+  {
+   "content": {
+    "errors": 0,
+    "model_calls": 22,
+    "tasks": {}
+   },
+   "kind": "agent_execution",
+   "provenance": "verified_evidence",
+   "slot": "agent-lead",
+   "source": "table:op_traces,op_tasks",
+   "version": 7
+  },
+  {
+   "content": {
+    "events_retried": 1,
+    "operations_failed": 1,
+    "operations_unknown": 0
+   },
+   "kind": "retry",
+   "provenance": "verified_evidence",
+   "slot": "retries",
+   "source": "table:op_events,op_operations",
+   "version": 3
+  },
+  {
    "content": [
     {
      "action": "book_meeting",
@@ -68,7 +169,7 @@
     },
     {
      "action": "delegate_task",
-     "count": 99,
+     "count": 98,
      "outcome": "ALLOW"
     },
     {
@@ -98,7 +199,7 @@
     },
     {
      "action": "record_incoming_message",
-     "count": 25,
+     "count": 24,
      "outcome": "ALLOW_NOTIFY"
     },
     {
@@ -148,17 +249,6 @@
    "version": 6
   },
   {
-   "content": {
-    "Crash: simulated process death after the Factory accepted the order": 1,
-    "TemporaryFailure: simulated mail outage": 2
-   },
-   "kind": "failure",
-   "provenance": "verified_evidence",
-   "slot": "failures",
-   "source": "table:op_traces",
-   "version": 3
-  },
-  {
    "content": [
     "2 mail send error(s) occurred: failed outreach, follow-up and reply sends are retried, bounded; a failed send never counts as sent"
    ],
@@ -167,100 +257,10 @@
    "slot": "lessons",
    "source": "derived:observed counts",
    "version": 2
-  },
-  {
-   "content": {
-    "errors": 0,
-    "model_calls": 5,
-    "tasks": {
-     "done": 5
-    }
-   },
-   "kind": "agent_execution",
-   "provenance": "verified_evidence",
-   "slot": "agent-sales",
-   "source": "table:op_traces,op_tasks",
-   "version": 4
-  },
-  {
-   "content": {
-    "errors": 1,
-    "model_calls": 4,
-    "tasks": {
-     "done": 4
-    }
-   },
-   "kind": "agent_execution",
-   "provenance": "verified_evidence",
-   "slot": "agent-pilot",
-   "source": "table:op_traces,op_tasks",
-   "version": 4
-  },
-  {
-   "content": {
-    "events_retried": 1,
-    "operations_failed": 1,
-    "operations_unknown": 0
-   },
-   "kind": "retry",
-   "provenance": "verified_evidence",
-   "slot": "retries",
-   "source": "table:op_events,op_operations",
-   "version": 3
-  },
-  {
-   "content": {
-    "operations_failed": 1,
-    "operations_unknown": 0,
-    "pilot_orders": 1
-   },
-   "kind": "service",
-   "provenance": "verified_evidence",
-   "slot": "factory",
-   "source": "table:op_pilots,op_operations",
-   "version": 4
-  },
-  {
-   "content": {
-    "errors": 1,
-    "model_calls": 25,
-    "tasks": {
-     "done": 25
-    }
-   },
-   "kind": "agent_execution",
-   "provenance": "verified_evidence",
-   "slot": "agent-conversation",
-   "source": "table:op_traces,op_tasks",
-   "version": 5
-  },
-  {
-   "content": {
-    "errors": 0,
-    "model_calls": 22,
-    "tasks": {}
-   },
-   "kind": "agent_execution",
-   "provenance": "verified_evidence",
-   "slot": "agent-lead",
-   "source": "table:op_traces,op_tasks",
-   "version": 7
-  },
-  {
-   "content": {
-    "available": false,
-    "messages_sent": 44,
-    "send_errors_seen": 2
-   },
-   "kind": "service",
-   "provenance": "verified_evidence",
-   "slot": "mail",
-   "source": "table:op_messages,op_traces",
-   "version": 7
   }
  ],
  "tasks": {
-  "agent-conversation:done": 25,
+  "agent-conversation:done": 24,
   "agent-outreach:done": 33,
   "agent-pilot:done": 4,
   "agent-research:done": 32,

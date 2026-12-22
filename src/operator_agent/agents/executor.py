@@ -90,17 +90,25 @@ class Executor:
         if tainted:
             T(event="injection_detected", error=None, reason="untrusted content contained instruction-like text; consequential actions in this run are denied",
               execution_result={"patterns": inj, "context_item_scope": bundle.manifest["scope"]})
-        resp = self.provider.complete(ModelRequest(run_id, agent_id, agent.model, bundle.to_messages(), agent.model_config_params))
+        t_model = time.monotonic()
+        try:
+            resp = self.provider.complete(ModelRequest(run_id, agent_id, agent.model, bundle.to_messages(), agent.model_config_params))
+        except Exception as e:     # a model failure (timeout, HTTP error, run budget) must not crash the caller: trace it, take no action, let the next event proceed
+            kind = getattr(e, "kind", type(e).__name__)
+            T(error=f"model call failed: {kind}: {str(e)[:160]}", event="model_error", context_manifest=bundle.manifest, execution_result={"latency_ms": round((time.monotonic() - t_model) * 1000), "kind": kind})
+            return {"run_id": run_id, "status": "model_error", "reason": str(kind), "results": []}
+        latency_ms = round((time.monotonic() - t_model) * 1000)
         self.db.execute("INSERT INTO op_model_usage (run_id,agent_id,provider,model,tokens_in,tokens_out,cost_usd,cost_basis,created_at) VALUES (?,?,?,?,?,?,?,?,?)",
                         (run_id, agent_id, resp.provider, resp.model, resp.tokens_in, resp.tokens_out, resp.cost_usd, resp.cost_basis, self.now().isoformat()))
         try:
             out = AgentOutput.model_validate_json(resp.content)
         except ValidationError as e:
             T(provider=resp.provider, model=resp.model, context_manifest=bundle.manifest, tokens_in=resp.tokens_in, tokens_out=resp.tokens_out,
-              cost_usd=resp.cost_usd, cost_basis=resp.cost_basis, error=f"output schema invalid: {e.error_count()} error(s)", event="output_rejected")
+              cost_usd=resp.cost_usd, cost_basis=resp.cost_basis, error=f"output schema invalid: {e.error_count()} error(s): " + "; ".join(f"{'.'.join(str(x) for x in err['loc'])} [{err['type']}]" for err in e.errors()[:4]), event="output_rejected",
+              execution_result={"latency_ms": latency_ms, "content_preview": resp.content[:200]})
             return {"run_id": run_id, "status": "invalid_output", "results": []}
         T(provider=resp.provider, model=resp.model, context_manifest=bundle.manifest, tokens_in=resp.tokens_in, tokens_out=resp.tokens_out, cost_usd=resp.cost_usd,
-          cost_basis=resp.cost_basis, reason=out.summary, event="model_call")
+          cost_basis=resp.cost_basis, reason=out.summary, event="model_call", execution_result={"latency_ms": latency_ms})
         results = []
         if len(out.actions) > MAX_ACTIONS:       # never silent: the caller can see that proposals were dropped
             T(event="actions_truncated", error=f"{len(out.actions)} actions proposed, only {MAX_ACTIONS} executed", execution_result={"dropped": len(out.actions) - MAX_ACTIONS})

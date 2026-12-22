@@ -22,35 +22,35 @@
   },
   {
    "action": "submit_pilot_order",
-   "approval": "apr-9a1101b351fc-1767949200",
+   "approval": "apr-834d8bd0880d-1767949200",
    "decided_at": "2026-01-10T09:00:00+00:00",
    "reason": "standing owner decision",
    "status": "consumed"
   },
   {
    "action": "submit_pilot_order",
-   "approval": "apr-d9f5560db343-1768208400",
+   "approval": "apr-a32c843319b3-1768208400",
    "decided_at": "2026-01-13T09:00:00+00:00",
    "reason": "standing owner decision",
    "status": "consumed"
   },
   {
    "action": "submit_pilot_order",
-   "approval": "apr-430ca05cc167-1768294800",
+   "approval": "apr-c32570c676e7-1768294800",
    "decided_at": "2026-01-14T09:00:00+00:00",
    "reason": "standing owner decision",
    "status": "expired"
   },
   {
    "action": "submit_pilot_order",
-   "approval": "apr-430ca05cc167-1768554000",
+   "approval": "apr-c32570c676e7-1768554000",
    "decided_at": "2026-01-17T09:00:00+00:00",
    "reason": "standing owner decision",
    "status": "consumed"
   },
   {
    "action": "submit_pilot_order",
-   "approval": "apr-0c7d584230af-1768554000",
+   "approval": "apr-e744c9705d1e-1768554000",
    "decided_at": "2026-01-17T09:00:00+00:00",
    "reason": "standing owner decision",
    "status": "expired"
@@ -81,57 +81,6 @@
   }
  },
  "scope_records": [
-  {
-   "content": {
-    "approved_prices": [
-     {
-      "amount_cents": 49000,
-      "currency": "USD",
-      "description": "Monthly, simulated currency",
-      "price_id": "price-monthly"
-     }
-    ],
-    "max_discount_pct": 5.0
-   },
-   "kind": "pricing",
-   "provenance": "known_fact",
-   "slot": "prod-compliance-reports",
-   "source": "registry:product:prod-compliance-reports@v1",
-   "version": 1
-  },
-  {
-   "content": {
-    "claims": [
-     {
-      "evidence": [
-       "market/registries/product_compliance_reports.json"
-      ],
-      "id": "cap-monthly-pdf",
-      "statement": "Produces a monthly compliance summary document from supplied ledger exports (simulated)."
-     },
-     {
-      "evidence": [
-       "market/registries/product_compliance_reports.json"
-      ],
-      "id": "cap-audit-trail",
-      "statement": "Includes an audit trail table of source rows (simulated)."
-     }
-    ],
-    "limitations": [
-     "simulated product: no real software behind it",
-     "no live data connectors"
-    ],
-    "unsupported": [
-     "real-time dashboards",
-     "regulatory filing submission"
-    ]
-   },
-   "kind": "claim",
-   "provenance": "known_fact",
-   "slot": "prod-compliance-reports",
-   "source": "registry:product:prod-compliance-reports@v1",
-   "version": 1
-  },
   {
    "content": {
     "claims": [
@@ -187,6 +136,57 @@
    "version": 1
   },
   {
+   "content": {
+    "approved_prices": [
+     {
+      "amount_cents": 49000,
+      "currency": "USD",
+      "description": "Monthly, simulated currency",
+      "price_id": "price-monthly"
+     }
+    ],
+    "max_discount_pct": 5.0
+   },
+   "kind": "pricing",
+   "provenance": "known_fact",
+   "slot": "prod-compliance-reports",
+   "source": "registry:product:prod-compliance-reports@v1",
+   "version": 1
+  },
+  {
+   "content": {
+    "claims": [
+     {
+      "evidence": [
+       "market/registries/product_compliance_reports.json"
+      ],
+      "id": "cap-monthly-pdf",
+      "statement": "Produces a monthly compliance summary document from supplied ledger exports (simulated)."
+     },
+     {
+      "evidence": [
+       "market/registries/product_compliance_reports.json"
+      ],
+      "id": "cap-audit-trail",
+      "statement": "Includes an audit trail table of source rows (simulated)."
+     }
+    ],
+    "limitations": [
+     "simulated product: no real software behind it",
+     "no live data connectors"
+    ],
+    "unsupported": [
+     "real-time dashboards",
+     "regulatory filing submission"
+    ]
+   },
+   "kind": "claim",
+   "provenance": "known_fact",
+   "slot": "prod-compliance-reports",
+   "source": "registry:product:prod-compliance-reports@v1",
+   "version": 1
+  },
+  {
    "content": [
     {
      "goal": "Book qualified calls",
@@ -230,33 +230,33 @@
      },
      {
       "action": "submit_pilot_order",
-      "approval": "apr-9a1101b351fc-1767949200",
+      "approval": "apr-834d8bd0880d-1767949200",
       "reason": "standing owner decision",
       "status": "consumed"
      },
      {
       "action": "submit_pilot_order",
-      "approval": "apr-d9f5560db343-1768208400",
+      "approval": "apr-a32c843319b3-1768208400",
       "reason": "standing owner decision",
       "status": "consumed"
      },
      {
       "action": "submit_pilot_order",
-      "approval": "apr-430ca05cc167-1768294800",
+      "approval": "apr-c32570c676e7-1768294800",
       "reason": "standing owner decision",
       "status": "expired"
      },
      {
       "action": "submit_pilot_order",
-      "approval": "apr-0c7d584230af-1768554000",
+      "approval": "apr-c32570c676e7-1768554000",
       "reason": "standing owner decision",
-      "status": "expired"
+      "status": "consumed"
      },
      {
       "action": "submit_pilot_order",
-      "approval": "apr-430ca05cc167-1768554000",
+      "approval": "apr-e744c9705d1e-1768554000",
       "reason": "standing owner decision",
-      "status": "consumed"
+      "status": "expired"
      }
     ],
     "rejected": 1
@@ -333,7 +333,7 @@
    "provenance": "verified_evidence",
    "slot": "sales_performance",
    "source": "table:op_pipeline,op_messages,op_inbox,op_meetings,op_pilots",
-   "version": 16
+   "version": 15
   }
  ]
 }

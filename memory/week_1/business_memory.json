@@ -22,7 +22,7 @@
   },
   {
    "action": "submit_pilot_order",
-   "approval": "apr-9a1101b351fc-1767949200",
+   "approval": "apr-834d8bd0880d-1767949200",
    "decided_at": "2026-01-10T09:00:00+00:00",
    "reason": "standing owner decision",
    "status": "consumed"
@@ -55,43 +55,56 @@
  "scope_records": [
   {
    "content": {
-    "approval_permissions": {
-     "change_price": true,
-     "commit_commercial_terms": true,
-     "offer_discount": true,
-     "quote_price": true,
-     "send_message": true,
-     "send_new_template": true,
-     "submit_pilot_order": true
-    },
-    "approved_templates": [
-     "tpl-intro-v1",
-     "tpl-followup-v1",
-     "tpl-reply-v1",
-     "tpl-pilot-status-v1"
+    "claims": [
+     {
+      "evidence": [
+       "src/harness/api/main.py",
+       "tests/test_mcp_front_door.py",
+       "tests/test_front_door.py"
+      ],
+      "id": "cap-factory-v1",
+      "statement": "Accepts orders through Factory Contract v1 tools describe, submit_order, order_status and deliver over MCP, signed with Standard Webhooks."
+     },
+     {
+      "evidence": [
+       "src/harness/core/idempotency.py",
+       "tests/test_reliability.py"
+      ],
+      "id": "cap-idempotent-orders",
+      "statement": "submit_order and deliver are idempotent: a repeated request is not executed twice."
+     },
+     {
+      "evidence": [
+       "src/harness/verification/mutation.py",
+       "tests/test_examiner.py"
+      ],
+      "id": "cap-examiner-gate",
+      "statement": "Generated products pass an independent examiner and a mutation gate before release (local default-mold mutation 23/25; live 7/25 historical)."
+     },
+     {
+      "evidence": [
+       "src/harness/delivery/process_deployer.py",
+       "tests/test_deployer.py"
+      ],
+      "id": "cap-blue-green",
+      "statement": "Releases deploy blue-green with rollback on a local process deployer."
+     }
     ],
-    "budget": {
-     "daily_model_usd": 5.0,
-     "max_model_calls_per_run": 40,
-     "max_pilot_orders": 3,
-     "per_run_model_usd": 1.0
-    },
-    "contact_limits": {
-     "max_messages_per_prospect_per_week": 2,
-     "max_total_messages_per_day": 20,
-     "min_hours_between_messages": 72.0
-    },
-    "rules": [
-     "Never contact an opted-out prospect",
-     "Quote only registry prices",
-     "No discounts without owner approval",
-     "Pilot orders need customer acceptance and owner approval"
+    "limitations": [
+     "generated mode has never served a real client order",
+     "not a per-product container; the sandbox is not an OS jail",
+     "official factory-contract-check not re-run after local hardening"
+    ],
+    "unsupported": [
+     "non-Python products",
+     "24/7 production hosting SLA",
+     "PostgreSQL-backed generated products"
     ]
    },
-   "kind": "rule",
+   "kind": "claim",
    "provenance": "known_fact",
-   "slot": "business_rules",
-   "source": "registry:owner:owner-1@v1",
+   "slot": "prod-delivery-harness",
+   "source": "registry:product:prod-delivery-harness@v1",
    "version": 1
   },
   {
@@ -164,60 +177,6 @@
    "version": 1
   },
   {
-   "content": {
-    "claims": [
-     {
-      "evidence": [
-       "src/harness/api/main.py",
-       "tests/test_mcp_front_door.py",
-       "tests/test_front_door.py"
-      ],
-      "id": "cap-factory-v1",
-      "statement": "Accepts orders through Factory Contract v1 tools describe, submit_order, order_status and deliver over MCP, signed with Standard Webhooks."
-     },
-     {
-      "evidence": [
-       "src/harness/core/idempotency.py",
-       "tests/test_reliability.py"
-      ],
-      "id": "cap-idempotent-orders",
-      "statement": "submit_order and deliver are idempotent: a repeated request is not executed twice."
-     },
-     {
-      "evidence": [
-       "src/harness/verification/mutation.py",
-       "tests/test_examiner.py"
-      ],
-      "id": "cap-examiner-gate",
-      "statement": "Generated products pass an independent examiner and a mutation gate before release (local default-mold mutation 23/25; live 7/25 historical)."
-     },
-     {
-      "evidence": [
-       "src/harness/delivery/process_deployer.py",
-       "tests/test_deployer.py"
-      ],
-      "id": "cap-blue-green",
-      "statement": "Releases deploy blue-green with rollback on a local process deployer."
-     }
-    ],
-    "limitations": [
-     "generated mode has never served a real client order",
-     "not a per-product container; the sandbox is not an OS jail",
-     "official factory-contract-check not re-run after local hardening"
-    ],
-    "unsupported": [
-     "non-Python products",
-     "24/7 production hosting SLA",
-     "PostgreSQL-backed generated products"
-    ]
-   },
-   "kind": "claim",
-   "provenance": "known_fact",
-   "slot": "prod-delivery-harness",
-   "source": "registry:product:prod-delivery-harness@v1",
-   "version": 1
-  },
-  {
    "content": [
     {
      "goal": "Book qualified calls",
@@ -233,6 +192,47 @@
   },
   {
    "content": {
+    "approval_permissions": {
+     "change_price": true,
+     "commit_commercial_terms": true,
+     "offer_discount": true,
+     "quote_price": true,
+     "send_message": true,
+     "send_new_template": true,
+     "submit_pilot_order": true
+    },
+    "approved_templates": [
+     "tpl-intro-v1",
+     "tpl-followup-v1",
+     "tpl-reply-v1",
+     "tpl-pilot-status-v1"
+    ],
+    "budget": {
+     "daily_model_usd": 5.0,
+     "max_model_calls_per_run": 40,
+     "max_pilot_orders": 3,
+     "per_run_model_usd": 1.0
+    },
+    "contact_limits": {
+     "max_messages_per_prospect_per_week": 2,
+     "max_total_messages_per_day": 20,
+     "min_hours_between_messages": 72.0
+    },
+    "rules": [
+     "Never contact an opted-out prospect",
+     "Quote only registry prices",
+     "No discounts without owner approval",
+     "Pilot orders need customer acceptance and owner approval"
+    ]
+   },
+   "kind": "rule",
+   "provenance": "known_fact",
+   "slot": "business_rules",
+   "source": "registry:owner:owner-1@v1",
+   "version": 1
+  },
+  {
+   "content": {
     "approved": 1,
     "decisions": [
      {
@@ -243,7 +243,7 @@
      },
      {
       "action": "submit_pilot_order",
-      "approval": "apr-9a1101b351fc-1767949200",
+      "approval": "apr-834d8bd0880d-1767949200",
       "reason": "standing owner decision",
       "status": "consumed"
      }
