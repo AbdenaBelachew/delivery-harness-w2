@@ -68,3 +68,25 @@ def test_autonomy_is_one_page_and_no_secrets_in_env_example():
     for line in read(".env.example").splitlines():
         m = re.match(r"(\w*(TOKEN|KEY|PASSWORD|SECRET)\w*)=(.+)", line)
         assert not m, f"secret-looking value committed: {line}"
+
+
+def test_markdown_relative_links_resolve():
+    """Documents moved into docs/week2 and docs/week3: no relative link may point at a file that is not there."""
+    files = list(ROOT.glob("*.md")) + list((ROOT / "docs").rglob("*.md")) + [p for p in ROOT.glob("*/README.md") if p.parent.name not in (".venv", "workdir", "docker-backups")]
+    bad = []
+    for f in files:
+        txt = re.sub(r"```.*?```", "", f.read_text(encoding="utf-8", errors="replace"), flags=re.S)
+        for m in re.finditer(r"\]\(([^)\s]+)\)", txt):
+            t = m.group(1)
+            if t.startswith(("http", "#", "mailto:")):
+                continue
+            t = t.split("#")[0]
+            if t and not (f.parent / t).resolve().exists():
+                bad.append(f"{f.relative_to(ROOT)} -> {t}")
+    assert not bad, bad
+
+
+def test_docs_are_split_by_project():
+    assert (ROOT / "docs" / "README.md").exists()
+    assert {p.name for p in (ROOT / "docs").glob("*.md")} == {"README.md", "CONTEXT.md"}          # everything else lives under week2/ or week3/
+    assert (ROOT / "docs" / "week3" / "BACKUP_RESTORE.md").exists() and (ROOT / "docs" / "week2" / "IMPLEMENTATION_STATUS.md").exists()

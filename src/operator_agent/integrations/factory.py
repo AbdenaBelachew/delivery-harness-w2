@@ -1,5 +1,5 @@
 """Adapter around the REAL Week 2 Factory Contract v1 front door (src/harness/api/main.py): REST /submit_order and /order_status, Standard Webhooks signed.
-Field names are exactly the ones the front door validates (see docs/WEEK3_REPOSITORY_AUDIT.md section 2). The operator never touches Week 2 tables.
+Field names are exactly the ones the front door validates (see docs/week3/WEEK3_REPOSITORY_AUDIT.md section 2). The operator never touches Week 2 tables.
 `client` is anything with .post(path, content=bytes, headers=dict) -> response with .status_code/.json(): a fastapi TestClient (in-process, used by tests and
 the simulation) or an httpx.Client(base_url=...) for a deployed harness. Against a DEPLOYED harness this is UNVERIFIED: it was only exercised in-process."""
 import itertools

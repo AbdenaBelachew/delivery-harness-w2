@@ -3,7 +3,7 @@
 SQLite (local, tests):   python scripts/operator_backup.py backup  --db operator.db --out backup.db
                          python scripts/operator_backup.py restore --src backup.db --db operator.db      (refuses to overwrite an existing file)
 Any backend:             python scripts/operator_backup.py verify  --db operator.db | --pg-dsn "<libpq conninfo or URL>" [--schema operator]
-PostgreSQL dumps use pg_dump / pg_restore (see docs/BACKUP_RESTORE.md); this script does not wrap them."""
+PostgreSQL dumps use pg_dump / pg_restore (see docs/week3/BACKUP_RESTORE.md); this script does not wrap them."""
 import argparse
 import json
 import sqlite3

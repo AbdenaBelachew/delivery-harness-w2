@@ -9,7 +9,7 @@ Audit date: 2026-12-21. Method: read the repository, run the suite. Nothing here
 - Transport: relay worker (`world/relay.py`, polls Sim Hours inbox) or direct HTTPS.
 - Storage: ONE SQLite file (`core/db.py`, WAL, `isolation_level=None`, process-wide RLock). Schema = `migrations/001..008_*.sql`, applied by `executescript` on every start (idempotent `IF NOT EXISTS`, no version table).
 - Durable tables: orders, molds, stage_ledger, deliveries, releases, audit_events, idem, approvals, approval_events, jobs, relay inbox, stage events, mutations, evidence.
-- Existing ledger: `stage_ledger` (tokens, cost_usd, cost_basis, outcome, order_id) plus JSONL under `ledger/`; `docs/RESULTS.md` is generated from it.
+- Existing ledger: `stage_ledger` (tokens, cost_usd, cost_basis, outcome, order_id) plus JSONL under `ledger/`; `docs/week2/RESULTS.md` is generated from it.
 - Existing "approvals": `core/approvals.py` is a refund-desk approval handshake keyed to Sim Hours `approval.decided` webhooks. It is NOT an owner approval queue.
 - Existing "conversations": `conversations/*.json` are captured Sim Hours transcripts (evidence), not a conversation-management subsystem.
 
@@ -26,7 +26,7 @@ Auth: Standard Webhooks signature (`core/auth.py`: `webhook-id`, `webhook-timest
 Idempotency: `submit_order` is keyed on `order_id`. Same `run_id` -> duplicate (no new job). A different `run_id` for an existing `order_id` RESTARTS the order (state reset to queued, discovery log deleted). `deliver` is keyed `deliver:{product_id}:{request_id}` through `IdempotencyStore.run_once` (a row stuck in `started` is never re-run; it raises "reconcile before retry").
 
 ## 3. Verified functionality (tested here, 2026-12-21)
-See section 5 for the suite result. Evidence-level labels (VERIFIED live / TESTED LOCALLY / ASSUMED) are those of `docs/IMPLEMENTATION_STATUS.md`; I have not re-verified live items and the official `factory-contract-check` has not been re-run since the local hardening.
+See section 5 for the suite result. Evidence-level labels (VERIFIED live / TESTED LOCALLY / ASSUMED) are those of `docs/week2/IMPLEMENTATION_STATUS.md`; I have not re-verified live items and the official `factory-contract-check` has not been re-run since the local hardening.
 
 ## 4. Reusable components (use, do not rewrite)
 - `core/idempotency.py` `IdempotencyStore.run_once`: exactly-once-or-raise pattern for the operation-intent flow.
@@ -37,8 +37,8 @@ See section 5 for the suite result. Evidence-level labels (VERIFIED live / TESTE
 - `core/jobs.py`, `core/inbox.py`: durable job and inbox patterns.
 
 ## 5. Tests and results
-- Suite: 60+ files under `tests/`. Documented in `docs/IMPLEMENTATION_STATUS.md` as 605 passed, 7 skipped (POSIX-only) on 2026-12-20.
-- Baseline for Week 3 (this session): **673 passed, 7 skipped, 0 failed** in 530s, see `docs/WEEK3_BASELINE.md`. The 605 in IMPLEMENTATION_STATUS.md is stale.
+- Suite: 60+ files under `tests/`. Documented in `docs/week2/IMPLEMENTATION_STATUS.md` as 605 passed, 7 skipped (POSIX-only) on 2026-12-20.
+- Baseline for Week 3 (this session): **673 passed, 7 skipped, 0 failed** in 530s, see `docs/week3/WEEK3_BASELINE.md`. The 605 in IMPLEMENTATION_STATUS.md is stale.
 - Environment note: plain `pytest` crashes at exit on this host with `PermissionError` cleaning `%TEMP%\pytest-of-abdio\pytest-current`. Run with `--basetemp=<own dir> -p no:cacheprovider`.
 
 ## 6. Technical limitations that affect Week 3
@@ -48,7 +48,7 @@ See section 5 for the suite result. Evidence-level labels (VERIFIED live / TESTE
 4. `submit_order` has a **restart-on-new-run_id** behavior. The Operator must hold ONE `run_id` per pilot for its whole life, or a retry with a new run_id resets a live order.
 5. `submit_order` requires `world{mcp_url, factory_token, app_token, expires_at}`: tokens issued by Sim Hours. The Operator has no source for them. For the simulation they must come from an isolated test adapter (labelled, not live). Live Factory submission is therefore UNVERIFIED unless Sim Hours credentials are supplied.
 6. `generated` mode has never served a real order (IMPLEMENTATION_STATUS). A pilot order through the real Pipeline needs a model key and git remote; local runs use the built-in `refund_desk` mode.
-7. Product capability evidence for the Delivery Harness is limited to what `docs/CLAIMS.md` and the tests support; several rows there are "not re-run".
+7. Product capability evidence for the Delivery Harness is limited to what `docs/week2/CLAIMS.md` and the tests support; several rows there are "not re-run".
 8. Migrations have no version table and run on every connection.
 
 ## 7. Integration requirements for Week 3
@@ -63,7 +63,7 @@ See section 5 for the suite result. Evidence-level labels (VERIFIED live / TESTE
 - `requirements.txt`: add pydantic (already imported indirectly), plus the DB driver and orchestration choice below.
 - `core/db.py`: optional schema-version tracking (additive).
 - `.env.example`, `Dockerfile`, CI: add Operator settings, Postgres service.
-- `docs/CLAIMS.md`: add Week 3 claims (new root CLAIMS.md is requested by the brief; I will link the two).
+- `docs/week2/CLAIMS.md`: add Week 3 claims (new root CLAIMS.md is requested by the brief; I will link the two).
 
 ## 10. Open decisions (Week 3 blockers I will not silently resolve)
 1. **PostgreSQL vs SQLite.** Brief: PostgreSQL. Reality: nothing installed. Proposal: a storage interface with a PostgreSQL implementation run via Docker Compose (psycopg 3) AND SQLite for the fast local test double, both exercised by the same persistence tests; results reported separately. Needs Docker Desktop running.

@@ -1,5 +1,22 @@
 # Verified Delivery Harness (TRP2 Week 2)
-Python harness for Sim Hours Factory contract v1. What is verified against Sim Hours, and what is only locally tested, is in `docs/IMPLEMENTATION_STATUS.md`.
+Python harness for Sim Hours Factory contract v1. What is verified against Sim Hours, and what is only locally tested, is in `docs/week2/IMPLEMENTATION_STATUS.md`.
+
+## Repository map
+| Path | What it is | Week |
+|---|---|---|
+| `src/harness/`, `migrations/`, `molds/`, `Dockerfile` | the Delivery Harness: Factory Contract v1 front door, build and verification pipeline | 2 |
+| `tests/` (all except `tests/opagent/`) | Week 2 test suite | 2 |
+| `conversations/`, `deliveries/`, `ledger/`, `workdir_run6/`, `molds/` | Week 2 run evidence and data read by Week 2 code or scripts, so they stay where they are | 2 |
+| `checks_boundary/`, `deploy-procedures/` | Week 2 notes and deployment scripts | 2 |
+| `src/operator_agent/` | the Operator Agent: agents, policy engine, memory, scheduler, service | 3 |
+| `tests/opagent/` | Week 3 test suite | 3 |
+| `market/` | simulated market (generator, fixtures, owner script) and the registries (owner, products, agents, context recipes) | 3 |
+| `evals/`, `simhours/` | evaluation framework outputs and runner; the local Sim Hours world (not submitted) | 3 |
+| `memory/`, `traces/` | outputs of the four-week simulation: weekly snapshots (`memory/week_N`, hash manifests) and execution traces. Generated, not agent memory at runtime | 3 |
+| `scripts/` | run, report, backup and verification scripts | 3 (plus a few Week 2) |
+| `OFFER.md RULES.md ARCHITECTURE.md CONTEXT.md AUTONOMY.md FAILURES.md RESULTS.md CLAIMS.md` | the required Week 3 documents | 3 |
+| `Dockerfile.operator`, `docker-compose.yml`, `.env.example` | operator container, operator + PostgreSQL stack, configuration template | 3 |
+| `docs/week2/`, `docs/week3/` | supporting documents per project; start at [docs/README.md](docs/README.md) | 2 / 3 |
 
 ## Start
 ```powershell
@@ -30,7 +47,7 @@ src/harness/
   product/       RefundDesk product: refund_desk, policy, services, builtin
   world/         MCP world client (client.py) and relay worker (relay.py)
 migrations/      SQL migrations      tests/   pytest suite
-docs/            design, audit, plan and status documents
+docs/week2/      Week 2 design, audit, plan and status documents (docs/week3/ for Week 3; index in docs/README.md)
 ```
 
 ---
@@ -47,8 +64,8 @@ A persistent multi-agent **Operator** that finds simulated prospects, talks to t
 | [CONTEXT.md](CONTEXT.md) | what each agent sees, writes, excludes |
 | [AUTONOMY.md](AUTONOMY.md) | ACT / notify / approve / never, backed by traces |
 | [FAILURES.md](FAILURES.md), [RESULTS.md](RESULTS.md), [CLAIMS.md](CLAIMS.md) | scenarios and fixes, measured results, claims and limits |
-| [docs/BACKUP_RESTORE.md](docs/BACKUP_RESTORE.md) | database backup, restore and verification |
-| [docs/WEEK3_BASELINE.md](docs/WEEK3_BASELINE.md), [docs/WEEK3_PROGRESS.md](docs/WEEK3_PROGRESS.md), [docs/DEMO.md](docs/DEMO.md) | baseline, evidence log, demo script |
+| [docs/week3/BACKUP_RESTORE.md](docs/week3/BACKUP_RESTORE.md) | database backup, restore and verification |
+| [docs/week3/WEEK3_BASELINE.md](docs/week3/WEEK3_BASELINE.md), [docs/week3/WEEK3_PROGRESS.md](docs/week3/WEEK3_PROGRESS.md), [docs/week3/DEMO.md](docs/week3/DEMO.md) | baseline, evidence log, demo script |
 
 ## Prerequisites and install
 Python 3.12+ (developed on 3.14), `pip install -r requirements.txt`. Docker optional. PostgreSQL optional (SQLite is the default).
@@ -60,7 +77,7 @@ export PYTHONPATH=src
 Copy `.env.example` to `.env` (never commit it). Operator variables: `OPERATOR_DB` (SQLite path or `postgresql://` DSN), `OPERATOR_ADMIN_TOKEN` (empty disables the admin API), `OPERATOR_MODE=simulation`, `OPERATOR_LOG_LEVEL`. No variable has a secret default.
 
 ## Database setup
-PostgreSQL 17 is the primary database (docker compose); SQLite is for local development and the automated tests. Migrations in `src/operator_agent/migrations/` apply automatically at startup on both, one transaction each, serialised by an advisory lock so several replicas can start together. For PostgreSQL set `OPERATOR_PG_HOST`, `OPERATOR_PG_USER`, `OPERATOR_PG_PASSWORD`, `OPERATOR_PG_DBNAME` (any password characters work), or a `postgresql://` URL in `OPERATOR_DB`; the service uses schema `OPERATOR_PG_SCHEMA`. The connection is re-established after a drop (reads retry; a write that hit a dead connection raises and is reconciled, never blindly repeated). Backup, restore and **migration rollback** (migration 005 is not compatible with the previous app version): [docs/BACKUP_RESTORE.md](docs/BACKUP_RESTORE.md). Snapshot integrity: `python scripts/verify_manifest.py`.
+PostgreSQL 17 is the primary database (docker compose); SQLite is for local development and the automated tests. Migrations in `src/operator_agent/migrations/` apply automatically at startup on both, one transaction each, serialised by an advisory lock so several replicas can start together. For PostgreSQL set `OPERATOR_PG_HOST`, `OPERATOR_PG_USER`, `OPERATOR_PG_PASSWORD`, `OPERATOR_PG_DBNAME` (any password characters work), or a `postgresql://` URL in `OPERATOR_DB`; the service uses schema `OPERATOR_PG_SCHEMA`. The connection is re-established after a drop (reads retry; a write that hit a dead connection raises and is reconciled, never blindly repeated). Backup, restore and **migration rollback** (migration 005 is not compatible with the previous app version): [docs/week3/BACKUP_RESTORE.md](docs/week3/BACKUP_RESTORE.md). Snapshot integrity: `python scripts/verify_manifest.py`.
 
 ## Start the service
 ```bash

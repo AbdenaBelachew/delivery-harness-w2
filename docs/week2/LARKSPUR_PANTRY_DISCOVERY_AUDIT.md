@@ -244,5 +244,5 @@ These tests use fake personas. They prove mechanisms (reach every persona, bound
 - Approval channels come only from the discovered rule sentence; a gate whose channel is unknown defers (`approval_channel_unknown`). Office prefix and amount threshold are no longer defaulted. The approval amount is the real order-line price; a non-money change sends 0 only if the schema declares `minimum <= 0`; the approval text assumes no currency.
 - Every live tool call goes through one validating call site; discovery's `policy_*` and `kitchen_get_cutoffs` reads are checked against `tools/list` too.
 - `Dockerfile` defaults `SIMHOURS_WORKDIR=/data/workdir` and sets `HARNESS_EXPECT_WORKDIR`; `compose.check_workdir` refuses to start on any other directory.
-- Checklist: `docs/LARKSPUR_DEPLOY_AND_VALIDATION_CHECKLIST.md`.
+- Checklist: `docs/week2/LARKSPUR_DEPLOY_AND_VALIDATION_CHECKLIST.md`.
 - Suite: 542 passed, 7 skipped, 0 failed, 0 xfailed.

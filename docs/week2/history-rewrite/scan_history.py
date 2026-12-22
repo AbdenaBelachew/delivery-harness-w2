@@ -17,7 +17,8 @@ PATTERNS = {
     "bearer-token": rb"(?i)bearer\s+[A-Za-z0-9_\-\.]{24,}",
 }
 # files known to contain only FAKE fixture strings (redaction / token-separation tests; the public Standard Webhooks test vector)
-ALLOW = {"tests/test_webhook_security.py", "tests/test_gateway_budget.py", "tests/test_world_contract.py", "docs/SIMHOURS_INTEGRATION.md", "docs/SECURITY.md"}
+ALLOW = {"tests/test_webhook_security.py", "tests/test_gateway_budget.py", "tests/test_world_contract.py", "docs/week2/SIMHOURS_INTEGRATION.md", "docs/week2/SECURITY.md",
+         "docs/SIMHOURS_INTEGRATION.md", "docs/SECURITY.md"}      # old locations (before the docs/week2 move) stay allow-listed: the scan reads every revision
 # Exact field-name wording. PLAN.md is not allow-listed; any other inbound_secret value still counts.
 DOC_FIELD_NAME_PAIRS = {
     b"inbound_secret`,`webhook_secret",

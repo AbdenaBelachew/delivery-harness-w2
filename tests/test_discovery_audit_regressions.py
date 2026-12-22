@@ -1,4 +1,4 @@
-"""Regression tests for the defects in LARKSPUR_PANTRY_DISCOVERY_AUDIT.md.
+"""Regression tests for the defects in docs/week2/LARKSPUR_PANTRY_DISCOVERY_AUDIT.md.
 
 These tests were strict xfails that documented CONFIRMED defects (audit sections 3 and 5); the fixes landed, so the markers are
 gone and they now guard against regression. Fake personas below deflect like the observed live ones; the

@@ -1,6 +1,6 @@
 # ARCHITECTURE (Week 3 Operator Agent)
 
-The Operator sits on top of the unchanged Week 2 Delivery Harness (`src/harness/`). It sells the harness (and any other registered product) to simulated prospects and hands accepted pilots to the Factory through Factory Contract v1. Code: `src/operator_agent/`. Week 2 background: `docs/ARCHITECTURE.md`.
+The Operator sits on top of the unchanged Week 2 Delivery Harness (`src/harness/`). It sells the harness (and any other registered product) to simulated prospects and hands accepted pilots to the Factory through Factory Contract v1. Code: `src/operator_agent/`. Week 2 background: `docs/week2/ARCHITECTURE.md`.
 
 ## Agent roles
 Six agents, one code path (`agents/executor.py`); they differ only by registry entry (tools, tiers, memory scopes, context recipe, triggers).

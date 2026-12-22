@@ -397,7 +397,7 @@ def test_sqlite_backup_restore_round_trip_and_verify(tmp_path):
 
 
 def test_backup_restore_document_exists_and_names_the_verified_commands():
-    t = (ROOT / "docs" / "BACKUP_RESTORE.md").read_text()
+    t = (ROOT / "docs" / "week3" / "BACKUP_RESTORE.md").read_text()
     for needle in ("pg_dump", "pg_restore", "operator_backup.py", "verify"):
         assert needle in t
 
@@ -557,7 +557,7 @@ def test_migration_lock_wait_is_bounded_and_recovers_when_released(pg_schema):
 
 # ---------------- migration rollback procedure (documented SQL is executed) ----------------
 def _documented_rollback_sql():
-    t = (ROOT / "docs" / "BACKUP_RESTORE.md").read_text(encoding="utf-8")
+    t = (ROOT / "docs" / "week3" / "BACKUP_RESTORE.md").read_text(encoding="utf-8")
     block = t.split("```sql", 1)[1].split("```", 1)[0]
     stmts = [x.strip().rstrip(";") for x in block.split(";") if x.strip()]
     assert len(stmts) == 2 and stmts[0].startswith("DROP INDEX") and stmts[1].startswith("DELETE FROM op_schema_version")
@@ -597,7 +597,7 @@ def test_rollback_roll_forward_with_duplicates_created_by_old_code(db_factory):
 
 
 def test_compose_password_escaping_is_documented():
-    for f in ("docker-compose.yml", ".env.example", "docs/BACKUP_RESTORE.md"):
+    for f in ("docker-compose.yml", ".env.example", "docs/week3/BACKUP_RESTORE.md"):
         assert "$$" in (ROOT / f).read_text(encoding="utf-8"), f
 
 
