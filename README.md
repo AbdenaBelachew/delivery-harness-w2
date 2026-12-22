@@ -80,6 +80,12 @@ Copy `.env.example` to `.env` (never commit it). Operator variables: `OPERATOR_D
 PostgreSQL 17 is the primary database (docker compose); SQLite is for local development and the automated tests. Migrations in `src/operator_agent/migrations/` apply automatically at startup on both, one transaction each, serialised by an advisory lock so several replicas can start together. For PostgreSQL set `OPERATOR_PG_HOST`, `OPERATOR_PG_USER`, `OPERATOR_PG_PASSWORD`, `OPERATOR_PG_DBNAME` (any password characters work), or a `postgresql://` URL in `OPERATOR_DB`; the service uses schema `OPERATOR_PG_SCHEMA`. The connection is re-established after a drop (reads retry; a write that hit a dead connection raises and is reconciled, never blindly repeated). Backup, restore and **migration rollback** (migration 005 is not compatible with the previous app version): [docs/week3/BACKUP_RESTORE.md](docs/week3/BACKUP_RESTORE.md). Snapshot integrity: `python scripts/verify_manifest.py`.
 
 ## Start the service
+**One command** (reads the `OPERATOR_*` settings from `.env`, ignores the Week 2 keys, never prints secrets):
+```bash
+python scripts/run_operator.py            # http://127.0.0.1:8090  (health /healthz, readiness /readyz)
+python scripts/run_operator.py --check    # connect, migrate, verify and exit, without starting the server
+```
+Options: `--env-file PATH`, `--host`, `--port` (or `OPERATOR_HOST` / `OPERATOR_PORT`). Variables already set in your shell win over `.env`. With `OPERATOR_PG_HOST` set it uses PostgreSQL, otherwise the SQLite file. Equivalent: `PYTHONPATH=src python -m operator_agent`. Manual form:
 ```bash
 OPERATOR_ADMIN_TOKEN=$(python -c "import secrets;print(secrets.token_urlsafe(32))") \
   python -m uvicorn operator_agent.api.app:default_app --factory --port 8090
