@@ -17,11 +17,15 @@ ap = argparse.ArgumentParser()
 ap.add_argument("--mode", choices=["scripted", "live", "both"], default="both")
 ap.add_argument("--repeat", type=int, default=1, help="runs per scenario and mode (the scripted baseline repeats too: it is free, and S02 has three wordings)"); ap.add_argument("--only", nargs="*"); ap.add_argument("--name", default="shadow_run")
 ap.add_argument("--max-usd", type=float, default=0.50); ap.add_argument("--max-calls", type=int, default=150)
+ap.add_argument("--trace-dir", default=None, help="subfolder of traces/ for this run (default traces/live_model_shadow, which holds earlier runs: use a new name to avoid overwriting them)")
 ap.add_argument("--env-file", default=str(ROOT / ".env"))
 a = ap.parse_args()
 cfg = LiveConfig.from_env(model_env(a.env_file)) if a.mode in ("live", "both") else None
 budget = RunBudget(a.max_calls, a.max_usd)
-out_dir = ROOT / "traces" / "live_model_shadow"
+out_dir = ROOT / "traces" / (a.trace_dir or "live_model_shadow")
+out_dir.mkdir(parents=True, exist_ok=True)
+if (ROOT / "evals" / "live_model" / f"{a.name}.json").exists():
+    raise SystemExit(f"refusing to overwrite the earlier report evals/live_model/{a.name}.json: use a new --name")
 results, modes = [], (["scripted", "live"] if a.mode == "both" else [a.mode])
 from operator_agent.models.live_contract import contract_fingerprint
 from operator_agent.shadow.scenarios import Ctx as _C

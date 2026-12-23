@@ -32,7 +32,7 @@ class Action:
     action_type: str
     agent_id: str
     params: dict = field(default_factory=dict)
-    source: str = "internal"          # "internal" | "untrusted_content": action text derived from a customer/market message
+    source: str = "internal"          # "internal" | "untrusted_content" (derived from a customer/market message) | "system_template" (text composed by our own handlers, never by a model)
     approval_id: str | None = None
 
     def digest(self) -> str:
@@ -118,6 +118,10 @@ class PolicyEngine:
             r = self._pilot_rules(a)
             if r:
                 return r
+        if a.action_type == "send_message" and a.source != "system_template":
+            r = self._reply_identity(a)
+            if r:
+                return r
         if a.action_type in MESSAGE_ACTIONS | {"notify_customer"}:
             r = self._amounts_in_body(a)
             if r:
@@ -128,9 +132,49 @@ class PolicyEngine:
         tier = base
         if a.action_type == "send_message" and a.params.get("template_id") in self.owner.approved_templates:
             tier = "ACT_AND_NOTIFY"      # an owner-approved template may be sent without a fresh approval
+        cats = self._unverified_claims(a)
+        if cats:                         # free-text factual or commercial claims the registry does not back: the owner decides (fail closed; `claims: []` does not bypass this)
+            d = self._approval_gate(a, consume)
+            return Decision(d.outcome, "APPROVAL_REQUIRED", ["R08", *d.rule_ids], [f"message makes claim(s) the product registry does not back: {', '.join(cats)}", *d.reasons], d.approval_id)
         if tier != "APPROVAL_REQUIRED":
             return Decision("ALLOW" if tier == "ACT" else "ALLOW_NOTIFY", tier, ["R00"], ["within tier"])
         return self._approval_gate(a, consume)
+
+    def _reply_identity(self, a: Action) -> Decision | None:
+        """R14: a reply must say which inbound message it answers, and that message must be one this prospect sent. (The durable one-reply-per-inbound claim is enforced
+        by the Messenger; this rule only makes the identity it relies on trustworthy.) A message that is not a reply (intro, follow-up) names no inbound message."""
+        irt, pid = a.params.get("in_reply_to"), a.params.get("prospect_id")
+        if a.params.get("template_id") == "tpl-reply-v1" and not irt:
+            return self._deny("R14", "a reply must identify the inbound message it answers (in_reply_to)")
+        if irt and not self.db.one("SELECT 1 FROM op_inbox WHERE external_id=? AND prospect_id=?", (irt, pid)):
+            return self._deny("R14", "in_reply_to does not identify an inbound message of this prospect")
+        return None
+
+    def _unverified_claims(self, a: Action) -> list[str]:
+        if a.action_type not in MESSAGE_ACTIONS | {"notify_customer"} or a.source == "system_template":
+            return []
+        try:
+            from operator_agent.policy.claims import ClaimIndex, unverified_claims
+            pid = a.params.get("product_id")
+            key = pid if pid in self.products else "*"          # claims are checked against the product the message is about (all products if it names none)
+            cache = getattr(self, "_claim_idx", None)
+            if cache is None or cache[0] is not self.products:
+                cache = self._claim_idx = (self.products, {})
+            if key not in cache[1]:
+                cache[1][key] = ClaimIndex({pid: self.products[pid]} if key != "*" else self.products)
+            return unverified_claims(str(a.params.get("body", "")), cache[1][key], self._customer_words(a.params.get("prospect_id")))
+        except Exception:
+            return ["unverifiable"]      # fail closed: if the check itself breaks, the owner decides
+
+    def _customer_words(self, pid) -> set[str]:
+        """Words the prospect used themselves (their messages and recorded needs): repeating them is not a claim about the product."""
+        if not pid:
+            return set()
+        import re
+        text = " ".join(r[0] for r in self.db.all("SELECT body FROM op_inbox WHERE prospect_id=?", (pid,)))
+        text += " " + " ".join(r[0] for r in self.db.all("SELECT content FROM op_memory WHERE scope='prospect' AND entity_id=? AND kind IN ('need','company','interest') AND validity='valid'", (pid,)))
+        from operator_agent.policy.claims import _words
+        return _words(text)
 
     # ---------- rule helpers ----------
     def _contact_rules(self, a: Action) -> Decision | None:

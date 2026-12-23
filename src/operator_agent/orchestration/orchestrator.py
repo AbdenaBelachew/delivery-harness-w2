@@ -1,8 +1,20 @@
 """Lead-driven orchestration. The Lead proposes delegate_task actions; tasks are rows in op_tasks (durable, deduplicated by dedupe_key); specialists run
 through the same Executor. Delegation depth is 1: only the Lead has the delegate_task tool, so specialists cannot spawn further work."""
 import json
+import uuid
 from operator_agent.agents.executor import Executor
 from operator_agent.db import OpDb, utcnow
+
+
+# Specialist tasks whose failure would lose a customer's message, request or prospect: the heartbeat recovers them (scheduler/events.py).
+RETRYABLE_TASKS = {("agent-conversation", "customer_reply"), ("agent-sales", "sales_review"), ("agent-research", "new_prospect")}
+NOT_DONE = ("DENY", "NO_HANDLER")
+
+
+def all_denied(res: dict) -> bool:
+    """True when the run proposed actions and EVERY one was denied (or had no handler): nothing was done. A mix (some allowed, held for approval or executed) is not."""
+    results = res.get("results") or []
+    return bool(results) and all(r.get("outcome") in NOT_DONE for r in results)
 
 
 class Orchestrator:
@@ -17,7 +29,8 @@ class Orchestrator:
         row = self.db.one("SELECT to_agent, kind, payload, status FROM op_tasks WHERE task_id=?", (task_id,))
         if not row or row[3] != "queued":
             return {"status": "skipped"}
-        if self.db.execute("UPDATE op_tasks SET status='running', updated_at=? WHERE task_id=? AND status='queued'", (utcnow(), task_id)).rowcount != 1:
+        lease = json.dumps({"lease": uuid.uuid4().hex})      # fencing token: only the worker that holds it may finish the task (a reclaimed slow worker may not overwrite the recovery)
+        if self.db.execute("UPDATE op_tasks SET status='running', result=?, updated_at=? WHERE task_id=? AND status='queued'", (lease, utcnow(), task_id)).rowcount != 1:
             return {"status": "skipped"}
         payload = json.loads(row[2])
         try:
@@ -25,7 +38,10 @@ class Orchestrator:
             st = "done" if res["status"] == "ok" else "failed"
         except Exception as e:  # recorded; never silently dropped
             res, st = {"status": "error", "error": f"{type(e).__name__}: {e}"}, "failed"
-        self.db.execute("UPDATE op_tasks SET status=?, result=?, updated_at=? WHERE task_id=?", (st, json.dumps(res, default=str), utcnow(), task_id))
+        if st == "done" and (row[0], row[1]) in RETRYABLE_TASKS and all_denied(res):
+            res, st = {**res, "status": "all_denied", "reason": "every proposed action was denied by policy: no customer work was done"}, "failed"
+        if self.db.execute("UPDATE op_tasks SET status=?, result=?, updated_at=? WHERE task_id=? AND status='running' AND result=?", (st, json.dumps(res, default=str), utcnow(), task_id, lease)).rowcount != 1:
+            self.db.audit("task_lease_lost", task_id, "the task was reclaimed while this worker was still running; its result was not recorded")
         return res
 
     def drain(self, limit: int = 50) -> list[dict]:

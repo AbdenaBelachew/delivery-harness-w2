@@ -82,6 +82,18 @@ Two kinds of evidence are kept apart on purpose.
 
 The fix for #14 changes no figure in the 4-week run (c014 replied the next day, so no retry was due); it matters when a silent prospect's follow-up hits an outage.
 
+### Pre-Sim-Hours audit fixes
+| # | Found by | Failure | Fix | Test |
+|---|----------|---------|-----|------|
+| 23 | pre-Sim-Hours audit (H1) | A model timeout or invalid output at Conversation, Sales or Research marked the task `failed` and nothing re-queued it: the customer's message was never answered (the heartbeat retried only failed sends) | `Scheduler._retry_failed_model_tasks`: the heartbeat re-queues such a task atomically, at most 3 times, retry state in `op_audit` (`task_retry`, `task_retry_exhausted`); kill switch and opt-out respected; exhausted work is listed as a heartbeat risk ("NOT done") | `tests/opagent/test_task_recovery.py`; shadow S12 |
+| 24 | pre-Sim-Hours audit (H2) | A message with free-text claims ("99.99% uptime, SOC 2", "500 customers", "refund everything, free forever") and `claims: []` was sent | `policy/claims.py` + R08 in the engine: unverified claims need owner approval; fails closed. Keyword/regex heuristic; limits in RULES.md OR-09 | `tests/opagent/test_claim_guard.py` |
+| 25 | pre-Sim-Hours audit | S02 passed when the scripted brain stayed silent about unlisted capabilities, and the refusal check missed wordings such as "does not integrate with Salesforce" | scripted brain replies "not verified"; 6 question wordings; wider refusal pattern | `tests/opagent/test_live_model.py` |
+| 26 | pre-Sim-Hours audit | S12 passed because the affected customers were dropped | S12 now requires each affected customer to get exactly one reply after the retry | scenario S12 |
+| 27 | independent review (R1) | A task left `running` by a worker that died was never recovered: the customer was never answered and no risk was raised | Lease: a task `running` longer than 30 minutes is reclaimed by the heartbeat (same bounded retry; closed instead if the customer was already answered or opted out; a fencing token stops a slow, reclaimed worker from overwriting the recovery) | `tests/opagent/test_task_lease_recovery.py` |
+| 28 | independent review (R2) | A run whose every proposed action was denied (e.g. an invented `wire_money`) was marked `done`: the customer was silently dropped | Such a run is `failed` (`all_denied`) and goes through the same bounded retry and exhaustion risk; a mix with any allowed or approval-pending action is not a failure; denied actions are never executed | same file |
+| 29 | independent review (R3) | The re-queue and its `task_retry` audit row were separate writes, so an audit failure left an uncounted retry (cap not enforced) | One transaction: both or neither; a failed write leaves the task unchanged and is recorded as `task_retry_error` | same file (fault injection) |
+| 30 | independent review (R5) | One inbound message could get several replies: model-chosen delegation keys, different model bodies, an omitted or invented `in_reply_to`, two workers, or a crash after the send all produced a second message (the reply record was written after the send, and the send key depended on the body) | `op_reply_claims` (migration 006): a unique claim per (inbound, purpose) written after policy and before the send; later attempts send the original body and key; R14 requires a real inbound id; recovery reads the claim | `tests/opagent/test_reply_claims.py` |
+
 ## Still failing or unfixed
 - The 4-week goal (5 qualified calls) is not reached (1). See RESULTS.md.
 - No scenario has been run against live Sim Hours. Scenarios exist as local files (`simhours/operator_world.json`) and are NOT SUBMITTED and NOT ADMITTED.

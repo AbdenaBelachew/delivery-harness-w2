@@ -30,7 +30,7 @@ Point at S3: full 3/3, blind retry with a new run_id fails, and why (Factory res
 In `traces/sim_seed42.jsonl` find a `submit_pilot_order` row with `NEEDS_APPROVAL`, then the later `ALLOW_NOTIFY` row with its `approval_ref`; and an `R07` DENY (c010 stranded by the owner's cap). Show the context manifest in the same row.
 
 ## Likely questions, honest answers
-- *Did a real LLM run?* No. The adapter exists and is tested against a mock transport only.
+- *Did a real LLM run?* Yes, in a simulation-only shadow evaluation (`deepseek/deepseek-chat` via OpenRouter, every external action intercepted; see LIVE_MODEL_SHADOW_RUN.md). The 4-week figures are still from scripted brains. It was not run against live Sim Hours.
 - *Is this exactly-once?* No claim. We reconcile by lookup and rely on the Factory's idempotency on `order_id`.
 - *Why did it miss the goal?* The simulated personas mostly ask about price. I did not tune the market. A pilot cap lowered by the owner also stranded one accepted pilot.
 - *What would you do before real use?* Shadow-mode a live model with sending disabled, replace the made-up prices, add TLS and per-user admin auth, decide opt-out vs service notices.

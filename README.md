@@ -122,7 +122,7 @@ Compose refuses to start without both values. The Week 2 harness keeps its own `
 `simhours/operator_world.json` holds an interim world (30 components in 4 groups, 6 failure scenarios) written as a local file. **NOT SUBMITTED. NOT ADMITTED.** Sim Hours has not validated it.
 
 ## Limitations
-Scripted brains only (no live LLM run); cost reported as unavailable; the Factory build step is a stub in the in-process front door; goal not met (1 of 5); a pilot customer who opts out gets no further status notices; the service has one shared admin token and no TLS of its own. Full list: CLAIMS.md.
+The reported 4-week figures come from scripted brains; a live-model run (`deepseek/deepseek-chat` via OpenRouter) was made only as a simulation-only shadow evaluation and is not an unbiased estimate (see docs/week3/LIVE_MODEL_SHADOW_RUN.md); free-text claim detection is a keyword/regex heuristic (RULES.md OR-09) and a failed model task is retried at most 3 times, after which it is reported as not done; the Factory build step is a stub in the in-process front door; goal not met (1 of 5); a pilot customer who opts out gets no further status notices; the service has one shared admin token and no TLS of its own. Full list: CLAIMS.md.
 
 ## Credits and reused components
 FastAPI, uvicorn, httpx, pydantic, psycopg, pytest. No third-party agent framework: the workflow runner, policy engine, memory and evals are original code in this repo. The Week 3 brief is `TRP2_Week3_Operator_Agent_Master_Prompt.md`.

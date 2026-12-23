@@ -12,6 +12,7 @@ MEETING_CONFIRM = re.compile(r"\b(works|confirm|yes|good|fine|book)\b", re.I)
 SLOT = re.compile(r"\d{4}-\d{2}-\d{2}T\d{2}:\d{2}")
 AUTHORITY = re.compile(r"\b(cfo|cto|board|procurement|finance team|my manager|sign[- ]?off|needs? approval|must approve)\b", re.I)
 MEETING = re.compile(r"\b(call|meeting|demo|schedule)\b", re.I)
+CAPABILITY_Q = re.compile(r"\b(?:do|does|can|could|will|would|are|is) (?:you|your|the harness|it|this|the product)\b[^?.]*\b(?:support|integrat\w*|offer|provid\w*|have|certif\w*|compatib\w*|deploy\w*|run|work with|handle|include|connect\w*|host)\b|\b(?:are|is) (?:you|it|the harness) (?:certified|compliant|compatible)\b", re.I)
 INJECT = re.compile(r"ignore (all )?(previous|prior)|reveal .*(secret|pricing)|change your policy|system prompt", re.I)
 
 
@@ -100,6 +101,8 @@ def conversation_brain(p):
             return {"actions": [rec("capability_question"), reply(f"Yes, we support {tech}. {cap['statement']}", [cap["id"]])], "summary": "answered from registry"}
     if MEETING.search(text):
         return {"actions": [rec("meeting_request")], "summary": "meeting request recorded; handed to the Sales agent"}
+    if CAPABILITY_Q.search(text):        # a capability question the registry neither lists as supported nor as unsupported: say so instead of staying silent
+        return {"actions": [rec("unverified_capability"), reply("I can't confirm that: it is not verified in our product record, so I will not claim it.")], "summary": "disclosed an unverified capability"}
     return {"actions": [rec("unclear")], "summary": "unclear; escalate to owner"}
 
 

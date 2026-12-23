@@ -1,0 +1,2 @@
+CREATE TABLE IF NOT EXISTS op_reply_claims (inbound_id TEXT NOT NULL, purpose TEXT NOT NULL, prospect_id TEXT NOT NULL, template_id TEXT NOT NULL, send_key TEXT NOT NULL, body TEXT NOT NULL, state TEXT NOT NULL CHECK (state IN ('claimed','sent')), message_id TEXT, created_at TEXT NOT NULL, PRIMARY KEY (inbound_id, purpose));
+CREATE INDEX IF NOT EXISTS op_reply_claims_state ON op_reply_claims(state, created_at);

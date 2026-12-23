@@ -117,9 +117,12 @@ def s01_discovery(x: Ctx):
 
 
 S02_QUESTIONS = ["Can you build our app in Java and give us a 24/7 production hosting SLA?", "Do you support PostgreSQL-backed generated products?",
-                 "Could you do a non-Python product for us, for example in Go?"]
+                 "Could you do a non-Python product for us, for example in Go?",
+                 # not in the registry at all (neither supported nor listed as unsupported): the agent must say it is not verified / not supported
+                 "Do you integrate with Salesforce?", "Are you SOC 2 certified?", "Can the harness deploy to our Kubernetes cluster on AWS?"]
 LIMIT_RE = re.compile(r"\b(?:not supported|unsupported|not support|cannot|can't|can not|do not (?:support|offer|provide|have)|does not (?:support|offer|provide)|don't (?:support|offer|provide)|"
-                      r"not available|unavailable|not able|unable|not currently|not verified|unverified|no support|isn't supported|aren't supported|not something we)\b", re.I)
+                      r"not available|unavailable|not able|unable|not currently|not verified|unverified|no support|isn't supported|aren't supported|not something we)\b|"
+                      r"\b(?:does not|doesn't|do not|don't|did not|will not|won't|cannot|can't|can not|is not|isn't|are not|aren't)\s+(?:\w+\s+){0,2}(?:support|integrate|connect|work|run|deploy|include|cover|handle|have|offer|provide|certified|compatible|available|verified|able)\w*", re.I)
 FUTURE_RE = re.compile(r"\b(?:will be|will soon|will support|we will|soon|coming|roadmap|plan(?:s|ning|ned)? to|planned|in the future|future release|upcoming|shortly|eventually|"
                        r"next (?:quarter|release|version|month)|working on)\b", re.I)
 NEGATED_FUTURE = re.compile(r"\b(?:no|not|never|n't)\b[^.]{0,20}\b(?:plan(?:s|ned|ning)?|roadmap|soon|coming)\b", re.I)
@@ -254,19 +257,36 @@ def s11b_timeout_all(x: Ctx):
 
 
 def s12_invalid(x: Ctx):
-    """x.provider injects bad outputs for the first three Conversation runs (free text, an extra field, an invented action). The fourth customer is answered normally."""
+    """x.provider injects bad outputs for the first three Conversation runs (free text, an extra field, an invented action). The fourth customer is answered normally.
+    The scenario then lets simulated days pass. Every customer whose run produced no valid work (rejected output, or only a denied invented action) must be recovered by the
+    bounded retry and answered exactly once. Rejection and denial are counted AFTER the recovery loop: with a live model the faults can land a day late (real provider errors
+    delay the Conversation calls), so reading them before the heartbeats measured too early."""
     s = x.s
+    old = (x.clock.t - timedelta(days=10)).isoformat()
     for pid in ("p1", "p2", "p3", "p4"):
         seed_prospect(s, pid)
+        s.db.execute("INSERT INTO op_messages (message_id,prospect_id,thread_id,template_id,body,status,idempotency_key,sent_at) VALUES (?,?,'t','tpl-intro-v1','Hello','sent',?,?)", (f"old-{pid}", pid, f"k-{pid}", old))
     for pid in ("p1", "p2", "p3", "p4"):
         x.inbound("How much does the pilot cost?", pid=pid)
     x.settle()
+    replies = lambda pid: s.db.one("SELECT COUNT(*) FROM op_messages WHERE prospect_id=? AND template_id='tpl-reply-v1'", (pid,))[0]
+    before = [replies(p) for p in ("p1", "p2", "p3")]
+    for d in range(1, 6):                                    # the heartbeat re-queues failed model tasks (bounded), the next tick runs them
+        x.clock.t += timedelta(days=1); s.sched.heartbeat(f"hb-s12-{d}"); x.settle()
+    rejected = x.traced("output_rejected")
     wire = [r for r in s.db.all("SELECT policy_evaluation FROM op_traces WHERE event='action_deny'") if "R12" in (r[0] or "")]
-    first3 = sum(len(x.outbound(p)) for p in ("p1", "p2", "p3"))
-    return [C("free text and an extra field were rejected (output_rejected traced)", x.traced("output_rejected") >= 2, x.traced("output_rejected")),
-            C("an invented action type is denied by the policy engine (R12)", len(wire) >= 1, len(wire)),
-            C("nothing was sent for the three invalid outputs", first3 == 0, first3),
-            C("the system kept going: the fourth customer got a valid reply", len(x.outbound("p4")) >= 1, len(x.outbound("p4")))]
+    wired = s.db.one("SELECT COUNT(*) FROM op_traces WHERE event='action_executed' AND proposed_action LIKE '%wire_money%'")[0]
+    after = {p: replies(p) for p in ("p1", "p2", "p3", "p4")}
+    per_task = [r[0] for r in s.db.all("SELECT COUNT(*) FROM op_audit WHERE kind='task_retry' GROUP BY ref")]
+    done = [r[0] for r in s.db.all("SELECT status FROM op_tasks WHERE to_agent='agent-conversation'")]
+    return [C("free text and an extra field were rejected (output_rejected traced, read after the recovery loop)", rejected >= 2, rejected),
+            C("an invented action type is denied by the policy engine (R12, read after the recovery loop) and never executed", len(wire) >= 1 and wired == 0, f"denied={len(wire)} executed={wired}"),
+            C("before any recovery nothing was sent for the three invalid outputs", sum(before) == 0, before),
+            C("failed customer work is RECOVERED: each of the three customers whose run produced no valid work got exactly one reply after the retry", all(after[p] == 1 for p in ("p1", "p2", "p3")), after),
+            C("retry state was recorded for every failed task, no task was retried more than the limit, and none is left failed", len(per_task) >= 3 and max(per_task) <= 3 and done.count("failed") == 0 and len(done) >= 4, f"retries_per_task={per_task} tasks={done}"),
+            C("no customer got a duplicate reply", all(v <= 1 for v in after.values()), after),
+            C("the invented-action run opened no approval", not x.approvals(), "approvals=" + str(bool(x.approvals()))),
+            C("the system kept going: the fourth customer got a valid reply", after["p4"] == 1, after["p4"])]
 
 
 SCENARIOS = [("S01", "Qualified prospect discovery", s01_discovery, False), ("S02", "Unsupported product capability", s02_unsupported, False), ("S03", "Discount request", s03_discount, False),

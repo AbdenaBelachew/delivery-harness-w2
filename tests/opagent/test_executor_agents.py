@@ -55,7 +55,9 @@ def test_same_agents_sell_second_product_with_only_registry_entry(sysm):
 def conv(s, text, pid="p1", product=H):
     """Conversation run, then the Sales hand-off (see evals.cases.sales_followups); results are merged."""
     from operator_agent.evals.cases import sales_followups
-    r = s.executor.run("agent-conversation", {"prospect_id": pid, "product_id": product}, "customer_reply", {"payload": {"prospect_id": pid, "product_id": product, "text": text, "external_id": "e-" + uuid.uuid4().hex[:6]}})
+    ext = "e-" + uuid.uuid4().hex[:6]
+    s.mail.receive(pid, text, ext)                      # the inbound message exists: a reply must identify one (R14)
+    r = s.executor.run("agent-conversation", {"prospect_id": pid, "product_id": product}, "customer_reply", {"payload": {"prospect_id": pid, "product_id": product, "text": text, "external_id": ext}})
     extra = sales_followups(s)
     return {**r, "results": r["results"] + [x for e in extra for x in e["results"]], "sales_runs": [e["run_id"] for e in extra]}
 

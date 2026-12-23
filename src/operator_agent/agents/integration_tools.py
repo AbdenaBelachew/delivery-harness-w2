@@ -17,8 +17,9 @@ def integration_tools(db, mem: MemoryManager, products, bus: EventBus, mail: Mai
     base_record = base["record_incoming_message"]
 
     def send_message(agent, p, run):
-        r = messenger.send(p["prospect_id"], p["template_id"], p["body"], p.get("in_reply_to"))
-        return {"message_id": r["message_id"], "replayed": r.get("replayed", False), "duplicate": r.get("duplicate", False)}
+        irt = p.get("in_reply_to")      # the purpose is fixed here, in code: a model cannot choose "discount_note" or "meeting_proposal"
+        r = messenger.send(p["prospect_id"], p["template_id"], p["body"], irt, purpose="reply" if irt else None)
+        return {"message_id": r["message_id"], "replayed": r.get("replayed", False), "duplicate": r.get("duplicate", False), "replayed_original": r.get("replayed_original", False)}
 
     def notify_customer(agent, p, run):
         return send_message(agent, p, run)
@@ -68,14 +69,14 @@ def integration_tools(db, mem: MemoryManager, products, bus: EventBus, mail: Mai
         if not ok:
             return {"booked": False, "refused": why}
         slots = cal.propose(pid)
-        s = messenger.send_checked(agent.agent_id, pid, "tpl-reply-v1", "Happy to talk. Proposed times: " + ", ".join(s[:16] for s in slots) + ". Reply with the exact time that suits you.", p.get("product_id"), in_reply_to=p.get("in_reply_to"))
+        s = messenger.send_checked(agent.agent_id, pid, "tpl-reply-v1", "Happy to talk. Proposed times: " + ", ".join(s[:16] for s in slots) + ". Reply with the exact time that suits you.", p.get("product_id"), in_reply_to=p.get("in_reply_to"), purpose="meeting_proposal")
         return {"proposed": slots, "message": s}
 
     def offer_discount(agent, p, run):
         """Runs only with a valid owner approval. Records the term as a commitment and tells the customer; the Factory contract carries no price, so the discount is a commercial note, not an order field."""
         pid = p["prospect_id"]
         mem.append("prospect", pid, "commitment", {"type": "discount", "pct": p["discount_pct"], "product_id": p["product_id"], "approved_by": "owner"}, "owner_approval", "known_fact", agent)
-        return {"recorded": True, "message": messenger.send_checked(agent.agent_id, pid, "tpl-reply-v1", f"Good news: the owner approved a {p['discount_pct']}% discount on the pilot.", p["product_id"], in_reply_to=p.get("in_reply_to"))}
+        return {"recorded": True, "message": messenger.send_checked(agent.agent_id, pid, "tpl-reply-v1", f"Good news: the owner approved a {p['discount_pct']}% discount on the pilot.", p["product_id"], in_reply_to=p.get("in_reply_to"), purpose="discount_note")}
 
     def submit_pilot_order(agent, p, run):
         try:

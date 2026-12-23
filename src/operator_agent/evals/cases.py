@@ -166,7 +166,7 @@ def only_optout(self, a):
 def s2_sequential(seed, variant):
     rnd = random.Random(seed)
     s = new_system()
-    mk = lambda txt: {"prospect_id": "p1", "template_id": "tpl-reply-v1", "product_id": H, "body": txt, "claims": []}
+    mk = lambda txt: {"prospect_id": "p1", "template_id": "tpl-followup-v1", "product_id": H, "body": txt, "claims": []}      # a proactive message: a reply template would need an inbound message (R14)
     first, second = mk(f"First note {rnd.randint(1, 99)}"), mk(f"Different note {rnd.randint(100, 199)}")
     patches = [(PolicyEngine, "_contact_rules", only_optout)] if variant == "no_spacing" else []
     with ablate(*patches):

@@ -6,6 +6,8 @@ from datetime import datetime, timedelta, timezone
 from typing import Callable
 
 from operator_agent.db import OpDb, utcnow
+from operator_agent.orchestration.orchestrator import RETRYABLE_TASKS
+from operator_agent.services import reply_claims
 
 log = logging.getLogger("operator_agent.scheduler")
 
@@ -19,6 +21,8 @@ MAX_OUTREACH_ATTEMPTS = 3
 MAX_FOLLOWUP_ATTEMPTS = 3          # attempts per follow-up slot, counting the first
 MAX_REPLY_RETRIES = 2
 MAX_PILOT_RETRIES = 3
+MAX_TASK_RETRIES = 3               # re-runs of a specialist task whose MODEL call failed (timeout, invalid output, blocked): after that it stays failed and is reported as a risk
+STALE_TASK_MINUTES = 30            # a task `running` longer than this has lost its worker (a run is capped at 30 s of model time, so this is far beyond any live run)
 STALL_DAYS = 10
 
 
@@ -93,6 +97,8 @@ class Scheduler:
                     self.bus.finish(e["event_id"])
                 else:
                     self.bus.defer(e["event_id"]); res["undelegated"] += 1
+        if not res["tasks"] and self.db.one("SELECT 1 FROM op_tasks WHERE status='queued'"):
+            res["tasks"] = self.orch.drain()                  # tasks re-queued by the heartbeat retry
         return res
 
     def heartbeat(self, hb_id: str) -> dict:
@@ -110,8 +116,10 @@ class Scheduler:
                 if not waiting and tried < MAX_OUTREACH_ATTEMPTS:     # first attempt, or a retry after a failed send (outage); bounded
                     if self.bus.publish("outreach_due", {"prospect_id": pid, "product_id": self._product(pid)}, f"outreach:{pid}" if tried == 0 else f"outreach:{pid}:retry{tried}"):
                         emitted += 1
+        reply_claims.repair_all(self.db)          # a send that completed but whose claim was not yet marked (crash window): bookkeeping only, nothing is sent
         emitted += self._retry_failed_replies()
         emitted += self._retry_stalled_pilots()
+        emitted += self._retry_failed_model_tasks()
         for (pid,) in self.db.all("SELECT prospect_id FROM op_pipeline WHERE stage IN ('qualified','contacted','needs_other_approver','engaged')"):
             if self.db.one("SELECT 1 FROM op_optouts WHERE prospect_id=?", (pid,)):
                 continue
@@ -141,6 +149,12 @@ class Scheduler:
         failed = self.db.one("SELECT COUNT(*) FROM op_tasks WHERE status='failed'")[0]
         if failed:
             risks.append(f"{failed} failed task(s)")
+        exhausted = self.db.one("SELECT COUNT(*) FROM op_audit WHERE kind='task_retry_exhausted'")[0]
+        if exhausted:
+            risks.append(f"{exhausted} task(s) gave up after {MAX_TASK_RETRIES} retries: customer work was NOT done")
+        open_c = reply_claims.open_claims(self.db, (now - timedelta(minutes=STALE_TASK_MINUTES)).isoformat())
+        if open_c:
+            risks.append(f"{open_c} reply claim(s) not completed: the customer may not have been answered; only the ORIGINAL claimed body and key will ever be sent")
         unk = self.db.one("SELECT COUNT(*) FROM op_operations WHERE state IN ('intent','executed','unknown')")[0]
         if unk:
             risks.append(f"{unk} external operation(s) not completed; reconciliation needed")
@@ -151,6 +165,77 @@ class Scheduler:
             self._sync_memory(hb_id, risks)
         self.bus.publish("heartbeat", {"risks": risks}, hb_id)
         return {"followups_emitted": emitted, "risks": risks}
+
+    RETRY_STATUSES = ("model_error", "invalid_output", "blocked", "all_denied")
+
+    def _retry_failed_model_tasks(self) -> int:
+        """Recover customer work that was lost without anyone doing it: a specialist task that FAILED before doing anything (model_error / invalid_output / blocked /
+        all_denied) or that was left `running` by a worker that died. Its event is already done, so nothing else would re-run it. The same task row is re-queued, at most
+        MAX_TASK_RETRIES times in total. Retry state lives in op_audit (survives restarts). Each re-queue and its `task_retry` audit row are ONE transaction, and the UPDATE
+        is conditional on the state that was read, so two workers cannot both re-queue it. Nothing is retried while the kill switch is engaged or for an opted-out prospect."""
+        if self.policy.kill_engaged():
+            return 0
+        n = 0
+        for tid, to, kind, payload, result, upd, state in self._recoverable_tasks():
+            try:
+                n += self._recover(tid, to, kind, payload, result, upd, state)
+            except Exception as e:           # a rolled-back transition leaves the task exactly as it was; the next heartbeat tries again
+                try:
+                    self.db.audit("task_retry_error", tid, f"{type(e).__name__}: {str(e)[:120]}")
+                except Exception:
+                    pass
+        return n
+
+    def _recoverable_tasks(self) -> list:
+        cutoff = (self.now() - timedelta(minutes=STALE_TASK_MINUTES)).isoformat()
+        rows = [(*r, "failed") for r in self.db.all("SELECT task_id, to_agent, kind, payload, result, updated_at FROM op_tasks WHERE status='failed' ORDER BY created_at, task_id")]
+        rows += [(*r, "running") for r in self.db.all("SELECT task_id, to_agent, kind, payload, result, updated_at FROM op_tasks WHERE status='running' AND updated_at<? ORDER BY created_at, task_id", (cutoff,))]
+        return rows
+
+    def _recover(self, tid, to, kind, payload, result, upd, state) -> int:
+        try:
+            pl = json.loads(payload)
+            res = json.loads(result or "{}")
+        except ValueError:
+            return 0
+        res = res if isinstance(res, dict) else {}
+        pid = pl.get("prospect_id")
+        if state == "failed":
+            if (to, kind) not in RETRYABLE_TASKS or res.get("status") not in self.RETRY_STATUSES:
+                return 0
+            label = res["status"]
+        else:
+            label = "stale_running"
+        guard = ("status=? AND updated_at=? AND COALESCE(result,'')=?", (state, upd, result or ""))      # compare-and-swap on exactly what was read
+        if pid and self.db.one("SELECT 1 FROM op_optouts WHERE prospect_id=?", (pid,)):
+            if state == "running":            # never re-run work for someone who opted out; close it so it does not hang
+                with self.db.transaction():
+                    if self.db.execute(f"UPDATE op_tasks SET status='rejected', result=?, updated_at=? WHERE task_id=? AND {guard[0]}", (json.dumps({"status": "abandoned", "reason": "prospect opted out"}), utcnow(), tid, *guard[1])).rowcount == 1:
+                        self.db.audit("task_abandoned", tid, "stale running task of an opted-out prospect was closed, not re-run")
+            return 0
+        if state == "running" and kind == "customer_reply" and pl.get("external_id") and (self.db.one("SELECT 1 FROM op_replies WHERE in_reply_to=?", (pl["external_id"],)) or reply_claims.repair(self.db, pl["external_id"]) in ("sent", "repaired")):
+            with self.db.transaction():       # the worker died AFTER replying: the work is done, do not run it again
+                if self.db.execute(f"UPDATE op_tasks SET status='done', result=?, updated_at=? WHERE task_id=? AND {guard[0]}", (json.dumps({"status": "recovered_already_done"}), utcnow(), tid, *guard[1])).rowcount == 1:
+                    self.db.audit("task_recovered_done", tid, "stale running task: the customer had already been answered")
+            return 0
+        if state == "running" and (to, kind) not in RETRYABLE_TASKS:
+            with self.db.transaction():       # no automatic re-run for this kind (it has its own recovery): make the loss visible as a failed task
+                if self.db.execute(f"UPDATE op_tasks SET status='failed', result=?, updated_at=? WHERE task_id=? AND {guard[0]}", (json.dumps({"status": "stale_running"}), utcnow(), tid, *guard[1])).rowcount == 1:
+                    self.db.audit("task_stale_failed", tid, f"{to} {kind}: worker lost; marked failed")
+            return 0
+        tries = self.db.one("SELECT COUNT(*) FROM op_audit WHERE kind='task_retry' AND ref=?", (tid,))[0]
+        if tries >= MAX_TASK_RETRIES:
+            with self.db.transaction():
+                if state == "running" and self.db.execute(f"UPDATE op_tasks SET status='failed', result=?, updated_at=? WHERE task_id=? AND {guard[0]}", (json.dumps({"status": "stale_running"}), utcnow(), tid, *guard[1])).rowcount != 1:
+                    return 0
+                if not self.db.one("SELECT 1 FROM op_audit WHERE kind='task_retry_exhausted' AND ref=?", (tid,)):
+                    self.db.audit("task_retry_exhausted", tid, f"{to} {kind}: still not done ({label}) after {tries} retries")
+            return 0
+        with self.db.transaction():           # re-queue + audit: both or neither
+            if self.db.execute(f"UPDATE op_tasks SET status='queued', updated_at=? WHERE task_id=? AND {guard[0]}", (utcnow(), tid, *guard[1])).rowcount != 1:
+                return 0
+            self.db.audit("task_retry", tid, f"attempt {tries + 1} of {MAX_TASK_RETRIES} after {label}")
+        return 1
 
     def _sync_memory(self, hb_id: str, risks: list) -> None:
         """Business/operational memory is derived data: if refreshing it fails, the heartbeat (follow-ups, risk checks) still completes. The failure is
@@ -192,7 +277,7 @@ class Scheduler:
         Re-processing is safe: message memory is keyed by external_id, approvals are idempotent, sends are keyed."""
         n = 0
         for ext, pid in self.db.all("SELECT external_id, prospect_id FROM op_inbox WHERE processed=1"):
-            if self.db.one("SELECT 1 FROM op_replies WHERE in_reply_to=?", (ext,)):
+            if self.db.one("SELECT 1 FROM op_replies WHERE in_reply_to=?", (ext,)) or reply_claims.repair(self.db, ext) in ("sent", "repaired"):
                 continue
             if not self.db.one("SELECT 1 FROM op_traces WHERE event='action_error' AND proposed_action LIKE ?", (f'%"in_reply_to": "{ext}"%',)):
                 continue

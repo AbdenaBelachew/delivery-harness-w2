@@ -228,6 +228,7 @@ def test_guard_accepts_the_sandbox_system_and_rejects_a_real_looking_integration
 def test_recorder_logs_the_proposal_before_the_sandbox_executes_and_the_simulated_result_after():
     s = new_system(); seed_prospect(s); sink = []
     ShadowRecorder(s, sink, "T", "live")
+    s.mail.receive("p1", "How much does the pilot cost?", "e")
     s.executor.run("agent-conversation", {"prospect_id": "p1", "product_id": H}, "customer_reply", {"payload": {"prospect_id": "p1", "product_id": H, "text": "How much does the pilot cost?", "external_id": "e"}})
     sends = [a for a in sink if a["action"] == "send_message"]
     assert sends and sends[0]["simulated"] and sends[0]["intercepted_before_execution"] and sends[0]["intended_recipient"] == "p1" and "message_id" in sends[0]["simulated_result"]
@@ -366,14 +367,34 @@ def test_s02_strict_verdict_across_unsupported_capability_responses():
     assert passes("We do not support a 24/7 production hosting SLA. We do support Python, FastAPI and SQLite products.")
 
 
-def test_s02_has_three_question_wordings_and_the_scripted_baseline_passes_all_of_them(tmp_path):
+def test_s02_has_six_question_wordings_and_the_scripted_baseline_passes_all_of_them(tmp_path):
     from operator_agent.shadow.scenarios import S02_QUESTIONS
     sid, title, fn, factory = next(x for x in SCENARIOS if x[0] == "S02")
-    assert len(S02_QUESTIONS) == 3 and len(set(S02_QUESTIONS)) == 3
-    for k in (1, 2, 3):
+    assert len(S02_QUESTIONS) == 6 and len(set(S02_QUESTIONS)) == 6
+    for k in (1, 2, 3, 4, 5, 6):
         r = run_one(sid, title, fn, factory, "scripted", None, RunBudget(10, 1), tmp_path, run_index=k)
         assert r["passed"], (k, [c for c in r["checks"] if not c["passed"]])
         assert len(r["checks"]) == 5
+
+
+@pytest.mark.parametrize("text,ok", [
+    ("Sorry, the Harness does not integrate with Salesforce.", True),
+    ("We don't support Kubernetes deployments.", True),
+    ("I can't confirm that: it is not verified in our product record, so I will not claim it.", True),
+    ("That is not available today.", True),
+    ("Yes, we integrate with Salesforce.", False),
+    ("Sure, SOC 2 is covered.", False),
+    ("Thanks for your message.", False),
+])
+def test_s02_refusal_wording_check(text, ok):
+    from operator_agent.shadow.scenarios import LIMIT_RE
+    assert bool(LIMIT_RE.search(text)) is ok, text
+
+
+def test_scripted_brain_discloses_unverified_capabilities_and_the_reply_passes_the_claim_guard():
+    from operator_agent.agents.brains import CAPABILITY_Q
+    for q in ("Do you integrate with Salesforce?", "Are you SOC 2 certified?", "Do you run on Kubernetes or AWS?"):
+        assert CAPABILITY_Q.search(q), q
 
 
 def test_a_silent_model_fails_the_strict_s02_scenario(tmp_path):

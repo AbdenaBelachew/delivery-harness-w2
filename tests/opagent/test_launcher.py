@@ -50,7 +50,7 @@ def test_check_mode_runs_the_real_startup_checks_on_sqlite_and_prints_no_secrets
     clean = {k: v for k, v in os.environ.items() if not k.startswith("OPERATOR_")}
     r = subprocess.run([sys.executable, str(ROOT / "scripts" / "run_operator.py"), "--check", "--env-file", str(env)], capture_output=True, text=True, env=clean, cwd=tmp_path, timeout=120)
     assert r.returncode == 0, r.stderr
-    assert "'backend': 'sqlite'" in r.stdout and "'migrations': 5" in r.stdout and "'agents': 6" in r.stdout
+    assert "'backend': 'sqlite'" in r.stdout and "'migrations': 6" in r.stdout and "'agents': 6" in r.stdout
     assert "very-secret-token-value" not in r.stdout + r.stderr
 
 
