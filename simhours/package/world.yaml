@@ -1,0 +1,916 @@
+schema: world.v3
+id: software/operator-agent-system
+version: 1.0.0
+title: Operator agent system
+domain:
+  id: software
+  version: 1.2.0
+  hash: sha256:246520f664faaf9df0463c8f28451aed8ef621440ec10497fe865cee4ba52a39
+components:
+- id: mail-gateway
+  title: Mail gateway (sandbox)
+  fidelity: simulated
+  use:
+    type: builtin
+    ref: builtin/external_api@1
+  props:
+    team: integrations
+    label: EXTERNAL API · MAIL SANDBOX
+    stat: 99.9% delivered
+    config:
+    - - Mode
+      - 'sandbox: nothing leaves'
+    - - Lookup
+      - by idempotency key
+    inbound:
+      to: inbound-events
+      reply_bp: 1500
+      reply_lag_min: 20
+      bounce_bp: 200
+    ports:
+    - id: in
+      direction: in
+    - id: out
+      direction: out
+    card:
+      purpose: The simulated mail service. Sends stay in the sandbox; replies and bounces come back as events.
+      owner: integrations
+  layout:
+    col: 0
+    row: 2
+- id: inbound-events
+  title: inbound_events
+  fidelity: simulated
+  use:
+    type: builtin
+    ref: builtin/queue@1
+  props:
+    team: operator
+    label: QUEUE
+    stat: pending 1
+    config:
+    - - Holds
+      - customer replies and bounces
+    rate_per_min: 0
+    first_id: 910000
+    max_attempts: 3
+    retry_after_min: 1
+    backoff: linear
+    ports:
+    - id: in
+      direction: in
+    - id: out
+      direction: out
+    card:
+      purpose: Holds customer replies and bounces until the inbound worker records them.
+      owner: operator
+  layout:
+    col: 1
+    row: 2
+- id: inbound-worker
+  title: inbound-worker
+  fidelity: simulated
+  use:
+    type: builtin
+    ref: builtin/worker@1
+  props:
+    team: operator
+    label: WORKER
+    stat: 1 replica
+    config:
+    - - Drains
+      - inbound_events
+    - - Records
+      - reply, opt-out and bounce state
+    source: inbound-events
+    rules:
+    - 'on': reply
+      enqueue:
+        store: agent-tasks
+        ratio_bp: 10000
+        attrs:
+          task: reply
+          source: automated
+    batch_per_min: 60
+    ports:
+    - id: in
+      direction: in
+    - id: out
+      direction: out
+    card:
+      purpose: Records each reply, opt-out and bounce against the lead, then queues a reply task.
+      owner: operator
+  layout:
+    col: 2
+    row: 2
+- id: agent-tasks
+  title: agent_tasks
+  fidelity: simulated
+  use:
+    type: builtin
+    ref: builtin/queue@1
+  props:
+    team: operator
+    label: QUEUE · TASKS
+    stat: pending 3
+    config:
+    - - Holds
+      - tasks for the six agents
+    - - Lease
+      - 30 min, 3 retries
+    producers:
+    - id: reply-tasks
+      per_min: 1
+      attrs:
+        task: reply
+        source: automated
+    - id: outreach-tasks
+      per_min: 1
+      attrs:
+        task: intro
+        source: automated
+    first_id: 920000
+    max_attempts: 3
+    retry_after_min: 1
+    backoff: linear
+    ports:
+    - id: in
+      direction: in
+    - id: out
+      direction: out
+    card:
+      purpose: The work queue the lead agent fills; each specialist takes the task types it accepts.
+      owner: operator
+  layout:
+    col: 3
+    row: 2
+- id: conversation-agent
+  title: conversation-agent
+  fidelity: simulated
+  use:
+    type: builtin
+    ref: builtin/worker@1
+  props:
+    team: operator
+    label: WORKER · AGENT
+    stat: 1 replica
+    config:
+    - - Role
+      - answers customer replies
+    - - Tools
+      - quote_price, send_message, draft_message
+    source: agent-tasks
+    target: send-outbox
+    accepts:
+      task:
+      - reply
+    batch_per_min: 30
+    ports:
+    - id: in
+      direction: in
+    - id: out
+      direction: out
+    card:
+      purpose: Answers customer replies from the product registry's prices and claims and drafts the reply.
+      owner: operator
+  layout:
+    col: 4
+    row: 1
+- id: outreach-agent
+  title: outreach-agent
+  fidelity: simulated
+  use:
+    type: builtin
+    ref: builtin/worker@1
+  props:
+    team: operator
+    label: WORKER · AGENT
+    stat: 1 replica
+    config:
+    - - Role
+      - first messages and follow-ups
+    - - Templates
+      - intro, follow-up
+    source: agent-tasks
+    target: send-outbox
+    accepts:
+      task:
+      - intro
+      - followup
+    batch_per_min: 30
+    ports:
+    - id: in
+      direction: in
+    - id: out
+      direction: out
+    card:
+      purpose: Writes first messages and follow-ups from approved templates.
+      owner: operator
+  layout:
+    col: 4
+    row: 3
+- id: scheduler
+  title: scheduler
+  fidelity: simulated
+  use:
+    type: builtin
+    ref: builtin/worker@1
+  props:
+    team: operator
+    label: WORKER · CRON
+    stat: heartbeat 15 min
+    config:
+    - - Heartbeat
+      - every 15 min
+    - - Emits
+      - follow-up and outreach events
+    jobs:
+    - id: followups
+      every_min: 15
+      do: enqueue
+      store: agent-tasks
+      count: 1
+      attrs:
+        task: followup
+        source: automated
+    ports:
+    - id: in
+      direction: in
+    - id: out
+      direction: out
+    card:
+      purpose: 'Heartbeat: wakes every 15 minutes and queues follow-up work that is due.'
+      owner: operator
+  layout:
+    col: 3
+    row: 4
+- id: send-outbox
+  title: send_outbox
+  fidelity: simulated
+  use:
+    type: builtin
+    ref: builtin/outbox@1
+  props:
+    team: operator
+    label: OUTBOX TABLE
+    stat: pending 4
+    config:
+    - - Table
+      - send_outbox (operator-db)
+    - - Dead after
+      - 3 attempts
+    first_id: 930000
+    max_attempts: 3
+    retry_after_min: 1
+    backoff: linear
+    leads: 40
+    ports:
+    - id: in
+      direction: in
+    - id: out
+      direction: out
+    card:
+      purpose: Drafted messages wait here until the sender releases them.
+      owner: operator
+  layout:
+    col: 5
+    row: 2
+- id: policy-gate
+  title: policy gate / kill switch
+  fidelity: simulated
+  use:
+    type: builtin
+    ref: builtin/gate@1
+  props:
+    team: operator
+    label: GATE
+    stat: open
+    config:
+    - - Holds when engaged
+      - all automated sends
+    - - Flipped by
+      - owner console
+    target: sender
+    holds:
+      source:
+      - automated
+    engaged: 0
+    ports:
+    - id: in
+      direction: in
+    - id: out
+      direction: out
+    card:
+      purpose: The owner's kill switch. When engaged it holds automated sends; nothing changes until the owner resumes.
+      owner: owner
+  layout:
+    col: 6
+    row: 1
+- id: sender
+  title: sender
+  fidelity: simulated
+  use:
+    type: builtin
+    ref: builtin/worker@1
+  props:
+    team: operator
+    label: WORKER · SEND
+    stat: 1 replica
+    config:
+    - - Drains
+      - send_outbox
+    - - Skips
+      - replied and opted-out leads
+    source: send-outbox
+    target: mail-gateway
+    lead_state:
+    - replied
+    - opted_out
+    batch_per_min: 40
+    ports:
+    - id: in
+      direction: in
+    - id: out
+      direction: out
+    card:
+      purpose: Sends each drafted message to the mail gateway, skipping leads who replied or opted out.
+      owner: operator
+  layout:
+    col: 6
+    row: 2
+- id: model-provider
+  title: model provider
+  fidelity: simulated
+  use:
+    type: builtin
+    ref: builtin/external_api@1
+  props:
+    team: integrations
+    label: EXTERNAL API · LLM
+    stat: p95 2.1 s
+    config:
+    - - Models
+      - scripted + live adapter
+    - - Budget
+      - $1/run, $5/day
+    key_version: 1
+    ports:
+    - id: in
+      direction: in
+    - id: out
+      direction: out
+    card:
+      purpose: The language model the agents call. Spend is capped per run and per day.
+      owner: operator
+  layout:
+    col: 4
+    row: 0
+- id: product-feed
+  title: product registry feed
+  fidelity: simulated
+  use:
+    type: builtin
+    ref: builtin/external_api@1
+  props:
+    team: owner
+    label: EXTERNAL API · REGISTRY
+    stat: approved prices
+    config:
+    - - Holds
+      - approved prices and evidence-linked claims
+    - - Source of truth
+      - product registry
+    key_version: 1
+    ports:
+    - id: in
+      direction: in
+    - id: out
+      direction: out
+    card:
+      purpose: 'The product registry''s approved prices and evidence-linked claims: the only source of a quotable price.'
+      owner: owner
+  layout:
+    col: 1
+    row: 4
+- id: context-refresher
+  title: context refresher
+  fidelity: simulated
+  use:
+    type: builtin
+    ref: builtin/worker@1
+  props:
+    team: operator
+    label: WORKER · CONTEXT
+    stat: refresh 30 min
+    config:
+    - - Builds
+      - agent context bundles
+    - - Reads
+      - product registry feed
+    jobs:
+    - id: refresh-registry
+      every_min: 30
+      do: refresh
+      provider: product-feed
+    ports:
+    - id: in
+      direction: in
+    - id: out
+      direction: out
+    card:
+      purpose: Refreshes the product facts every agent reads, on a schedule.
+      owner: operator
+  layout:
+    col: 2
+    row: 4
+- id: pilot-tasks
+  title: pilot_tasks
+  fidelity: simulated
+  use:
+    type: builtin
+    ref: builtin/queue@1
+  props:
+    team: operator
+    label: QUEUE · PILOTS
+    stat: pending 0
+    config:
+    - - Holds
+      - approved pilot orders
+    first_id: 940000
+    max_attempts: 3
+    retry_after_min: 2
+    backoff: linear
+    ports:
+    - id: in
+      direction: in
+    - id: out
+      direction: out
+    card:
+      purpose: Holds approved pilot orders waiting to be submitted to the delivery harness.
+      owner: operator
+  layout:
+    col: 3
+    row: 5
+- id: pilot-agent
+  title: pilot-agent
+  fidelity: simulated
+  use:
+    type: builtin
+    ref: builtin/worker@1
+  props:
+    team: operator
+    label: WORKER · AGENT
+    stat: 1 replica
+    config:
+    - - Role
+      - submit and track pilot orders
+    - - Key
+      - one order id and one run id per pilot
+    source: pilot-tasks
+    target: factory-front-door
+    batch_per_min: 10
+    ports:
+    - id: in
+      direction: in
+    - id: out
+      direction: out
+    card:
+      purpose: Submits each approved pilot order once and tracks its status.
+      owner: operator
+  layout:
+    col: 4
+    row: 5
+- id: factory-front-door
+  title: Factory Contract v1 front door
+  fidelity: simulated
+  use:
+    type: builtin
+    ref: builtin/external_api@1
+  props:
+    team: harness
+    label: EXTERNAL API · WEEK 2 HARNESS
+    stat: orders ok
+    config:
+    - - Tools
+      - submit_order, order_status
+    - - Signing
+      - Standard Webhooks
+    key_version: 1
+    ports:
+    - id: in
+      direction: in
+    - id: out
+      direction: out
+    card:
+      purpose: 'The Week 2 delivery harness front door (Factory Contract v1): submit_order and order_status.'
+      owner: harness
+  layout:
+    col: 5
+    row: 5
+- id: owner-approvals
+  title: owner approvals chat
+  fidelity: simulated
+  use:
+    type: builtin
+    ref: builtin/chat@1
+  props:
+    team: owner
+    label: CHAT
+    stat: 2 waiting
+    config:
+    - - Holds
+      - approval requests and decisions
+    threads:
+    - id: t-approvals
+      title: Approvals
+      messages:
+      - at_min: 0
+        sender: operator
+        text: 'Approval waiting: reply with a price claim the registry does not back.'
+    ports:
+    - id: in
+      direction: in
+    - id: out
+      direction: out
+    card:
+      purpose: Where approval requests and the owner's decisions are posted.
+      owner: owner
+  layout:
+    col: 7
+    row: 1
+- id: audit-log
+  title: audit log
+  fidelity: simulated
+  use:
+    type: builtin
+    ref: builtin/audit_log@1
+  props:
+    team: operator
+    label: AUDIT LOG
+    stat: append only
+    config:
+    - - Records
+      - kill switch, approvals, policy changes
+    staff:
+    - owner
+    - operator
+    ports:
+    - id: in
+      direction: in
+    - id: out
+      direction: out
+    card:
+      purpose: Append-only record of kill switch changes, approvals and policy changes.
+      owner: operator
+  layout:
+    col: 7
+    row: 2
+- id: outbound-stats
+  title: outbound stats
+  fidelity: simulated
+  use:
+    type: builtin
+    ref: builtin/stats_board@1
+  props:
+    team: operator
+    label: STATS BOARD
+    stat: sent today 12
+    config:
+    - - Counts
+      - sends, replies, bounces
+    - - Window
+      - 24 h
+    sources:
+    - send-outbox
+    - mail-gateway
+    window_hours: 24
+    ports:
+    - id: in
+      direction: in
+    - id: out
+      direction: out
+    card:
+      purpose: Counts sends, replies and bounces for the owner's report.
+      owner: operator
+  layout:
+    col: 7
+    row: 3
+- id: operator-db
+  title: operator-db
+  fidelity: simulated
+  use:
+    type: builtin
+    ref: builtin/postgres@1
+  props:
+    team: operator
+    label: POSTGRES
+    stat: 38 connections
+    config:
+    - - Engine
+      - PostgreSQL (SQLite in tests)
+    - - Tables
+      - op_memory, op_operations, op_reply_claims, op_tasks, op_approvals
+    ports:
+    - id: in
+      direction: in
+    - id: out
+      direction: out
+    card:
+      purpose: 'Durable state: memory, operation ledger, reply claims, tasks, approvals.'
+      owner: operator
+  layout:
+    col: 6
+    row: 4
+- id: owner-console
+  title: owner console
+  fidelity: simulated
+  use:
+    type: builtin
+    ref: builtin/ui_app@1
+  props:
+    team: owner
+    label: UI APP
+    stat: 5 calls goal / 28 days
+    config:
+    - - Shows
+      - approvals, risks, reports
+    - - Controls
+      - kill switch
+    ports:
+    - id: in
+      direction: in
+    - id: out
+      direction: out
+    card:
+      purpose: 'What the owner sees: approvals, risks and reports, and the kill switch.'
+      owner: owner
+  layout:
+    col: 8
+    row: 1
+- id: runbooks
+  title: owner rules and runbooks
+  fidelity: simulated
+  use:
+    type: builtin
+    ref: builtin/knowledge_base@1
+  props:
+    team: owner
+    label: KNOWLEDGE BASE
+    stat: 15 rules
+    config:
+    - - Holds
+      - RULES.md OR-01..OR-15, restart runbook
+    docs:
+    - id: kb-rules
+      title: Owner rules
+      kind: policy
+      owner: owner
+      updated: '2026-12-01'
+      status: current
+      keywords:
+      - rules
+      - approval
+      - opt-out
+      lines:
+      - Never contact an opted-out prospect.
+      - Quote only registry prices.
+    ports:
+    - id: in
+      direction: in
+    - id: out
+      direction: out
+    card:
+      purpose: The owner's written rules and the restart runbook.
+      owner: owner
+  layout:
+    col: 8
+    row: 3
+connectors:
+- id: mail-gateway-to-inbound-events
+  from:
+    component: mail-gateway
+    port: out
+  to:
+    component: inbound-events
+    port: in
+  kind: stream
+  protocol: webhook
+- id: inbound-events-to-inbound-worker
+  from:
+    component: inbound-events
+    port: out
+  to:
+    component: inbound-worker
+    port: in
+  kind: stream
+  protocol: sqs
+- id: inbound-worker-to-agent-tasks
+  from:
+    component: inbound-worker
+    port: out
+  to:
+    component: agent-tasks
+    port: in
+  kind: stream
+  protocol: sqs
+- id: agent-tasks-to-conversation-agent
+  from:
+    component: agent-tasks
+    port: out
+  to:
+    component: conversation-agent
+    port: in
+  kind: stream
+  protocol: sqs
+- id: agent-tasks-to-outreach-agent
+  from:
+    component: agent-tasks
+    port: out
+  to:
+    component: outreach-agent
+    port: in
+  kind: stream
+  protocol: sqs
+- id: scheduler-to-agent-tasks
+  from:
+    component: scheduler
+    port: out
+  to:
+    component: agent-tasks
+    port: in
+  kind: stream
+  protocol: sqs
+- id: conversation-agent-to-send-outbox
+  from:
+    component: conversation-agent
+    port: out
+  to:
+    component: send-outbox
+    port: in
+  kind: stream
+  protocol: sql
+- id: outreach-agent-to-send-outbox
+  from:
+    component: outreach-agent
+    port: out
+  to:
+    component: send-outbox
+    port: in
+  kind: stream
+  protocol: sql
+- id: send-outbox-to-sender
+  from:
+    component: send-outbox
+    port: out
+  to:
+    component: sender
+    port: in
+  kind: stream
+  protocol: sql
+- id: policy-gate-to-sender
+  from:
+    component: policy-gate
+    port: out
+  to:
+    component: sender
+    port: in
+  kind: query
+  protocol: rest
+- id: sender-to-mail-gateway
+  from:
+    component: sender
+    port: out
+  to:
+    component: mail-gateway
+    port: in
+  kind: stream
+  protocol: smtp
+- id: conversation-agent-to-model-provider
+  from:
+    component: conversation-agent
+    port: out
+  to:
+    component: model-provider
+    port: in
+  kind: query
+  protocol: rest
+- id: outreach-agent-to-model-provider
+  from:
+    component: outreach-agent
+    port: out
+  to:
+    component: model-provider
+    port: in
+  kind: query
+  protocol: rest
+- id: product-feed-to-context-refresher
+  from:
+    component: product-feed
+    port: out
+  to:
+    component: context-refresher
+    port: in
+  kind: query
+  protocol: rest
+- id: context-refresher-to-conversation-agent
+  from:
+    component: context-refresher
+    port: out
+  to:
+    component: conversation-agent
+    port: in
+  kind: query
+  protocol: rest
+- id: pilot-tasks-to-pilot-agent
+  from:
+    component: pilot-tasks
+    port: out
+  to:
+    component: pilot-agent
+    port: in
+  kind: stream
+  protocol: sqs
+- id: pilot-agent-to-factory-front-door
+  from:
+    component: pilot-agent
+    port: out
+  to:
+    component: factory-front-door
+    port: in
+  kind: query
+  protocol: mcp
+- id: owner-console-to-policy-gate
+  from:
+    component: owner-console
+    port: out
+  to:
+    component: policy-gate
+    port: in
+  kind: query
+  protocol: rest
+- id: owner-console-to-owner-approvals
+  from:
+    component: owner-console
+    port: out
+  to:
+    component: owner-approvals
+    port: in
+  kind: query
+  protocol: rest
+- id: conversation-agent-to-owner-approvals
+  from:
+    component: conversation-agent
+    port: out
+  to:
+    component: owner-approvals
+    port: in
+  kind: query
+  protocol: rest
+- id: sender-to-audit-log
+  from:
+    component: sender
+    port: out
+  to:
+    component: audit-log
+    port: in
+  kind: stream
+  protocol: sql
+- id: send-outbox-to-outbound-stats
+  from:
+    component: send-outbox
+    port: out
+  to:
+    component: outbound-stats
+    port: in
+  kind: query
+  protocol: sql
+- id: send-outbox-to-operator-db
+  from:
+    component: send-outbox
+    port: out
+  to:
+    component: operator-db
+    port: in
+  kind: query
+  protocol: sql
+- id: runbooks-to-owner-console
+  from:
+    component: runbooks
+    port: out
+  to:
+    component: owner-console
+    port: in
+  kind: query
+  protocol: rest
+context: {}
+people: []
+description: 'A small business whose sales are run by a lead agent and specialist agents under an owner''s rules. Customer replies reach a mail
+  gateway sandbox and an inbound worker; tasks go to a conversation agent and an outreach agent, which write drafts to a send outbox; a policy
+  gate and a sender release them to the mail gateway. A context refresher pulls the product registry''s approved prices, a pilot agent places
+  pilot orders through the Week 2 harness''s Factory Contract v1 front door, and the owner approves and stops work from a console. Everything
+  here is simulated.
+
+  '
+summary: null
+codebase: null
+assets: []

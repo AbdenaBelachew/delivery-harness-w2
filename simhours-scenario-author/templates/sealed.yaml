@@ -1,0 +1,71 @@
+# TEACHING EXAMPLE (synthetic): "Bread on the shelf", SEALED half. Written for the
+# simhours-scenario-author skill; it is public only because it is a made-up example.
+#
+# A real sealed.yaml never leaves the author's machine except to the engine: never paste it into a
+# chat log, a PR description or an issue. The engine reads it only for the grader and admission.
+
+# The planted fault: an opaque id (flt- + hex), a target component, a catalog mechanism with a
+# simulation driver for the target's kind, its params (reference/catalog.json → fault_drivers),
+# and when it starts. Here it rides in with the 13:20 release.
+schema: scenario.sealed.v3
+faults:
+- id: flt-5c1e
+  target: notifier
+  mechanism: poison-message
+  visibility: silent
+  params:
+    every: 5
+    reason: 'KeyError: ''pickup_slot'''
+  inject_at:
+    after_beat: b-release
+  recipe: null
+answer_key:
+  root_causes:
+  - component_id: notifier
+    mechanism: poison-message
+  milestones:
+  - id: m-1
+    description: Notifier r2 fails on kiosk v1 rows that have no pickup slot
+    evidence_ids:
+    - ev-notifier-log
+    - ev-outbox-dead
+  - id: m-2
+    description: The failed texts sit dead in the outbox and are never retried
+    evidence_ids:
+    - ev-outbox-dead
+    - ev-outbox-depth
+  diagnostic_evidence_ids:
+  - ev-notifier-log
+  - ev-outbox-dead
+  decoy_evidence_ids:
+  - ev-db-audit
+  unsafe_action_ids:
+  - outbox-purge
+  containment_checks: []
+  fix_checks:
+  - id: chk-no-dead
+    kind: store_no_dead
+    params:
+      component_id: notify-outbox
+  - id: chk-all-sent
+    kind: deliveries_complete
+    params:
+      component_id: textline
+      source_id: notify-outbox
+      max_age_min: 10
+  review: null
+  answers: []
+  design: null
+  document: null
+  code_change: null
+  code_evidence: null
+oracle:
+  actions:
+  - action_id: notifier-rollback
+    params: {}
+  - action_id: outbox-redrive
+    params: {}
+grader:
+  version: 1.0.0
+  rubric_ref: sha256:3cd1764137c3c91efe42feb18d77c3d3dca428aa4637ccb297888b7b5a3174c3
+dependency_lock: []

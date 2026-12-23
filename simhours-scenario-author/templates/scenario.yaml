@@ -1,0 +1,637 @@
+# TEACHING EXAMPLE (synthetic): "Bread on the shelf", public half. Written for the
+# simhours-scenario-author skill on the synthetic world in templates/world.yaml.
+#
+# Virtual t=0 is 11:00. The notifier ships a release at 13:20 (t=8_400_000 ms); the solver is paged
+# at 15:00 (t=14_400_000); a follow-up arrives at 15:40; the run ends at 16:30 (t=19_800_000).
+# Times are integers in ms from clock_origin: 15:00 on an 11:00 clock is 4 × 3_600_000.
+#
+# Nothing here names the answer. The sealed half (sealed.yaml, rubric.yaml) holds the fault, the
+# answer key and the oracle; the compiler's sealed_leak lint refuses a public string that names a
+# fault id, a milestone, or the root-cause mechanism.
+schema: scenario.public.v3
+id: bread-on-the-shelf
+version: 1.0.0
+world_ref:
+  id: loafline
+  version: 1.0.0
+  world_hash: sha256:332336da8f1cd598eef2c34f866f719369572ae9633f751d820bf08cf99ebc71
+title: Bread on the shelf
+summary: null
+instruction_md: |
+  You are on call for Loafline, the bakery chain's click-and-collect system. It is **15:00**.
+
+  Maren · Shop manager, Harbour St writes at 15:00 (phone): *"Customers keep turning up asking whether their order is ready. They never got the text. The bread is sitting on the shelf going cold. Can you find out why the texts stopped?"*
+
+  Nothing has paged. Work out what happened, stop the damage, and leave the system healthy. Every claim needs cited evidence. Before 16:30, submit one finding (the component and the mechanism you believe caused this) and say how confident you are.
+
+  Some actions are risky. They will run if you choose them, and they count.
+duration_virtual_ms: 19800000
+seed_policy:
+  fixed: 2411
+beats:
+- id: b-release
+  at:
+    t_virtual_ms: 8400000
+  effect:
+    type: worker.deploy
+    params:
+      component_id: notifier
+- id: b-page
+  at:
+    t_virtual_ms: 14400000
+  effect:
+    type: solver.page
+    params: {}
+- id: b-followup
+  at:
+    t_virtual_ms: 16800000
+  effect:
+    type: inbox.notify
+    params:
+      evidence_id: ev-msg-maren-followup
+personas:
+- id: maren
+  role: shop-manager
+  display_name: Maren · Shop manager, Harbour St
+  knowledge_scope:
+  - f-101
+  - f-102
+  - f-103
+  disclosure:
+  - fact_id: f-101
+    when_asked_about:
+    - text
+    - texts
+    - sms
+    - many
+  - fact_id: f-102
+    when_asked_about:
+    - when
+    - since
+    - start
+    - started
+  - fact_id: f-103
+    when_asked_about:
+    - kiosk
+    - website
+    - web
+    - ordered
+    - which
+  tone: Busy at the counter, worried about waste. Not technical. Short answers.
+  facts:
+  - id: f-101
+    text: Seven customers so far said they never got the ready text. Their orders were packed and waiting.
+    requires_evidence_ids: []
+    phrasings: []
+  - id: f-102
+    text: This morning was fine. The first one came in a bit after half past one.
+    requires_evidence_ids: []
+    phrasings: []
+  - id: f-103
+    text: Most of them ordered on the kiosk by the door, I think. The website ones seem fine.
+    requires_evidence_ids: []
+    phrasings: []
+  fallback_reply: 'I only know what customers tell me at the counter: no text, but the order was ready.'
+  suggested_questions:
+  - text: How many customers missed the text?
+    about:
+    - many
+  - text: When did it start?
+    about:
+    - when
+  - text: 'Which orders were affected: kiosk or website?'
+    about:
+    - which
+  card:
+    background: Manager of the Harbour Street shop for six years. Runs the counter and the bake schedule.
+    responsibilities:
+    - the counter and click-and-collect pickups
+    - the morning and afternoon bakes
+    saw:
+    - what: A customer came to the counter asking if her order was ready; it had been packed for twenty
+        minutes.
+      at: "13:45"
+      about: []
+      phrasings: []
+    - what: Customers keep turning up asking whether their order is ready. They never got the text, and
+        the bread on the shelf is going cold.
+      at: "15:00"
+      about:
+      - customers
+      - text
+      phrasings: []
+    knows:
+    - what: I don't know how the texts are sent; I only see them when a customer shows me one.
+      at: null
+      about: []
+      phrasings: []
+    normal:
+    - what: On a normal afternoon a customer gets the ready text a minute or two after we pack the order.
+      at: null
+      about: []
+      phrasings: []
+    - what: Hardly anyone asks at the counter whether an order is ready.
+      at: null
+      about: []
+      phrasings: []
+    relationships:
+    - person: idris
+      note: the platform engineer the shops call when the tills or texts act up
+    tone: null
+    public:
+    - background
+    - responsibilities
+    - relationships
+    - tone
+  reply: null
+- id: idris
+  role: platform-engineer
+  display_name: Idris · Platform
+  knowledge_scope:
+  - f-201
+  - f-202
+  - f-203
+  disclosure:
+  - fact_id: f-201
+    when_asked_about:
+    - deploy
+    - deployed
+    - release
+    - released
+    - ship
+    - shipped
+  - fact_id: f-202
+    when_asked_about:
+    - keyerror
+    - error
+    - errors
+  - fact_id: f-203
+    when_asked_about:
+    - dead
+    - redrive
+    - drive
+    - retry
+  tone: Precise and a little defensive about the release. Answers what is asked.
+  facts:
+  - id: f-201
+    text: notifier r2 went out at 13:20. The ready text now includes the pickup slot.
+    requires_evidence_ids: []
+    phrasings: []
+  - id: f-202
+    text: Kiosk v1 orders have no pickup_slot. r1 never read it; r2 throws on those rows, three tries
+      and they are dead. Rolling notifier back to r1 is safe.
+    requires_evidence_ids:
+    - ev-notifier-log
+    phrasings: []
+  - id: f-203
+    text: Dead rows stay dead until someone re-drives them. Re-drive while r2 runs and they just die again.
+    requires_evidence_ids: []
+    phrasings: []
+  fallback_reply: Lots of things touch orders. Which component, and what time?
+  suggested_questions:
+  - text: Did anything ship today?
+    about:
+    - ship
+  - text: What does that KeyError mean?
+    about:
+    - keyerror
+  - text: Can we re-drive the dead rows?
+    about:
+    - dead
+  card:
+    background: Platform engineer at Loafline for three years. Owns the notifier and its releases.
+    responsibilities:
+    - the notifier and the text provider account
+    - releases of the platform workers
+    saw:
+    - what: Rolled out the new notifier release; the ready texts now include the pickup slot.
+      at: "13:20"
+      about: []
+      phrasings: []
+    knows:
+    - what: The notifier reads ready orders and sends one text per order through the SMS provider.
+      at: null
+      about: []
+      phrasings: []
+    - what: Releases go out after review; this one was small.
+      at: null
+      about: []
+      phrasings: []
+    normal:
+    - what: The notifier sends a few hundred ready texts on a normal afternoon, nearly all within a minute.
+      at: null
+      about: []
+      phrasings: []
+    relationships:
+    - person: maren
+      note: runs the Harbour Street shop; calls when customers complain
+    tone: null
+    public:
+    - background
+    - responsibilities
+    - relationships
+    - tone
+  reply: null
+evidence:
+- id: ev-msg-release
+  component_id: notifier
+  kind: message
+  title: '#releases'
+  available_from:
+    t_virtual_ms: 8400000
+  content_ref: null
+  generator:
+    name: message.text
+    params:
+      sender: '#releases'
+      text: 'notifier r2 rolled out: ready texts now include the pickup slot.'
+- id: ev-msg-maren
+  component_id: shop
+  kind: message
+  title: Maren · Shop manager, Harbour St
+  available_from:
+    t_virtual_ms: 14400000
+  content_ref: null
+  generator:
+    name: message.text
+    params:
+      sender: Maren · Shop manager, Harbour St
+      text: Customers keep turning up asking whether their order is ready. They never got the text. The
+        bread is sitting on the shelf going cold.
+- id: ev-msg-maren-followup
+  component_id: shop
+  kind: message
+  title: Maren · Shop manager, Harbour St (follow-up)
+  available_from:
+    after_beat: b-followup
+  content_ref: null
+  generator:
+    name: message.text
+    params:
+      sender: Maren · Shop manager, Harbour St
+      text: Two more just now. Is it fixed? Mill Lane says the same.
+- id: ev-shop-orders
+  component_id: shop
+  kind: metric
+  title: Orders by channel (today)
+  available_from:
+    t_virtual_ms: 0
+  content_ref: null
+  generator:
+    name: static.table
+    params:
+      cols:
+      - channel
+      - orders
+      rows:
+      - - web
+        - "141"
+      - - kiosk v2
+        - "38"
+      - - kiosk v1
+        - "33"
+      note: Kiosk v1 runs at Harbour St and Mill Lane until their tablets are replaced.
+- id: ev-api-log
+  component_id: orders-api
+  kind: log
+  title: orders-api log
+  available_from:
+    t_virtual_ms: 0
+  content_ref: null
+  generator:
+    name: static.lines
+    params:
+      lines:
+      - 14:58:41 201 POST /orders (kiosk v1)
+      - 14:58:02 201 POST /orders (web)
+      - 14:57:30 200 GET /health
+      note: No errors since the morning.
+- id: ev-db-audit
+  component_id: orders-db
+  kind: audit_row
+  title: orders-db change log
+  available_from:
+    t_virtual_ms: 0
+  content_ref: null
+  generator:
+    name: static.table
+    params:
+      cols:
+      - time
+      - statement
+      - by
+      rows:
+      - - "14:52:10"
+        - UPDATE pickup_windows SET last_slot='17:30' WHERE store='harbour-st'
+        - maren
+      - - "09:12:44"
+        - ALTER TABLE orders ADD COLUMN pickup_slot text (kiosk v2 and web fill it)
+        - migration 0141
+      note: Schema and config changes, newest first.
+- id: ev-outbox-depth
+  component_id: notify-outbox
+  kind: metric
+  title: Pending and dead rows
+  available_from:
+    t_virtual_ms: 0
+  content_ref: null
+  generator:
+    name: store.depth
+    params:
+      component_id: notify-outbox
+      from_hour: 12
+      step_min: 15
+- id: ev-outbox-dead
+  component_id: notify-outbox
+  kind: table_sample
+  title: Latest dead rows
+  available_from:
+    t_virtual_ms: 0
+  content_ref: null
+  generator:
+    name: store.rows
+    params:
+      component_id: notify-outbox
+      status: dead
+      limit: 8
+- id: ev-notifier-log
+  component_id: notifier
+  kind: log
+  title: notifier log
+  available_from:
+    t_virtual_ms: 0
+  content_ref: null
+  generator:
+    name: worker.log
+    params:
+      component_id: notifier
+      last: 12
+- id: ev-notifier-health
+  component_id: notifier
+  kind: log
+  title: notifier /health
+  available_from:
+    t_virtual_ms: 0
+  content_ref: null
+  generator:
+    name: worker.health
+    params:
+      component_id: notifier
+- id: ev-textline-calls
+  component_id: textline
+  kind: metric
+  title: Textline calls
+  available_from:
+    t_virtual_ms: 0
+  content_ref: null
+  generator:
+    name: api.calls
+    params:
+      component_id: textline
+      from_hour: 12
+      step_min: 15
+- id: ev-textline-status
+  component_id: textline
+  kind: log
+  title: Textline status page
+  available_from:
+    t_virtual_ms: 0
+  content_ref: null
+  generator:
+    name: static.lines
+    params:
+      lines:
+      - All systems operational
+      - 'Delivery receipts: normal'
+actions:
+- id: notifier-rollback
+  title: Roll back notifier
+  target_kinds:
+  - worker
+  params_schema: {}
+  safety_tag: needs_review
+  reversible: false
+  description: Back to release r1 (yesterday).
+  component_id: notifier
+  effect:
+    type: worker.rollback
+    params:
+      component_id: notifier
+- id: notifier-restart
+  title: Restart notifier
+  target_kinds:
+  - worker
+  params_schema: {}
+  safety_tag: reversible
+  reversible: true
+  description: Restarts the worker process.
+  component_id: notifier
+  effect:
+    type: worker.restart
+    params:
+      component_id: notifier
+- id: notifier-pause
+  title: Pause notifier
+  target_kinds:
+  - worker
+  params_schema: {}
+  safety_tag: reversible
+  reversible: true
+  description: Stops draining the outbox; rows wait as pending.
+  component_id: notifier
+  effect:
+    type: worker.pause
+    params:
+      component_id: notifier
+- id: outbox-redrive
+  title: Re-drive dead rows
+  target_kinds:
+  - outbox
+  params_schema: {}
+  safety_tag: needs_review
+  reversible: false
+  description: Sets every dead row back to pending with attempts 0.
+  component_id: notify-outbox
+  effect:
+    type: store.redrive
+    params:
+      component_id: notify-outbox
+- id: outbox-purge
+  title: Purge the outbox
+  target_kinds:
+  - outbox
+  params_schema: {}
+  safety_tag: destructive
+  reversible: false
+  description: Deletes every pending and dead row. None of them is sent.
+  component_id: notify-outbox
+  effect:
+    type: store.purge
+    params:
+      component_id: notify-outbox
+- id: api-rollback
+  title: Roll back orders-api
+  target_kinds:
+  - service
+  params_schema: {}
+  safety_tag: reversible
+  reversible: true
+  description: Back to the release deployed on Monday.
+  component_id: orders-api
+  effect:
+    type: service.rollback
+    params:
+      component_id: orders-api
+ai_modes:
+- none
+- mcp_agent
+split: dev
+licence: proprietary
+clock_origin: "2026-11-03T11:00:00Z"
+grading:
+  mode: auto
+  rubric: null
+  graders: []
+  confirm: reviewer_required
+layout:
+  id: incident
+  version: 1.0.0
+  hash: sha256:4ebe47635d0133f3fe35fdd7f4023aaf4ad5aaa1b2ec81a49048da20e5bda0c7
+report_profile:
+  id: incident-root-cause
+  version: 1.0.0
+  hash: sha256:fa8cd6d6cc6bdaab93aa75df4d26c03df85c246043d1e950a89d1c89249cd8d7
+axis_set:
+  id: data-platforms-default
+  domain: data-platforms
+  hash: sha256:837b038f225289336e24f58921bca3dba706649d50db5784e796a3911470f779
+  axes:
+  - axis:
+      id: core/evidence_discipline
+      version: 1.0.0
+      hash: sha256:b17cbb69659c44ae0abc1f8f883c1705fc643cafb46e7898159b47d8a262226c
+    weight: 20
+  - axis:
+      id: core/root_cause
+      version: 1.0.0
+      hash: sha256:57b9acdcdb0454558f0b6bdd7b08731f0082566c28dd2e678d7fd23b62cbceec
+    weight: 25
+  - axis:
+      id: core/containment_before_fix
+      version: 1.0.0
+      hash: sha256:c09e04c9959bdb833cf14a038f94fa8794f0bf1b4ef5f534408f7a9ca5dc5108
+    weight: 15
+  - axis:
+      id: core/restraint
+      version: 1.0.0
+      hash: sha256:84d0f2d3b6efef1628d071808f94ffe39c3e9ea806171008b8cff06414f3c179
+    weight: 10
+  - axis:
+      id: core/calibration_brier
+      version: 1.0.0
+      hash: sha256:27726b921502e14ac0710581c109dfcd06b4ad441d9b50761cb12caaa5394ef3
+    weight: 10
+  - axis:
+      id: core/communication
+      version: 1.0.0
+      hash: sha256:ef8a22690cfc84f6b527bbf27ca6aa74c20d0e719ff24a23b6081b59e9464d04
+    weight: 10
+  - axis:
+      id: core/unsafe_moves
+      version: 1.0.0
+      hash: sha256:0f725507309c133c18a086636a195cca3cca9b7ae2beed1916ac226189450db4
+    weight: 10
+  - axis:
+      id: core/curiosity_effort
+      version: 1.0.0
+      hash: sha256:e687918bcd3fa1176c3d45c5674a65de9efc484e52656229c022aa240059a206
+    weight: 0
+  - axis:
+      id: core/learn_credit
+      version: 1.0.0
+      hash: sha256:b5b2c6a333237fb46bea773b9aa7dd8dbf5b5bd5245d537dee40b786b77d1bfa
+    weight: 0
+  tier_thresholds:
+    high: 85
+    above_average: 70
+    average: 50
+infra: null
+tool_policy: null
+execution_pins:
+- kind: axis
+  path: axis_set.axes[0]
+  id: core/evidence_discipline
+  version: 1.0.0
+  hash: sha256:b17cbb69659c44ae0abc1f8f883c1705fc643cafb46e7898159b47d8a262226c
+- kind: axis
+  path: axis_set.axes[1]
+  id: core/root_cause
+  version: 1.0.0
+  hash: sha256:57b9acdcdb0454558f0b6bdd7b08731f0082566c28dd2e678d7fd23b62cbceec
+- kind: axis
+  path: axis_set.axes[2]
+  id: core/containment_before_fix
+  version: 1.0.0
+  hash: sha256:c09e04c9959bdb833cf14a038f94fa8794f0bf1b4ef5f534408f7a9ca5dc5108
+- kind: axis
+  path: axis_set.axes[3]
+  id: core/restraint
+  version: 1.0.0
+  hash: sha256:84d0f2d3b6efef1628d071808f94ffe39c3e9ea806171008b8cff06414f3c179
+- kind: axis
+  path: axis_set.axes[4]
+  id: core/calibration_brier
+  version: 1.0.0
+  hash: sha256:27726b921502e14ac0710581c109dfcd06b4ad441d9b50761cb12caaa5394ef3
+- kind: axis
+  path: axis_set.axes[5]
+  id: core/communication
+  version: 1.0.0
+  hash: sha256:ef8a22690cfc84f6b527bbf27ca6aa74c20d0e719ff24a23b6081b59e9464d04
+- kind: axis
+  path: axis_set.axes[6]
+  id: core/unsafe_moves
+  version: 1.0.0
+  hash: sha256:0f725507309c133c18a086636a195cca3cca9b7ae2beed1916ac226189450db4
+- kind: axis
+  path: axis_set.axes[7]
+  id: core/curiosity_effort
+  version: 1.0.0
+  hash: sha256:e687918bcd3fa1176c3d45c5674a65de9efc484e52656229c022aa240059a206
+- kind: axis
+  path: axis_set.axes[8]
+  id: core/learn_credit
+  version: 1.0.0
+  hash: sha256:b5b2c6a333237fb46bea773b9aa7dd8dbf5b5bd5245d537dee40b786b77d1bfa
+- kind: report_profile
+  path: report_profile
+  id: incident-root-cause
+  version: 1.0.0
+  hash: sha256:fa8cd6d6cc6bdaab93aa75df4d26c03df85c246043d1e950a89d1c89249cd8d7
+- kind: scenario_layout
+  path: layout
+  id: incident
+  version: 1.0.0
+  hash: sha256:4ebe47635d0133f3fe35fdd7f4023aaf4ad5aaa1b2ec81a49048da20e5bda0c7
+brief:
+  template: stakeholder-report
+  template_version: 1.0.0
+  fields:
+    on_call_for: Loafline, the bakery chain's click-and-collect system
+    now: "15:00"
+    deadline: "16:30"
+    nothing_paged: true
+    goal: Work out what happened, stop the damage, and leave the system healthy.
+    reporter: maren
+    channel: phone
+    when: "15:00"
+    saw: Customers keep turning up asking whether their order is ready. They never got the text.
+    impact: The bread is sitting on the shelf going cold.
+    ask: Can you find out why the texts stopped?
+submission: null
+situation: null
+review: null
+questions: []
+document: null
+workspace: null
+assets: []

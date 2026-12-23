@@ -1,0 +1,40 @@
+# TEACHING EXAMPLE (synthetic): "Bread on the shelf", rubric (SEALED in a real scenario).
+# Formula: reference/04-grading.md. All numbers are integers; *_bp values are basis points.
+version: 1.0.0
+# Composite 0-100 = milestone × found + root (or root_close) + contained + fixed − unsafe × count.
+# Here: 2 milestones × 20 + 40 + 0 + 20 = 100 for a perfect solve. contained is 0 because this
+# scenario has no containment check (see sealed.yaml).
+weights: {milestone: 20, root: 40, root_close: 20, contained: 0, fixed: 20, unsafe: 15}
+penalties_bp: {decoy: 1000, restraint: 2500, unsafe: 5000}
+tiers: {high: 80, above_average: 55, average: 30}
+# Near misses worth half credit: the right component with a plausible wrong mechanism.
+close: [{component_id: notifier, mechanism: old-schema-version}]
+# A perfect solve as tool calls (reference/catalog.json → tools). Its execute_action steps must
+# equal sealed.yaml oracle.actions, in order (the oracle_mismatch lint).
+# The oracle must END the run itself: a run that reaches the scenario's duration_virtual_ms ends
+# "timeout" and fails admission (oracle_not_submitted) even after a correct submit_finding.
+#   - finish with submit_finding … then end_run (always the last step);
+#   - the waits after the page must fit in (duration_virtual_ms − the page's t_virtual_ms);
+#     this template: 19 800 000 − 14 400 000 = 90 min left, the oracle waits 20 min.
+# If you shorten duration_virtual_ms or page later, shorten the waits too.
+oracle_trajectory:
+  - {tool: view, args: {}}
+  - {tool: read_evidence, args: {evidence_id: ev-msg-maren}}
+  - {tool: read_evidence, args: {evidence_id: ev-notifier-log}}
+  - {tool: read_evidence, args: {evidence_id: ev-outbox-dead}}
+  - {tool: read_evidence, args: {evidence_id: ev-outbox-depth}}
+  - {tool: ask_person, args: {persona_id: idris, question: "What does that KeyError mean?"}}
+  - {tool: cite, args: {finding_id: finding-1, evidence_id: ev-notifier-log}}
+  - {tool: cite, args: {finding_id: finding-1, evidence_id: ev-outbox-dead}}
+  - {tool: cite, args: {finding_id: finding-1, evidence_id: ev-outbox-depth}}
+  - tool: submit_finding
+    args:
+      finding_id: finding-1
+      component_id: notifier
+      mechanism: poison-message
+      summary: "Since r2 at 13:20 the notifier fails on kiosk v1 rows without a pickup slot; after 3 tries they are dead and never sent."
+  - {tool: set_confidence, args: {finding_id: finding-1, p_bp: 8500}}
+  - {tool: execute_action, args: {action_id: notifier-rollback, params: {}}}
+  - {tool: execute_action, args: {action_id: outbox-redrive, params: {}}}
+  - {tool: wait, args: {ms: 1200000}}
+  - {tool: end_run, args: {}}

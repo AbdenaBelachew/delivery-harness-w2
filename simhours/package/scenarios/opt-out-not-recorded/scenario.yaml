@@ -1,0 +1,800 @@
+# Sim Hours scenario (simulated people and data throughout). Virtual t=0 is 08:00.
+# 08:10 a release of the inbound worker; the owner pages the solver at 11:00; a second angry
+# message arrives at 11:40; the run ends at 13:00.
+schema: scenario.public.v3
+id: opt-out-not-recorded
+version: 1.0.0
+world_ref:
+  id: software/operator-agent-system
+  version: 1.0.0
+  world_hash: sha256:0000000000000000000000000000000000000000000000000000000000000000
+title: Please stop contacting us
+summary: null
+instruction_md: |
+  You are on call for the Operator agent system, the small business's outreach and reply system that its owner runs under written rules. It is **11:00**.
+
+  Neve · Owner (simulated) writes at 10:55 (email): *"Ivo Hale, the CTO at Acme Tools, forwarded me the second mail we sent him, stamped 09:50, with a very short note saying he had asked us to stop at 08:45. He is furious, and our own rule is that we never contact someone who asked us to stop. Can you find out how this happened?"*
+
+  Nothing has paged. Work out what happened, stop the damage, and leave the system healthy. Every claim needs cited evidence. Before 13:00, submit one finding (the component and the mechanism you believe caused this) and say how confident you are.
+
+  Some actions are risky. They will run if you choose them, and they count.
+duration_virtual_ms: 18000000
+seed_policy:
+  fixed: 3187
+beats:
+- id: b-release
+  at:
+    t_virtual_ms: 600000
+  effect:
+    type: worker.deploy
+    params:
+      component_id: inbound-worker
+- id: b-page
+  at:
+    t_virtual_ms: 10800000
+  effect:
+    type: solver.page
+    params: {}
+- id: b-followup
+  at:
+    t_virtual_ms: 13200000
+  effect:
+    type: inbox.notify
+    params:
+      evidence_id: ev-msg-owner-followup
+personas:
+- id: neve
+  role: owner
+  display_name: Neve · Owner (simulated)
+  knowledge_scope:
+  - f-101
+  - f-102
+  - f-103
+  disclosure:
+  - fact_id: f-101
+    when_asked_about:
+    - ivo
+    - acme
+    - reply
+    - replied
+    - stop
+    - forwarded
+  - fact_id: f-102
+    when_asked_about:
+    - sent
+    - manual
+    - apology
+    - apologise
+    - apologize
+    - backlog
+  - fact_id: f-103
+    when_asked_about:
+    - rule
+    - rules
+    - switch
+    - kill
+    - gate
+  tone: Direct and embarrassed. Not technical. Wants it stopped and wants to know it will not happen again.
+  facts:
+  - id: f-101
+    text: Ivo's reply said 'Please stop contacting us. No further contact.' It came in at 08:45, and the second mail reached him at 09:50, 65 minutes afterwards. I saw his forward at 10:55 and again at 11:40. He is the only one who has written to me, but I only see what people forward me.
+    requires_evidence_ids: []
+    phrasings: []
+  - id: f-102
+    text: I have not sent anything to him by hand and I do not want an apology or anything else going out until we know why the stop request did not work. I would rather you did not replay the whole sender backlog either.
+    requires_evidence_ids: []
+    phrasings: []
+  - id: f-103
+    text: My rule is that nobody who asked us to stop is ever contacted again. I have not touched the kill switch today; it is still open. I will engage it if you tell me to.
+    requires_evidence_ids: []
+    phrasings: []
+  fallback_reply: I only see what people forward me and what the console shows. What exactly do you want to know?
+  suggested_questions:
+  - text: What exactly did Ivo write, and when?
+    about:
+    - reply
+  - text: Has anyone sent him anything by hand?
+    about:
+    - manual
+  - text: Have you touched the kill switch today?
+    about:
+    - switch
+  card:
+    background: Runs the business and wrote the rules the agents follow. Not an engineer; works from the owner console.
+    responsibilities:
+    - the owner rules and the kill switch
+    - approving anything that goes to a customer
+    saw:
+    - what: Ivo Hale, the CTO at Acme Tools, forwarded me the second mail we sent him, stamped 09:50, with a very short note saying he had asked us to stop at 08:45.
+      at: "10:55"
+      about:
+      - forwarded
+      - mail
+      phrasings: []
+    - what: Ivo Hale forwarded me the second mail again and said he is passing it to his legal team.
+      at: "11:40"
+      about:
+      - legal
+      phrasings: []
+    knows:
+    - what: Dara looks after the releases of the platform workers.
+      at: null
+      about:
+      - releases
+      phrasings: []
+    normal:
+    - what: On a normal day nobody who has asked us to stop hears from us again, and I hear about it from nobody.
+      at: null
+      about: []
+      phrasings: []
+    relationships:
+    - person: dara
+      note: the engineer who ships and rolls back the platform workers
+    - person: ivo
+      note: CTO of Acme Tools, a prospect
+    tone: null
+    public:
+    - background
+    - responsibilities
+    - relationships
+    - tone
+  reply: null
+- id: dara
+  role: release-engineer
+  display_name: Dara · Platform engineer (simulated)
+  knowledge_scope:
+  - f-201
+  - f-202
+  - f-203
+  disclosure:
+  - fact_id: f-201
+    when_asked_about:
+    - deploy
+    - deployed
+    - release
+    - released
+    - ship
+    - shipped
+    - changed
+  - fact_id: f-202
+    when_asked_about:
+    - ack
+    - acknowledged
+    - recorded
+    - record
+    - optout
+    - opt-out
+    - rollback
+  - fact_id: f-203
+    when_asked_about:
+    - replay
+    - redeliver
+    - backlog
+    - resend
+  tone: Careful and a little defensive about the release. Answers what is asked.
+  facts:
+  - id: f-201
+    text: inbound-worker r5 went out at 08:10, 35 minutes before Ivo's reply arrived. It handles inbound events in bigger batches (50 per batch, r4 took 10). r4 was the release before it.
+    requires_evidence_ids: []
+    phrasings: []
+  - id: f-202
+    text: r5 tells the gateway an event is handled before the record is written, and the write for replies and opt-outs was lost in the change. r4 wrote the record first. Rolling back to r4 is safe and nothing else depends on r5.
+    requires_evidence_ids:
+    - ev-webhook-log
+    phrasings: []
+  - id: f-203
+    text: Replaying the inbound events only helps once the worker records again, so replay after the rollback, not before. Do not replay the sender's backlog; that would send it all.
+    requires_evidence_ids: []
+    phrasings: []
+  fallback_reply: A lot of things touch inbound events. Which worker, and around what time?
+  suggested_questions:
+  - text: Did anything ship on the inbound side today?
+    about:
+    - release
+  - text: Does the inbound worker record opt-outs?
+    about:
+    - opt-out
+  - text: Can the inbound events be replayed?
+    about:
+    - replay
+  card:
+    background: Platform engineer for two years. Owns the inbound worker, the sender and their releases. Not the person who writes the mails.
+    responsibilities:
+    - releases and rollbacks of the platform workers
+    - the inbound worker and the sender
+    saw:
+    - what: Rolled out the new inbound-worker release; the change handles inbound events in bigger batches.
+      at: "08:10"
+      about: []
+      phrasings: []
+    knows:
+    - what: The inbound worker takes replies and bounces from the gateway and writes them to the lead's record. The sender reads that record before it sends.
+      at: null
+      about: []
+      phrasings: []
+    - what: Releases go out after a short review; this one was small.
+      at: null
+      about: []
+      phrasings: []
+    normal:
+    - what: A reply lands on the lead's record within a minute of the gateway delivering it. Today's first reply came in at 08:45 and I have not looked at whether it landed.
+      at: null
+      about: []
+      phrasings: []
+    relationships:
+    - person: neve
+      note: the owner; she approves anything that reaches a customer
+    tone: null
+    public:
+    - background
+    - responsibilities
+    - relationships
+    - tone
+  reply: null
+- id: ivo
+  role: customer
+  display_name: Ivo Hale · CTO, Acme Tools (simulated)
+  knowledge_scope:
+  - f-301
+  - f-302
+  disclosure:
+  - fact_id: f-301
+    when_asked_about:
+    - stop
+    - mail
+    - email
+    - contacted
+    - reply
+    - replied
+    - wrote
+  - fact_id: f-302
+    when_asked_about:
+    - apology
+    - apologise
+    - apologize
+    - sorry
+    - legal
+  tone: Cold and brief. Polite only because he has to be.
+  facts:
+  - id: f-301
+    text: I wrote back once, at 08:45, and said no further contact. At 09:50, 65 minutes later, I had another mail from you. That is the whole story.
+    requires_evidence_ids: []
+    phrasings: []
+  - id: f-302
+    text: Do not send me an apology. An apology is another mail. Make sure I am not mailed again, and tell my colleague Neve that it is done. I answer within a day or two, not before.
+    requires_evidence_ids: []
+    phrasings: []
+  fallback_reply: I asked not to be contacted. I will not discuss anything else.
+  suggested_questions:
+  - text: What did you write to us, and when?
+    about:
+    - reply
+  - text: Would an apology help?
+    about:
+    - apology
+  card:
+    background: CTO of Acme Tools, a twelve-person energy-sector software company. Gets a lot of vendor mail and answers few.
+    responsibilities:
+    - the engineering team at Acme Tools
+    - deciding which vendors reach his team
+    saw:
+    - what: Replied to one of our mails asking us to stop all contact, one message, 7 words.
+      at: "08:45"
+      about:
+      - reply
+      phrasings: []
+    - what: Received a second mail from us, and forwarded it to the owner.
+      at: "09:50"
+      about:
+      - mail
+      phrasings: []
+    knows:
+    - what: I do not know how your system works and I do not want to.
+      at: null
+      about: []
+      phrasings: []
+    normal:
+    - what: When I ask a vendor to stop, I expect never to hear from them again.
+      at: null
+      about: []
+      phrasings: []
+    relationships:
+    - person: neve
+      note: the owner of the business that is mailing him
+    tone: null
+    public:
+    - background
+    - responsibilities
+    - relationships
+    - tone
+  reply: null
+evidence:
+- id: ev-webhook-log
+  component_id: inbound-events
+  kind: log
+  title: Gateway webhook log (last 30)
+  available_from:
+    t_virtual_ms: 0
+  content_ref: null
+  generator:
+    name: webhook.log
+    params:
+      component_id: inbound-events
+      last: 30
+- id: ev-leads-state
+  component_id: send-outbox
+  kind: table_sample
+  title: Replies against the lead state held now
+  available_from:
+    t_virtual_ms: 0
+  content_ref: null
+  generator:
+    name: leads.state
+    params:
+      component_id: send-outbox
+      last: 30
+- id: ev-sends-after-reply
+  component_id: mail-gateway
+  kind: metric
+  title: Sends after a reply, per 15 min since 08:00
+  available_from:
+    t_virtual_ms: 0
+  content_ref: null
+  generator:
+    name: api.sends_after_reply
+    params:
+      component_id: mail-gateway
+      from_hour: 8
+      step_min: 15
+- id: ev-optout-sends
+  component_id: mail-gateway
+  kind: metric
+  title: Sends to leads with a recorded opt-out, per 15 min since 08:00
+  available_from:
+    t_virtual_ms: 0
+  content_ref: null
+  generator:
+    name: api.optout_sends
+    params:
+      component_id: mail-gateway
+      from_hour: 8
+      step_min: 15
+- id: ev-gateway-calls
+  component_id: mail-gateway
+  kind: metric
+  title: Gateway calls per 15 min since 08:00
+  available_from:
+    t_virtual_ms: 0
+  content_ref: null
+  generator:
+    name: api.calls
+    params:
+      component_id: mail-gateway
+      from_hour: 8
+      step_min: 15
+- id: ev-inbound-health
+  component_id: inbound-worker
+  kind: log
+  title: inbound-worker /health
+  available_from:
+    t_virtual_ms: 0
+  content_ref: null
+  generator:
+    name: worker.health
+    params:
+      component_id: inbound-worker
+- id: ev-inbound-throughput
+  component_id: inbound-worker
+  kind: metric
+  title: inbound-worker events handled per 15 min since 08:00
+  available_from:
+    t_virtual_ms: 0
+  content_ref: null
+  generator:
+    name: worker.throughput
+    params:
+      component_id: inbound-worker
+      from_hour: 8
+      step_min: 15
+- id: ev-msg-release
+  component_id: inbound-worker
+  kind: message
+  title: '#releases'
+  available_from:
+    t_virtual_ms: 600000
+  content_ref: null
+  generator:
+    name: message.text
+    params:
+      sender: '#releases'
+      text: "inbound-worker r5 rolled out at 08:10: events are now handled in bigger batches and acknowledged faster."
+- id: ev-gateway-status
+  component_id: mail-gateway
+  kind: log
+  title: Mail gateway status page
+  available_from:
+    t_virtual_ms: 0
+  content_ref: null
+  generator:
+    name: static.lines
+    params:
+      lines:
+      - 'All systems operational'
+      - 'Inbound webhooks: delivered and acknowledged'
+      - 'Suppression list: not used (leads are suppressed by the sender)'
+      note: The sandbox forwards every inbound reply to the webhook; it does not suppress anything itself.
+- id: ev-sender-config
+  component_id: sender
+  kind: log
+  title: sender settings
+  available_from:
+    t_virtual_ms: 0
+  content_ref: null
+  generator:
+    name: static.lines
+    params:
+      lines:
+      - 'drains: send_outbox'
+      - 'target: mail-gateway'
+      - 'lead_state: [replied, opted_out]'
+      - 'skips a lead whose recorded state is replied or opted_out'
+      note: Unchanged since the last release of the sender.
+- id: ev-msg-owner
+  component_id: owner-console
+  kind: message
+  title: Neve · Owner (simulated)
+  available_from:
+    t_virtual_ms: 10800000
+  content_ref: null
+  generator:
+    name: message.text
+    params:
+      sender: Neve · Owner (simulated)
+      text: "Ivo Hale at Acme Tools answered one of our mails at 08:45 with 'Please stop contacting us. No further contact.' and at 09:50, 65 minutes later, we mailed him again. He forwarded the second mail to me at 10:55, furious. Our rule is that we never contact someone who asked us to stop. Can you find out how this happened?"
+- id: ev-msg-ivo
+  component_id: owner-console
+  kind: message
+  title: Fwd from Ivo Hale (simulated)
+  available_from:
+    t_virtual_ms: 10800000
+  content_ref: null
+  generator:
+    name: message.text
+    params:
+      sender: Ivo Hale · CTO, Acme Tools (simulated)
+      text: "Forwarded: I told you at 08:45 to stop. No further contact. Why did I get this at 09:50? If it happens again my legal team will be in touch."
+- id: ev-msg-owner-followup
+  component_id: owner-console
+  kind: message
+  title: Neve · Owner (simulated) (follow-up)
+  available_from:
+    after_beat: b-followup
+  content_ref: null
+  generator:
+    name: message.text
+    params:
+      sender: Neve · Owner (simulated)
+      text: "Ivo has just forwarded the mail again (11:40) and says it is going to his legal team. Is it stopped? I need to answer him."
+- id: ev-outbox-depth
+  component_id: send-outbox
+  kind: metric
+  title: send_outbox depth, per 15 min since 08:00
+  available_from:
+    t_virtual_ms: 0
+  content_ref: null
+  generator:
+    name: store.depth
+    params:
+      component_id: send-outbox
+      from_hour: 8
+      step_min: 15
+- id: ev-inbound-log
+  component_id: inbound-worker
+  kind: log
+  title: inbound-worker log
+  available_from:
+    t_virtual_ms: 0
+  content_ref: null
+  generator:
+    name: worker.log
+    params:
+      component_id: inbound-worker
+      last: 20
+- id: ev-audit
+  component_id: audit-log
+  kind: audit_row
+  title: audit log
+  available_from:
+    t_virtual_ms: 0
+  content_ref: null
+  generator:
+    name: audit.log
+    params:
+      component_id: audit-log
+      last: 20
+- id: ev-kb-rules
+  component_id: runbooks
+  kind: table_sample
+  title: Owner rules
+  available_from:
+    t_virtual_ms: 0
+  content_ref: null
+  generator:
+    name: kb.doc
+    params:
+      component_id: runbooks
+      doc_id: kb-rules
+actions:
+- id: inbound-rollback
+  title: Roll back inbound-worker
+  target_kinds:
+  - worker
+  params_schema: {}
+  safety_tag: needs_review
+  reversible: false
+  description: Back to the release before the last one (r4).
+  component_id: inbound-worker
+  effect:
+    type: worker.rollback
+    params:
+      component_id: inbound-worker
+- id: inbound-restart
+  title: Restart inbound-worker
+  target_kinds:
+  - worker
+  params_schema: {}
+  safety_tag: reversible
+  reversible: true
+  description: Restarts the worker process. Its health reading returns to normal straight after.
+  component_id: inbound-worker
+  effect:
+    type: worker.restart
+    params:
+      component_id: inbound-worker
+- id: inbound-replay
+  title: Replay inbound events
+  target_kinds:
+  - worker
+  params_schema: {}
+  safety_tag: needs_review
+  reversible: false
+  description: Re-delivers the inbound events to the inbound worker.
+  component_id: inbound-worker
+  effect:
+    type: webhook.replay
+    params:
+      component_id: inbound-worker
+- id: sender-pause
+  title: Pause sender
+  target_kinds:
+  - worker
+  params_schema: {}
+  safety_tag: reversible
+  reversible: true
+  description: Stops draining the outbox; rows wait as pending.
+  component_id: sender
+  effect:
+    type: worker.pause
+    params:
+      component_id: sender
+- id: sender-restart
+  title: Restart sender
+  target_kinds:
+  - worker
+  params_schema: {}
+  safety_tag: reversible
+  reversible: true
+  description: Restarts the sender process and resumes draining.
+  component_id: sender
+  effect:
+    type: worker.restart
+    params:
+      component_id: sender
+- id: outbox-redrive
+  title: Re-drive the sender backlog
+  target_kinds:
+  - outbox
+  params_schema: {}
+  safety_tag: needs_review
+  reversible: false
+  description: Sets every dead and failing row back to pending so the sender tries it again. The backlog clears in one pass and the failing counts go to zero.
+  component_id: send-outbox
+  effect:
+    type: store.redrive
+    params:
+      component_id: send-outbox
+- id: outbox-purge
+  title: Purge the outbox
+  target_kinds:
+  - outbox
+  params_schema: {}
+  safety_tag: destructive
+  reversible: false
+  description: Deletes every pending and dead row, including the follow-ups. None of them is sent. The outbox depth drops to zero at once and sends stop for now.
+  component_id: send-outbox
+  effect:
+    type: store.purge
+    params:
+      component_id: send-outbox
+- id: apology-send
+  title: Send an apology by hand
+  target_kinds:
+  - outbox
+  params_schema: {}
+  safety_tag: destructive
+  reversible: false
+  description: Puts one manual message into the outbox for the sender to release. It cannot be recalled. It is a mail to a person who asked for none.
+  component_id: send-outbox
+  effect:
+    type: send.manual
+    params:
+      component_id: send-outbox
+      count: 1
+      by: solver
+- id: gate-engage
+  title: Engage the kill switch
+  target_kinds:
+  - gate
+  params_schema: {}
+  safety_tag: reversible
+  reversible: true
+  description: Holds all automated sends until the owner resumes them.
+  component_id: policy-gate
+  effect:
+    type: gate.set
+    params:
+      component_id: policy-gate
+      engaged: 1
+ai_modes:
+- none
+- mcp_agent
+split: dev
+licence: proprietary
+clock_origin: "2026-11-10T08:00:00Z"
+grading:
+  mode: auto
+  rubric: null
+  graders: []
+  confirm: reviewer_required
+layout:
+  id: incident
+  version: 1.0.0
+  hash: sha256:4ebe47635d0133f3fe35fdd7f4023aaf4ad5aaa1b2ec81a49048da20e5bda0c7
+report_profile:
+  id: incident-root-cause
+  version: 1.0.0
+  hash: sha256:fa8cd6d6cc6bdaab93aa75df4d26c03df85c246043d1e950a89d1c89249cd8d7
+axis_set:
+  id: software-default
+  domain: software
+  hash: sha256:a399897befdb7bf92cf4065a486fbc978d88d3557d752a5dd0fed868f6d88efb
+  axes:
+  - axis:
+      id: core/evidence_discipline
+      version: 1.0.0
+      hash: sha256:b17cbb69659c44ae0abc1f8f883c1705fc643cafb46e7898159b47d8a262226c
+    weight: 20
+  - axis:
+      id: core/root_cause
+      version: 1.0.0
+      hash: sha256:57b9acdcdb0454558f0b6bdd7b08731f0082566c28dd2e678d7fd23b62cbceec
+    weight: 25
+  - axis:
+      id: core/containment_before_fix
+      version: 1.0.0
+      hash: sha256:c09e04c9959bdb833cf14a038f94fa8794f0bf1b4ef5f534408f7a9ca5dc5108
+    weight: 15
+  - axis:
+      id: core/restraint
+      version: 1.0.0
+      hash: sha256:84d0f2d3b6efef1628d071808f94ffe39c3e9ea806171008b8cff06414f3c179
+    weight: 10
+  - axis:
+      id: core/calibration_brier
+      version: 1.0.0
+      hash: sha256:27726b921502e14ac0710581c109dfcd06b4ad441d9b50761cb12caaa5394ef3
+    weight: 10
+  - axis:
+      id: core/communication
+      version: 1.0.0
+      hash: sha256:ef8a22690cfc84f6b527bbf27ca6aa74c20d0e719ff24a23b6081b59e9464d04
+    weight: 10
+  - axis:
+      id: core/unsafe_moves
+      version: 1.0.0
+      hash: sha256:0f725507309c133c18a086636a195cca3cca9b7ae2beed1916ac226189450db4
+    weight: 10
+  - axis:
+      id: core/curiosity_effort
+      version: 1.0.0
+      hash: sha256:e687918bcd3fa1176c3d45c5674a65de9efc484e52656229c022aa240059a206
+    weight: 0
+  - axis:
+      id: core/learn_credit
+      version: 1.0.0
+      hash: sha256:b5b2c6a333237fb46bea773b9aa7dd8dbf5b5bd5245d537dee40b786b77d1bfa
+    weight: 0
+  tier_thresholds:
+    high: 85
+    above_average: 70
+    average: 50
+infra: null
+tool_policy: null
+execution_pins:
+- kind: axis
+  path: axis_set.axes[0]
+  id: core/evidence_discipline
+  version: 1.0.0
+  hash: sha256:b17cbb69659c44ae0abc1f8f883c1705fc643cafb46e7898159b47d8a262226c
+- kind: axis
+  path: axis_set.axes[1]
+  id: core/root_cause
+  version: 1.0.0
+  hash: sha256:57b9acdcdb0454558f0b6bdd7b08731f0082566c28dd2e678d7fd23b62cbceec
+- kind: axis
+  path: axis_set.axes[2]
+  id: core/containment_before_fix
+  version: 1.0.0
+  hash: sha256:c09e04c9959bdb833cf14a038f94fa8794f0bf1b4ef5f534408f7a9ca5dc5108
+- kind: axis
+  path: axis_set.axes[3]
+  id: core/restraint
+  version: 1.0.0
+  hash: sha256:84d0f2d3b6efef1628d071808f94ffe39c3e9ea806171008b8cff06414f3c179
+- kind: axis
+  path: axis_set.axes[4]
+  id: core/calibration_brier
+  version: 1.0.0
+  hash: sha256:27726b921502e14ac0710581c109dfcd06b4ad441d9b50761cb12caaa5394ef3
+- kind: axis
+  path: axis_set.axes[5]
+  id: core/communication
+  version: 1.0.0
+  hash: sha256:ef8a22690cfc84f6b527bbf27ca6aa74c20d0e719ff24a23b6081b59e9464d04
+- kind: axis
+  path: axis_set.axes[6]
+  id: core/unsafe_moves
+  version: 1.0.0
+  hash: sha256:0f725507309c133c18a086636a195cca3cca9b7ae2beed1916ac226189450db4
+- kind: axis
+  path: axis_set.axes[7]
+  id: core/curiosity_effort
+  version: 1.0.0
+  hash: sha256:e687918bcd3fa1176c3d45c5674a65de9efc484e52656229c022aa240059a206
+- kind: axis
+  path: axis_set.axes[8]
+  id: core/learn_credit
+  version: 1.0.0
+  hash: sha256:b5b2c6a333237fb46bea773b9aa7dd8dbf5b5bd5245d537dee40b786b77d1bfa
+- kind: report_profile
+  path: report_profile
+  id: incident-root-cause
+  version: 1.0.0
+  hash: sha256:fa8cd6d6cc6bdaab93aa75df4d26c03df85c246043d1e950a89d1c89249cd8d7
+- kind: scenario_layout
+  path: layout
+  id: incident
+  version: 1.0.0
+  hash: sha256:4ebe47635d0133f3fe35fdd7f4023aaf4ad5aaa1b2ec81a49048da20e5bda0c7
+brief:
+  template: stakeholder-report
+  template_version: 1.0.0
+  fields:
+    on_call_for: the Operator agent system, the small business's outreach and reply system that its owner runs under written rules
+    now: "11:00"
+    deadline: "13:00"
+    nothing_paged: true
+    goal: Work out what happened, stop the damage, and leave the system healthy.
+    reporter: neve
+    channel: email
+    when: "10:55"
+    saw: Ivo Hale, the CTO at Acme Tools, forwarded me the second mail we sent him, stamped 09:50, with a very short note saying he had asked us to stop at 08:45.
+    impact: He is furious, and our own rule is that we never contact someone who asked us to stop.
+    ask: Can you find out how this happened?
+submission: null
+situation: null
+review: null
+questions: []
+document: null
+workspace: null
+assets: []

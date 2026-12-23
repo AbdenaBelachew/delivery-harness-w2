@@ -1,0 +1,40 @@
+# TEACHING EXAMPLE (synthetic): the blocks that turn the auto scenario "Bread on the shelf"
+# (templates/scenario.yaml) into a HYBRID one (spec 42 §3). Paste them at the top level of
+# scenario.yaml and keep sealed.yaml and rubric.yaml as they are.
+#
+# grading.mode: hybrid means: the deterministic grader scores the run from the sealed half as
+# before (its answer key stays sealed), AND reviewers and/or the tenx autograder score the trainee's
+# written answers against this PUBLIC rubric. The two scores are reported side by side.
+#
+# The public rubric must never repeat the sealed half: no fault id, milestone, check id or
+# root-cause mechanism in any criterion or descriptor (the sealed_leak lint applies here too).
+# Ask for judgement the grader cannot check: how they would explain it, what they would change.
+grading:
+  mode: hybrid
+  graders: [reviewer]
+  confirm: reviewer_required
+  rubric:
+    version: 1.0.0
+    criteria:
+      - id: customer-update
+        title: Update for the shops
+        description: A short update Maren can read to customers and staff, written while the incident is still open.
+        weight: 50
+        evidence: [person.replied]
+        levels:
+          - {score: 0, descriptor: "No update, or one only an engineer could follow."}
+          - {score: 50, descriptor: "Clear, but promises a time or a cause the evidence does not support."}
+          - {score: 100, descriptor: "Plain words, what customers should do now, and only what is known, with when the next update comes."}
+      - id: prevention
+        title: What would stop it happening again
+        description: Proposes changes to process or monitoring, not just this fix, with their trade-offs.
+        weight: 50
+        evidence: [evidence.cited]
+        levels:
+          - {score: 0, descriptor: "Nothing beyond the fix itself."}
+          - {score: 50, descriptor: "One sensible change without its cost or owner."}
+          - {score: 100, descriptor: "Two or three ranked changes (release checks, an alarm, a runbook step), each with an owner and its cost."}
+submission:
+  fields:
+    - {id: customer_update, kind: text, label: "Your update for the shops", required: true}
+    - {id: prevention, kind: text, label: "What would stop this happening again?", required: true}

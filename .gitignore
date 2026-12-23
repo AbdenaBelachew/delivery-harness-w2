@@ -28,3 +28,8 @@ docker-backups/
 
 # operator service local database
 operator.db*
+
+# Sim Hours sealed halves and the upload zips that contain them (never commit or share)
+simhours/package/scenarios/*/sealed.yaml
+simhours/package/scenarios/*/rubric.yaml
+simhours/package/*.zip

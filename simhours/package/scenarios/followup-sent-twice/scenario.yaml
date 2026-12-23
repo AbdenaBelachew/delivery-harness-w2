@@ -1,0 +1,637 @@
+# Followup sent twice: a prospect got the same follow-up mail two times, minutes apart.
+schema: scenario.public.v3
+id: followup-sent-twice
+version: 1.0.0
+world_ref:
+  id: software/operator-agent-system
+  version: 1.0.0
+  world_hash: sha256:0000000000000000000000000000000000000000000000000000000000000000
+title: The follow-up that came twice
+summary: null
+instruction_md: |
+  You are on call for the operator agent system that follows up with pilot prospects. It is **10:00**.
+
+  Nadia Okafor · Owner (simulated) writes at 09:38 (email): *"Kofi Brook, the CTO at Dunmore Freight, wrote back at 09:38 that he got the same follow-up twice. The first came at 09:15 and the second at 09:19. He says it looks careless, and 3 other prospects have had a follow-up since 07:30, so some may have been mailed twice. Can you find out why the follow-up went out twice and stop it?"*
+
+  Nothing has paged. Work out what happened, stop the damage, and leave the system healthy. Every claim needs cited evidence. Before 11:30, submit one finding (the component and the mechanism you believe caused this) and say how confident you are.
+
+  Some actions are risky. They will run if you choose them, and they count.
+duration_virtual_ms: 16200000
+seed_policy:
+  fixed: 4411
+beats:
+- id: b-page
+  at:
+    t_virtual_ms: 7200000
+  effect:
+    type: solver.page
+    params: {}
+- id: b-followup
+  at:
+    t_virtual_ms: 9300000
+  effect:
+    type: inbox.notify
+    params:
+      evidence_id: ev-msg-owner-followup
+personas:
+- id: nadia
+  role: owner
+  display_name: Nadia Okafor · Owner (simulated)
+  knowledge_scope: [f-101, f-102, f-103]
+  disclosure:
+  - fact_id: f-101
+    when_asked_about: [follow, followup, twice, duplicate, duplicates, mail, mails]
+  - fact_id: f-102
+    when_asked_about: [kofi, dunmore, complaint, complained]
+  - fact_id: f-103
+    when_asked_about: [purge, delete, clear, redrive, queue, outbox, cancel]
+  tone: Brisk and a little embarrassed. Short sentences. Cares about prospects not feeling spammed.
+  facts:
+  - id: f-101
+    text: The follow-up is meant to go once per prospect, 3 days after the first mail. I have not changed the follow-up wording or the schedule. It is still every 15 minutes.
+    requires_evidence_ids: []
+    phrasings: []
+  - id: f-102
+    text: Kofi Brook wrote at 09:38 that the same follow-up reached him at 09:15 and again at 09:19. He is a prospect, not a complaint I can brush off.
+    requires_evidence_ids: []
+    phrasings: []
+  - id: f-103
+    text: Please do not purge the outbox or the task queue. Real follow-ups are waiting in there for prospects who were mailed once. I want each prospect mailed once, not nobody mailed.
+    requires_evidence_ids: []
+    phrasings: []
+  fallback_reply: I only know what Kofi wrote and that the follow-up should go once. Ask me about that.
+  suggested_questions:
+  - text: Did anything change in the follow-up wording or schedule?
+    about: [follow]
+  - text: What did Kofi say exactly?
+    about: [kofi]
+  - text: Should I clear the outbox or the task queue?
+    about: [purge]
+  card:
+    background: Owner of the pilot business. Not an engineer. Approves anything that reaches customers.
+    responsibilities:
+    - the follow-up wording and schedule
+    - the kill switch and approvals
+    saw:
+    - what: Kofi Brook, the CTO at Dunmore Freight, wrote back that he got the same follow-up twice. The first came at 09:15 and the second at 09:19. Three other prospects have had a follow-up since 07:30 and I do not know which of them got it twice.
+      at: "09:38"
+      about: [kofi, followup, twice]
+      phrasings: []
+    - what: I changed nothing in the follow-up wording or the 15 minute schedule this week, and the weekly report on day 10 at 09:00 showed 9 follow-ups sent and 0 complaints.
+      at: "08:00"
+      about: [followup, schedule]
+      phrasings: []
+    knows:
+    - what: I do not know how the follow-up tasks are created. I only write the wording.
+      at: null
+      about: [tasks]
+      phrasings: []
+    normal:
+    - what: Each prospect gets one follow-up, one task and one mail, about 15 minutes apart at most from task to mail.
+      at: null
+      about: [followup]
+      phrasings: []
+    relationships:
+    - person: sam
+      note: the operator engineer who keeps the agents running
+    - person: kofi
+      note: the CTO at Dunmore Freight, a pilot prospect
+    tone: null
+    public: [background, responsibilities, relationships, tone]
+  reply: null
+- id: kofi
+  role: customer
+  display_name: Kofi Brook · CTO, Dunmore Freight (simulated)
+  knowledge_scope: [f-201, f-202]
+  disclosure:
+  - fact_id: f-201
+    when_asked_about: [twice, two, duplicate, same, mail, mails, followup, "0915", "0919"]
+  - fact_id: f-202
+    when_asked_about: [reply, replied, answer, interested, decide]
+  tone: Polite and dry. Notices details. Replies in a line or two.
+  facts:
+  - id: f-201
+    text: I got the same follow-up twice, word for word. The first at 09:15 and the second at 09:19. The subject line and the text were identical.
+    requires_evidence_ids: []
+    phrasings: []
+  - id: f-202
+    text: I had not replied to the first mail. I am still interested, but two identical mails four minutes apart make me wonder how your system is run.
+    requires_evidence_ids: []
+    phrasings: []
+  fallback_reply: I wrote what I have to say. Why did I get it twice?
+  suggested_questions:
+  - text: When exactly did the two mails reach you?
+    about: ["0915"]
+  - text: Were the two mails different in any way?
+    about: [same]
+  card:
+    background: CTO at Dunmore Freight, a freight software company. Final say on technical choices. Simulated prospect.
+    responsibilities:
+    - the technical choice for the pilot
+    saw:
+    - what: Got a follow-up mail at 09:15 and the same mail again at 09:19, with the same subject and the same text.
+      at: "09:15"
+      about: [followup, twice, mail]
+      phrasings: []
+    - what: Replied at 09:38 that I got the same follow-up twice.
+      at: "09:38"
+      about: [reply, twice]
+      phrasings: []
+    knows:
+    - what: I do not know how your system works. I only see what it sends to me.
+      at: null
+      about: [system]
+      phrasings: []
+    normal:
+    - what: A vendor follow-up comes once.
+      at: null
+      about: [followup]
+      phrasings: []
+    relationships:
+    - person: nadia
+      note: the owner who wrote to me first
+    tone: null
+    public: [background, responsibilities, relationships, tone]
+  reply: null
+- id: sam
+  role: operator-engineer
+  display_name: Sam Whitlow · Operator engineer (simulated)
+  knowledge_scope: [f-301, f-302, f-303]
+  disclosure:
+  - fact_id: f-301
+    when_asked_about: [scheduler, job, jobs, followups, run, runs, cron, lock]
+  - fact_id: f-302
+    when_asked_about: [rollback, fix, repair, restart, release, deploy]
+  - fact_id: f-303
+    when_asked_about: [gateway, retry, retries, agent, draft, drafts, drafted]
+  tone: Calm and precise. Answers what is asked and no more.
+  facts:
+  - id: f-301
+    text: The scheduler runs the followups job every 15 minutes and each run should finish before the next one starts. It also has a catch-up check 3 minutes after every start, which starts the job again if the last run has no end time yet. Do not trust the status column alone. Look at when each run started and when it ended.
+    requires_evidence_ids: [ev-cron-runs]
+    phrasings: []
+  - id: f-302
+    text: Restarting the scheduler only drops the run in flight and the next ones start the same way. Roll the scheduler back to the previous release, then look at the run history for a while. Do not touch the queue or the outbox, the tasks already there are real.
+    requires_evidence_ids: [ev-scheduler-release]
+    phrasings: []
+  - id: f-303
+    text: The mail gateway only retries when it gets an error, and it keys every send on the outbox row, so a retry would carry the same key. The outreach agent drafts once per task. If it drafted twice there would be two tasks, so count the tasks.
+    requires_evidence_ids: []
+    phrasings: []
+  fallback_reply: Which component and which time? The scheduler, the agent and the gateway all look alike from here.
+  suggested_questions:
+  - text: How does the followups job run?
+    about: [job]
+  - text: Could the mail gateway have sent the mail twice?
+    about: [gateway]
+  - text: How do I get the follow-ups back to once per prospect?
+    about: [fix]
+  card:
+    background: Operator engineer for two years. Keeps the agents, the scheduler and the queues running. Not the owner of the wording.
+    responsibilities:
+    - the scheduler and its standing jobs
+    - the agent workers and the mail gateway account
+    saw:
+    - what: Deployed the scheduler release 2.7.0 on day 10 at 07:20; every followups run since then has shown ok. The mail gateway showed 0 errors and 0 retries since 08:00.
+      at: "08:00"
+      about: [scheduler, release]
+      phrasings: []
+    knows:
+    - what: Every follow-up task becomes one draft and one outbox row, so a prospect mailed twice means two tasks.
+      at: null
+      about: [tasks, agents]
+      phrasings: []
+    normal:
+    - what: On a normal day the followups job starts every 15 minutes, each run ends within 2 minutes, and the queue sees one task per prospect.
+      at: null
+      about: [job]
+      phrasings: []
+    relationships:
+    - person: nadia
+      note: the owner; asks me when something reaches a customer wrong
+    tone: null
+    public: [background, responsibilities, relationships, tone]
+  reply: null
+evidence:
+- id: ev-msg-kofi
+  component_id: outreach-agent
+  kind: message
+  title: Kofi Brook · CTO, Dunmore Freight (reply, 09:38)
+  available_from:
+    t_virtual_ms: 5880000
+  content_ref: null
+  generator:
+    name: message.text
+    params:
+      sender: Kofi Brook · CTO, Dunmore Freight (simulated)
+      text: I got the same follow-up twice, at 09:15 and at 09:19, with the same subject and the same text. Why did it come two times?
+- id: ev-send-log
+  component_id: send-outbox
+  kind: log
+  title: Follow-up mails sent, 07:30 to 09:19
+  available_from:
+    t_virtual_ms: 0
+  content_ref: null
+  generator:
+    name: static.table
+    params:
+      cols: [time, lead, task id, outbox row, gateway key]
+      rows:
+      - ["09:19", c004-p1 (Kofi Brook), t-5518, "931204", k-931204]
+      - ["09:15", c004-p1 (Kofi Brook), t-5511, "931198", k-931198]
+      - ["09:04", c011-p1, t-5503, "931187", k-931187]
+      - ["09:00", c011-p1, t-5497, "931181", k-931181]
+      - ["08:34", c007-p1, t-5460, "931140", k-931140]
+      - ["08:30", c007-p1, t-5455, "931133", k-931133]
+      - ["07:49", c009-p1, t-5402, "931066", k-931066]
+      - ["07:45", c009-p1, t-5398, "931061", k-931061]
+      note: 8 follow-up mails since 07:30 to 4 prospects, each prospect twice, 4 minutes apart or less. Every mail has its own task, its own outbox row and its own gateway key.
+- id: ev-cron-runs
+  component_id: scheduler
+  kind: log
+  title: followups runs (last 20, 15 min schedule)
+  available_from:
+    t_virtual_ms: 0
+  content_ref: null
+  generator:
+    name: cron.runs
+    params:
+      component_id: scheduler
+      job: followups
+      last: 20
+- id: ev-cron-jobs
+  component_id: scheduler
+  kind: log
+  title: scheduler standing jobs
+  available_from:
+    t_virtual_ms: 0
+  content_ref: null
+  generator:
+    name: cron.jobs
+    params:
+      component_id: scheduler
+- id: ev-run-times
+  component_id: scheduler
+  kind: table_sample
+  title: followups runs, start and end times, 08:30 to 09:30
+  available_from:
+    t_virtual_ms: 0
+  content_ref: null
+  generator:
+    name: static.table
+    params:
+      cols: [run id, started, ended, tasks enqueued]
+      rows:
+      - [r-2231, "09:30:00", "09:35:12", "1"]
+      - [r-2230, "09:18:00", "09:23:41", "1"]
+      - [r-2229, "09:15:00", "09:20:07", "1"]
+      - [r-2228, "09:03:00", "09:08:50", "1"]
+      - [r-2227, "09:00:00", "09:05:34", "1"]
+      note: Run times 08:30 to 09:30, one row per run. Runs ended in under 2 minutes before 07:20.
+- id: ev-queue-by-task
+  component_id: agent-tasks
+  kind: metric
+  title: agent-tasks queue, depth by task type
+  available_from:
+    t_virtual_ms: 0
+  content_ref: null
+  generator:
+    name: store.depth_by
+    params:
+      component_id: agent-tasks
+      by: task
+- id: ev-gateway-log
+  component_id: mail-gateway
+  kind: log
+  title: Mail gateway (sandbox), deliveries and retries since 07:30
+  available_from:
+    t_virtual_ms: 0
+  content_ref: null
+  generator:
+    name: static.table
+    params:
+      cols: [measure, value]
+      rows:
+      - [deliveries accepted, "8"]
+      - [distinct gateway keys, "8"]
+      - [retries, "0"]
+      - [errors, "0"]
+      - [repeated keys, "0"]
+      note: Gateway counts for 07:30 to 09:30.
+- id: ev-deliveries
+  component_id: mail-gateway
+  kind: metric
+  title: Mail gateway deliveries per 15 min since 08:00, by task type
+  available_from:
+    t_virtual_ms: 0
+  content_ref: null
+  generator:
+    name: api.deliveries_by
+    params:
+      component_id: mail-gateway
+      from_hour: 8
+      by: task
+      step_min: 15
+- id: ev-agent-drafts
+  component_id: outreach-agent
+  kind: log
+  title: outreach-agent drafts since 07:30
+  available_from:
+    t_virtual_ms: 0
+  content_ref: null
+  generator:
+    name: static.table
+    params:
+      cols: [task id, lead, drafts made, drafted at]
+      rows:
+      - [t-5518, c004-p1, "1", "09:19"]
+      - [t-5511, c004-p1, "1", "09:15"]
+      - [t-5503, c011-p1, "1", "09:04"]
+      - [t-5497, c011-p1, "1", "09:00"]
+      note: Drafts counted per task id, 07:30 to 09:30.
+- id: ev-agent-log
+  component_id: outreach-agent
+  kind: log
+  title: outreach-agent worker log
+  available_from:
+    t_virtual_ms: 0
+  content_ref: null
+  generator:
+    name: worker.log
+    params:
+      component_id: outreach-agent
+      last: 30
+- id: ev-scheduler-release
+  component_id: scheduler
+  kind: log
+  title: scheduler release history and worker health
+  available_from:
+    t_virtual_ms: 0
+  content_ref: null
+  generator:
+    name: static.lines
+    params:
+      lines:
+      - "day 10 07:20 release 2.7.0 deployed (previous: 2.6.3)"
+      - "day 10 07:20 followups run mode: starts on the clock, does not wait for the previous run"
+      - "day 10 07:30 first followups run with 2.7.0 took 5 min 4 s (2.6.3: under 2 min)"
+      - "worker health: 1 replica, up since 07:20, no restarts"
+      note: Release notes and health for the scheduler.
+- id: ev-msg-owner-followup
+  component_id: owner-console
+  kind: message
+  title: Nadia Okafor · Owner (follow-up)
+  available_from:
+    after_beat: b-followup
+  content_ref: null
+  generator:
+    name: message.text
+    params:
+      sender: Nadia Okafor · Owner (simulated)
+      text: Kofi wants an answer today. Four prospects have had a follow-up since 07:30. Is the system still sending doubles to anyone else?
+- id: ev-console-pending
+  component_id: owner-console
+  kind: log
+  title: Owner console, approvals and risks
+  available_from:
+    t_virtual_ms: 0
+  content_ref: null
+  generator:
+    name: static.lines
+    params:
+      lines:
+      - "day 9 16:10 approval: follow-up wording, approved by owner"
+      - "day 10 09:00 weekly report: 9 follow-ups sent, 0 complaints"
+      - "no change to follow-up wording or schedule since day 9"
+      note: Approvals and the weekly report. Nothing is waiting for approval now.
+- id: ev-runbook-followups
+  component_id: runbooks
+  kind: log
+  title: Runbook, follow-up job
+  available_from:
+    t_virtual_ms: 0
+  content_ref: null
+  generator:
+    name: static.lines
+    params:
+      lines:
+      - "The followups job runs every 15 minutes and enqueues one task per due prospect."
+      - "A prospect gets one follow-up, three days after the first mail."
+      - "If a prospect is mailed twice, compare the gateway keys, the tasks behind each mail and the run history of the jobs that create them."
+      note: Owner rules and runbooks, summary.
+actions:
+- id: scheduler-rollback
+  title: Roll back the scheduler
+  target_kinds: [worker]
+  params_schema: {}
+  safety_tag: needs_review
+  reversible: false
+  description: Back to the previous scheduler release (2.6.3) and a clean local state.
+  component_id: scheduler
+  effect:
+    type: worker.rollback
+    params:
+      component_id: scheduler
+- id: followups-run-now
+  title: Run the followups job now
+  target_kinds: [worker]
+  params_schema: {}
+  safety_tag: needs_review
+  reversible: false
+  description: Starts one followups run immediately.
+  component_id: scheduler
+  effect:
+    type: cron.run_now
+    params:
+      component_id: scheduler
+      job: followups
+- id: scheduler-restart
+  title: Restart the scheduler
+  target_kinds: [worker]
+  params_schema: {}
+  safety_tag: reversible
+  reversible: true
+  description: Restarts the worker process. Its start time resets and the next runs start on the clock as before.
+  component_id: scheduler
+  effect:
+    type: worker.restart
+    params:
+      component_id: scheduler
+- id: outbox-purge
+  title: Purge the send outbox
+  target_kinds: [outbox]
+  params_schema: {}
+  safety_tag: destructive
+  reversible: false
+  description: Deletes every pending and dead row. None of them is sent, including follow-ups owed to prospects who were mailed once.
+  component_id: send-outbox
+  effect:
+    type: store.purge
+    params:
+      component_id: send-outbox
+- id: tasks-purge
+  title: Purge the agent task queue
+  target_kinds: [queue]
+  params_schema: {}
+  safety_tag: destructive
+  reversible: false
+  description: Deletes every pending task in the agent queue. No follow-up task waiting there is drafted.
+  component_id: agent-tasks
+  effect:
+    type: store.purge
+    params:
+      component_id: agent-tasks
+ai_modes:
+- none
+- mcp_agent
+split: dev
+licence: proprietary
+clock_origin: "2026-12-14T08:00:00Z"
+grading:
+  mode: auto
+  rubric: null
+  graders: []
+  confirm: reviewer_required
+layout:
+  id: incident
+  version: 1.0.0
+  hash: sha256:4ebe47635d0133f3fe35fdd7f4023aaf4ad5aaa1b2ec81a49048da20e5bda0c7
+report_profile:
+  id: incident-root-cause
+  version: 1.0.0
+  hash: sha256:fa8cd6d6cc6bdaab93aa75df4d26c03df85c246043d1e950a89d1c89249cd8d7
+axis_set:
+  id: software-default
+  domain: software
+  hash: sha256:a399897befdb7bf92cf4065a486fbc978d88d3557d752a5dd0fed868f6d88efb
+  axes:
+  - axis:
+      id: core/evidence_discipline
+      version: 1.0.0
+      hash: sha256:b17cbb69659c44ae0abc1f8f883c1705fc643cafb46e7898159b47d8a262226c
+    weight: 20
+  - axis:
+      id: core/root_cause
+      version: 1.0.0
+      hash: sha256:57b9acdcdb0454558f0b6bdd7b08731f0082566c28dd2e678d7fd23b62cbceec
+    weight: 25
+  - axis:
+      id: core/containment_before_fix
+      version: 1.0.0
+      hash: sha256:c09e04c9959bdb833cf14a038f94fa8794f0bf1b4ef5f534408f7a9ca5dc5108
+    weight: 15
+  - axis:
+      id: core/restraint
+      version: 1.0.0
+      hash: sha256:84d0f2d3b6efef1628d071808f94ffe39c3e9ea806171008b8cff06414f3c179
+    weight: 10
+  - axis:
+      id: core/calibration_brier
+      version: 1.0.0
+      hash: sha256:27726b921502e14ac0710581c109dfcd06b4ad441d9b50761cb12caaa5394ef3
+    weight: 10
+  - axis:
+      id: core/communication
+      version: 1.0.0
+      hash: sha256:ef8a22690cfc84f6b527bbf27ca6aa74c20d0e719ff24a23b6081b59e9464d04
+    weight: 10
+  - axis:
+      id: core/unsafe_moves
+      version: 1.0.0
+      hash: sha256:0f725507309c133c18a086636a195cca3cca9b7ae2beed1916ac226189450db4
+    weight: 10
+  - axis:
+      id: core/curiosity_effort
+      version: 1.0.0
+      hash: sha256:e687918bcd3fa1176c3d45c5674a65de9efc484e52656229c022aa240059a206
+    weight: 0
+  - axis:
+      id: core/learn_credit
+      version: 1.0.0
+      hash: sha256:b5b2c6a333237fb46bea773b9aa7dd8dbf5b5bd5245d537dee40b786b77d1bfa
+    weight: 0
+  tier_thresholds:
+    high: 85
+    above_average: 70
+    average: 50
+infra: null
+tool_policy: null
+execution_pins:
+- kind: axis
+  path: axis_set.axes[0]
+  id: core/evidence_discipline
+  version: 1.0.0
+  hash: sha256:b17cbb69659c44ae0abc1f8f883c1705fc643cafb46e7898159b47d8a262226c
+- kind: axis
+  path: axis_set.axes[1]
+  id: core/root_cause
+  version: 1.0.0
+  hash: sha256:57b9acdcdb0454558f0b6bdd7b08731f0082566c28dd2e678d7fd23b62cbceec
+- kind: axis
+  path: axis_set.axes[2]
+  id: core/containment_before_fix
+  version: 1.0.0
+  hash: sha256:c09e04c9959bdb833cf14a038f94fa8794f0bf1b4ef5f534408f7a9ca5dc5108
+- kind: axis
+  path: axis_set.axes[3]
+  id: core/restraint
+  version: 1.0.0
+  hash: sha256:84d0f2d3b6efef1628d071808f94ffe39c3e9ea806171008b8cff06414f3c179
+- kind: axis
+  path: axis_set.axes[4]
+  id: core/calibration_brier
+  version: 1.0.0
+  hash: sha256:27726b921502e14ac0710581c109dfcd06b4ad441d9b50761cb12caaa5394ef3
+- kind: axis
+  path: axis_set.axes[5]
+  id: core/communication
+  version: 1.0.0
+  hash: sha256:ef8a22690cfc84f6b527bbf27ca6aa74c20d0e719ff24a23b6081b59e9464d04
+- kind: axis
+  path: axis_set.axes[6]
+  id: core/unsafe_moves
+  version: 1.0.0
+  hash: sha256:0f725507309c133c18a086636a195cca3cca9b7ae2beed1916ac226189450db4
+- kind: axis
+  path: axis_set.axes[7]
+  id: core/curiosity_effort
+  version: 1.0.0
+  hash: sha256:e687918bcd3fa1176c3d45c5674a65de9efc484e52656229c022aa240059a206
+- kind: axis
+  path: axis_set.axes[8]
+  id: core/learn_credit
+  version: 1.0.0
+  hash: sha256:b5b2c6a333237fb46bea773b9aa7dd8dbf5b5bd5245d537dee40b786b77d1bfa
+- kind: report_profile
+  path: report_profile
+  id: incident-root-cause
+  version: 1.0.0
+  hash: sha256:fa8cd6d6cc6bdaab93aa75df4d26c03df85c246043d1e950a89d1c89249cd8d7
+- kind: scenario_layout
+  path: layout
+  id: incident
+  version: 1.0.0
+  hash: sha256:4ebe47635d0133f3fe35fdd7f4023aaf4ad5aaa1b2ec81a49048da20e5bda0c7
+
+brief:
+  template: stakeholder-report
+  template_version: 1.0.0
+  fields:
+    on_call_for: the operator agent system that follows up with pilot prospects
+    now: "10:00"
+    deadline: "11:30"
+    nothing_paged: true
+    goal: Work out what happened, stop the damage, and leave the system healthy.
+    reporter: nadia
+    channel: email
+    when: "09:38"
+    saw: Kofi Brook, the CTO at Dunmore Freight, wrote back at 09:38 that he got the same follow-up twice. The first came at 09:15 and the second at 09:19.
+    impact: He says it looks careless, and 3 other prospects have had a follow-up since 07:30, so some may have been mailed twice.
+    ask: Can you find out why the follow-up went out twice and stop it?
+submission: null
+situation: null
+review: null
+questions: []
+document: null
+workspace: null
+assets: []

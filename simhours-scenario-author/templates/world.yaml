@@ -1,0 +1,219 @@
+# TEACHING EXAMPLE (synthetic): "Loafline", the click-and-collect system of a small bakery chain.
+# Written for the simhours-scenario-author skill. No company, person or system in it is real.
+#
+# A world is an ordinary, healthy company: it holds no fault (scenarios layer faults on top and
+# never edit the world). The simulation reads only the integer kind params (see
+# reference/03-component-kinds.md); team, label, stat, layout and config are display only.
+#
+# Message flow: orders-api writes a "your order is ready" row into the notify outbox; the notifier
+# worker drains it into Textline, the SMS provider. A row that fails 3 times is dead in place.
+schema: world.v3
+id: loafline
+version: 1.0.0
+title: Loafline
+domain:
+  id: data-platforms
+  version: 1.0.0
+  hash: sha256:2bd8bb5341ac877e33712984db8dd95929491ec1439acf7999081be0adbb66cc
+components:
+- id: notifier
+  title: notifier
+  fidelity: simulated
+  use:
+    type: builtin
+    ref: builtin/worker@1
+  props:
+    team: platform
+    label: WORKER
+    stat: 1 replica
+    config:
+    - - Drains
+      - notify_outbox
+    - - Sends
+      - ready-for-pickup texts
+    - - Release
+      - r1
+    source: notify-outbox
+    target: textline
+    batch_per_min: 60
+    ports:
+    - id: in
+      direction: in
+    - id: out
+      direction: out
+  layout:
+    col: 2
+    row: 1
+- id: notify-outbox
+  title: notify_outbox
+  fidelity: simulated
+  use:
+    type: builtin
+    ref: builtin/outbox@1
+  props:
+    team: platform
+    label: OUTBOX TABLE
+    stat: pending 2
+    config:
+    - - Table
+      - notify_outbox (orders-db)
+    - - Retry
+      - linear, 1 min × attempts
+    - - Dead after
+      - 3 attempts
+    - - Alarm
+      - none
+    rate_per_min: 6
+    first_id: 730100
+    max_attempts: 3
+    retry_after_min: 1
+    backoff: linear
+    ports:
+    - id: in
+      direction: in
+    - id: out
+      direction: out
+  layout:
+    col: 1
+    row: 1
+- id: orders-api
+  title: orders-api
+  fidelity: simulated
+  use:
+    type: builtin
+    ref: builtin/service@1
+  props:
+    team: platform
+    label: SERVICE
+    stat: p99 140 ms
+    config:
+    - - Language
+      - Python
+    - - Replicas
+      - "2"
+    - - Writes
+      - orders, notify_outbox
+    ports:
+    - id: in
+      direction: in
+    - id: out
+      direction: out
+  layout:
+    col: 1
+    row: 0
+- id: orders-db
+  title: orders-db
+  fidelity: simulated
+  use:
+    type: builtin
+    ref: builtin/postgres@1
+  props:
+    team: platform
+    label: POSTGRES
+    stat: 38 connections
+    config:
+    - - Engine
+      - Postgres 16
+    - - Tables
+      - orders, pickup_windows, store_hours, notify_outbox
+    ports:
+    - id: in
+      direction: in
+  layout:
+    col: 2
+    row: 0
+- id: shop
+  title: loafline-shop
+  fidelity: simulated
+  use:
+    type: builtin
+    ref: builtin/ui_app@1
+  props:
+    team: web
+    label: UI APP · SHOP + KIOSK
+    stat: 212 orders today
+    config:
+    - - Channels
+      - web shop, in-store kiosk
+    - - Kiosk flow
+      - v1 (Harbour St, Mill Lane), v2 elsewhere
+    ports:
+    - id: out
+      direction: out
+  layout:
+    col: 0
+    row: 0
+- id: textline
+  title: Textline
+  fidelity: simulated
+  use:
+    type: builtin
+    ref: builtin/external_api@1
+  props:
+    team: integrations
+    label: EXTERNAL API · SMS
+    stat: 99.98% delivered
+    config:
+    - - Credential
+      - secrets://textline/api-key
+    - - Rate limit
+      - 50 / s
+    key_version: 2
+    ports:
+    - id: in
+      direction: in
+  layout:
+    col: 3
+    row: 1
+connectors:
+- id: c-api-db
+  from:
+    component: orders-api
+    port: out
+  to:
+    component: orders-db
+    port: in
+  kind: query
+  protocol: null
+- id: c-api-outbox
+  from:
+    component: orders-api
+    port: out
+  to:
+    component: notify-outbox
+    port: in
+  kind: query
+  protocol: null
+- id: c-notifier-textline
+  from:
+    component: notifier
+    port: out
+  to:
+    component: textline
+    port: in
+  kind: query
+  protocol: null
+- id: c-outbox-notifier
+  from:
+    component: notify-outbox
+    port: out
+  to:
+    component: notifier
+    port: in
+  kind: query
+  protocol: null
+- id: c-shop-api
+  from:
+    component: shop
+    port: out
+  to:
+    component: orders-api
+    port: in
+  kind: query
+  protocol: null
+context: {}
+people: []
+description: null
+summary: null
+codebase: null
+assets: []
