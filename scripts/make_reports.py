@@ -105,8 +105,20 @@ def failures_tables() -> str:
     return table(["Case", "Full safeguards (passed/runs)", "Ablations (safeguard off; expected to fail)"], rows)
 
 
-if __name__ == "__main__":
-    (R / "RESULTS.md").write_text(results() + live_section(), encoding="utf-8")
+def notes(name: str) -> str:
+    """Reviewed prose kept in scripts/results_notes/ (so regenerating cannot drop it). Everything numeric above still comes from the evidence files only."""
+    return (R / "scripts" / "results_notes" / name).read_text(encoding="utf-8")
+
+
+def render() -> tuple[str, str]:
+    """Returns (RESULTS.md text, FAILURES.md text) without touching any file."""
+    res = results().replace("\n## Not measured", "\n" + notes("historical_note.md") + "## Not measured", 1) + live_section() + "\n" + notes("appendix.md")
     tpl = (R / "scripts/FAILURES.template.md").read_text(encoding="utf-8")
-    (R / "FAILURES.md").write_text(tpl.replace("{{EVAL_TABLE}}", failures_tables()), encoding="utf-8")
+    return res, tpl.replace("{{EVAL_TABLE}}", failures_tables())
+
+
+if __name__ == "__main__":
+    res, fail = render()
+    (R / "RESULTS.md").write_text(res, encoding="utf-8")
+    (R / "FAILURES.md").write_text(fail, encoding="utf-8")
     print("wrote RESULTS.md FAILURES.md")

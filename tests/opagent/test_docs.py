@@ -53,10 +53,13 @@ def test_context_budgets_match_recipes_and_all_agents_covered():
 
 
 def test_results_are_regenerated_from_evidence():
-    import subprocess, sys
-    before = (read("RESULTS.md"), read("FAILURES.md"))
-    subprocess.run([sys.executable, str(ROOT / "scripts" / "make_reports.py")], check=True, capture_output=True)
-    assert (read("RESULTS.md"), read("FAILURES.md")) == before, "RESULTS/FAILURES are stale: run scripts/make_reports.py"
+    """Renders the reports in memory and compares; it never writes RESULTS.md or FAILURES.md (run scripts/make_reports.py to update them)."""
+    import sys
+    sys.path.insert(0, str(ROOT / "scripts"))
+    import make_reports
+    results, failures = make_reports.render()
+    assert read("RESULTS.md").replace("\r\n", "\n") == results.replace("\r\n", "\n"), "RESULTS.md is stale: run scripts/make_reports.py"
+    assert read("FAILURES.md").replace("\r\n", "\n") == failures.replace("\r\n", "\n"), "FAILURES.md is stale: run scripts/make_reports.py"
 
 
 def test_architecture_is_within_two_pages():

@@ -96,4 +96,5 @@ The fix for #14 changes no figure in the 4-week run (c014 replied the next day, 
 
 ## Still failing or unfixed
 - The 4-week goal (5 qualified calls) is not reached (1). See RESULTS.md.
-- No scenario has been run against live Sim Hours. Scenarios exist as local files (`simhours/operator_world.json`) and are NOT SUBMITTED and NOT ADMITTED.
+- Sim Hours interim (23/12/2026): a world and five scenarios were authored and submitted; **three were admitted** and two were **not admitted** (double reply after redelivery, opt-out not recorded; engine verdict `symptom_not_observed`, cause not found). The older local `simhours/operator_world.json` scenarios were not submitted. Local files and tests are not Sim Hours validation.
+- Open gaps from the R5 sign-off audit, **not fixed** (details in CLAIMS.md): a non-reply template bypasses the reply claim; an approval for text X can send a different claimed text; an approved action that cannot run fails silently; claimed content is not re-evaluated at send time; evaluation results can be silently overwritten, `POLICY_VERSION` is still `policy-1.0` and `evals_k10.json` is historical.
