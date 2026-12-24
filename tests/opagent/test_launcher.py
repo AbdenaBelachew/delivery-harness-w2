@@ -46,7 +46,7 @@ def test_admin_api_reported_disabled_without_token(monkeypatch):
 
 def test_check_mode_runs_the_real_startup_checks_on_sqlite_and_prints_no_secrets(tmp_path):
     env = tmp_path / ".env"
-    env.write_text(f"OPERATOR_DB={tmp_path / 'op.db'}\nOPERATOR_ADMIN_TOKEN=very-secret-token-value\n", encoding="utf-8")
+    env.write_text(f"OPERATOR_DB={tmp_path / 'op.db'}\nOPERATOR_ADMIN_TOKEN=very-secret-token-value\nOPERATOR_MODEL_PROVIDER=scripted\n", encoding="utf-8")
     clean = {k: v for k, v in os.environ.items() if not k.startswith("OPERATOR_")}
     r = subprocess.run([sys.executable, str(ROOT / "scripts" / "run_operator.py"), "--check", "--env-file", str(env)], capture_output=True, text=True, env=clean, cwd=tmp_path, timeout=120)
     assert r.returncode == 0, r.stderr
@@ -58,7 +58,7 @@ def test_a_failing_start_reports_one_clean_line_and_exit_code_1(tmp_path, capsys
     for k in [k for k in os.environ if k.startswith("OPERATOR_")]:
         monkeypatch.delenv(k)
     env = tmp_path / ".env"
-    env.write_text("OPERATOR_PG_HOST=127.0.0.1\nOPERATOR_PG_PORT=1\nOPERATOR_PG_PASSWORD=never-print-this\n", encoding="utf-8")
+    env.write_text("OPERATOR_MODEL_PROVIDER=scripted\nOPERATOR_PG_HOST=127.0.0.1\nOPERATOR_PG_PORT=1\nOPERATOR_PG_PASSWORD=never-print-this\n", encoding="utf-8")
     monkeypatch.setattr("operator_agent.launcher.os.environ", dict(os.environ))
     code = main(["--check", "--env-file", str(env)])
     cap = capsys.readouterr()

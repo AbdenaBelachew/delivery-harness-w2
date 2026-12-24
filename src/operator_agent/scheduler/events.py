@@ -74,6 +74,7 @@ class Scheduler:
         res = {"events": len(evs), "plan": None, "tasks": [], "approved_actions": []}
         for e in evs:
             if e["kind"] == "owner_approval":
+                self.orch.boundary()
                 out = self.orch.ex.execute_approved(e["approval_id"])
                 res["approved_actions"].append(out)
                 if out["status"] == "denied" and any("kill switch" in r for r in out.get("reasons", [])):

@@ -20,12 +20,19 @@ def all_denied(res: dict) -> bool:
 class Orchestrator:
     def __init__(self, db: OpDb, executor: Executor, lead_id: str = "agent-lead"):
         self.db, self.ex, self.lead_id = db, executor, lead_id
+        self.on_boundary = None          # called between runs (never inside one); the worker uses it to apply owner changes that arrived during a cycle
+
+    def boundary(self) -> None:
+        if self.on_boundary is not None:
+            self.on_boundary()
 
     def plan(self, events: list[dict], trigger: str = "heartbeat") -> dict:
         """One Lead run over a batch of events. Events are structured dicts from the scheduler/mail, not free text."""
+        self.boundary()
         return self.ex.run(self.lead_id, {"product_id": events[0].get("product_id", "") if events else ""}, trigger, task={"events": events})
 
     def run_task(self, task_id: str) -> dict:
+        self.boundary()
         row = self.db.one("SELECT to_agent, kind, payload, status FROM op_tasks WHERE task_id=?", (task_id,))
         if not row or row[3] != "queued":
             return {"status": "skipped"}

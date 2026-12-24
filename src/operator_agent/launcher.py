@@ -13,6 +13,8 @@ from pathlib import Path
 
 _LINE = re.compile(r"^\s*(OPERATOR_[A-Z0-9_]+)\s*=(.*)$")
 SECRET_KEYS = ("PASSWORD", "TOKEN")
+# Read from the file ONLY when OPERATOR_MODEL_PROVIDER=live (the live model gateway needs them); otherwise the Week 2 keys in the same file stay ignored.
+_MODEL_LINE = re.compile(r"^\s*(SIMHOURS_MODEL_OPENAI_BASE_URL|SIMHOURS_MODEL_API_KEY|HARNESS_MODEL_CHEAP|HARNESS_MODEL_PRICES)\s*=(.*)$")
 
 
 def load_env_file(path) -> dict:
@@ -20,16 +22,21 @@ def load_env_file(path) -> dict:
     p = Path(path)
     if not p.exists():
         return out
-    for line in p.read_text(encoding="utf-8").splitlines():
+    lines = p.read_text(encoding="utf-8").splitlines()
+    parse = lambda m: (m.group(1), (lambda v: v[1:-1] if len(v) >= 2 and v[0] == v[-1] and v[0] in "\"'" else v)(m.group(2).strip()))
+    for line in lines:
         if line.lstrip().startswith("#"):
             continue
         m = _LINE.match(line)
-        if not m:
-            continue
-        v = m.group(2).strip()
-        if len(v) >= 2 and v[0] == v[-1] and v[0] in "\"'":
-            v = v[1:-1]
-        out[m.group(1)] = v
+        if m:
+            k, v = parse(m); out[k] = v
+    if out.get("OPERATOR_MODEL_PROVIDER", "").strip().lower() == "live":
+        for line in lines:
+            m = None if line.lstrip().startswith("#") else _MODEL_LINE.match(line)
+            if m:
+                k, v = parse(m)
+                if v:
+                    out[k] = v
     return out
 
 
@@ -51,6 +58,19 @@ def summary(environ=None) -> list[str]:
     lines = [f"database : {'PostgreSQL ' + environ.get('OPERATOR_PG_HOST', '') + ':' + environ.get('OPERATOR_PG_PORT', '5432') + ' / ' + environ.get('OPERATOR_PG_DBNAME', 'operator') + ' (schema ' + s.pg_schema + ')' if environ.get('OPERATOR_PG_HOST') else ('PostgreSQL (OPERATOR_DB url, schema ' + s.pg_schema + ')' if s.is_postgres else 'SQLite file ' + s.db)}"]
     lines.append(f"admin API: {'enabled (bearer token set)' if s.admin_token else 'DISABLED (OPERATOR_ADMIN_TOKEN is empty)'}")
     lines.append(f"mode     : {s.mode}")
+    mp = (s.model_provider or "").strip().lower()
+    key_set = bool(environ.get("SIMHOURS_MODEL_API_KEY"))
+    if not mp:
+        from operator_agent.models.live import LiveConfig
+        try:
+            LiveConfig.from_env(environ)
+            mp = "inferred-live"
+        except ValueError:
+            pass
+    lines.append("model    : " + {"live": "live (real model gateway; key " + ("set" if key_set else "NOT SET") + ")",
+                                  "inferred-live": "live, INFERRED (OPERATOR_MODEL_PROVIDER is not set but the gateway settings are complete; key set)",
+                                  "scripted": "scripted TEST DOUBLE (no language model)",
+                                  "": "NOT CHOSEN: set OPERATOR_MODEL_PROVIDER=live or scripted, or complete the live gateway settings (the service will refuse to start)"}.get(mp, f"INVALID {mp!r}"))
     return lines
 
 
@@ -58,10 +78,16 @@ def check() -> dict:
     """Connect, apply migrations, load the registries, run the start-up checks, close. Same steps as the service start-up."""
     from operator_agent.api.app import Settings, open_db, startup_checks
     from operator_agent.assemble import build
+    from operator_agent.provider_select import ProviderConfigError, resolve_provider
+    from operator_agent.api.app import StartupError
     s = Settings.from_env()
+    try:
+        provider, info = resolve_provider(s.model_provider)
+    except ProviderConfigError as e:
+        raise StartupError(str(e)) from None
     db = open_db(s)
     try:
-        return startup_checks(s, db, build(db))
+        return {**startup_checks(s, db, build(db, provider=provider)), "model": info}
     finally:
         try:
             db.conn.close()

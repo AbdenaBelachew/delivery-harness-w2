@@ -8,8 +8,9 @@ import logging
 import os
 from contextlib import asynccontextmanager
 from dataclasses import dataclass, field
+from typing import Literal
 
-from fastapi import Depends, FastAPI, Header, HTTPException
+from fastapi import Depends, FastAPI, Header, HTTPException, Response
 from pydantic import BaseModel, Field
 
 from operator_agent.observability.jsonlog import setup_logging
@@ -23,7 +24,8 @@ class Settings:
     db: str = field(default="operator.db", repr=False)    # SQLite path, PostgreSQL URL, or libpq key/value string (may contain a password: never repr/log it)
     pg_schema: str = "operator"
     admin_token: str = field(default="", repr=False)       # required for /admin/*; empty means the admin API is disabled (fail closed)
-    mode: str = "simulation"           # only "simulation" exists: the live model adapter is not wired into this service
+    mode: str = "simulation"           # only "simulation" exists: mail, calendar and the market are sandboxes (the model is chosen separately, below)
+    model_provider: str = "scripted"   # "live" or "scripted". This code default exists so tests can build Settings(); from_env has NO default: unset refuses to start
     log_level: str = "INFO"
     loop_interval_s: float = 0.0       # seconds between worker cycles (ingest, heartbeat when due, tick); 0 = no background loop (restart recovery still runs at start-up)
     heartbeat_every_s: float = 300.0
@@ -36,7 +38,7 @@ class Settings:
             from psycopg.conninfo import make_conninfo
             db = make_conninfo(host=g("OPERATOR_PG_HOST"), port=g("OPERATOR_PG_PORT", "5432"), user=g("OPERATOR_PG_USER", "operator"),
                                password=g("OPERATOR_PG_PASSWORD") or None, dbname=g("OPERATOR_PG_DBNAME", "operator"))
-        return cls(db=db, pg_schema=g("OPERATOR_PG_SCHEMA", "operator"), admin_token=g("OPERATOR_ADMIN_TOKEN", ""), mode=g("OPERATOR_MODE", "simulation"),
+        return cls(db=db, pg_schema=g("OPERATOR_PG_SCHEMA", "operator"), admin_token=g("OPERATOR_ADMIN_TOKEN", ""), mode=g("OPERATOR_MODE", "simulation"), model_provider=g("OPERATOR_MODEL_PROVIDER", ""),
                    log_level=g("OPERATOR_LOG_LEVEL", "INFO"), loop_interval_s=float(g("OPERATOR_LOOP_INTERVAL_SECONDS", "30")),
                    heartbeat_every_s=float(g("OPERATOR_HEARTBEAT_SECONDS", "300")))
 
@@ -80,6 +82,14 @@ def startup_checks(s: Settings, db, system) -> dict:
     return checks
 
 
+class OwnerChangeBody(BaseModel):
+    kind: Literal["owner", "product"]
+    entry_id: str | None = Field(default=None, max_length=100)
+    entry: dict | None = None            # the whole new entry, or ...
+    changes: dict | None = None          # ... a partial update (objects merge, lists such as approved_prices are replaced whole)
+    reason: str = Field(min_length=3, max_length=200)
+
+
 class DecideBody(BaseModel):
     approve: bool
     reason: str = Field(default="", max_length=200)
@@ -90,7 +100,7 @@ class KillBody(BaseModel):
     reason: str = Field(min_length=3, max_length=200)
 
 
-def create_app(settings: Settings | None = None, db=None) -> FastAPI:
+def create_app(settings: Settings | None = None, db=None, model_transport=None) -> FastAPI:       # model_transport: test hook, an httpx transport for the live provider
     s = settings or Settings.from_env()
     state: dict = {"ready": False, "draining": False, "checks": {}}
 
@@ -100,8 +110,18 @@ def create_app(settings: Settings | None = None, db=None) -> FastAPI:
         from operator_agent.assemble import build
         own_db = db is None
         d = db if db is not None else open_db(s)
-        system = build(d)
+        from operator_agent.provider_select import ProviderConfigError, resolve_provider
+        try:
+            provider, model_info = resolve_provider(s.model_provider, transport=model_transport)       # explicit choice; no default, no fallback
+        except ProviderConfigError as e:
+            if own_db:
+                d.conn.close()
+            raise StartupError(str(e)) from None
+        system = build(d, provider=provider)
+        if hasattr(provider, "agents"):
+            provider.agents = system.agents                  # the live contract is built from the agents' registry entries (tools); same dict, so registry reloads show up
         state["checks"] = startup_checks(s, d, system)
+        state["checks"]["model"] = model_info
         from operator_agent.worker import Worker
         worker = Worker(system, s.loop_interval_s, s.heartbeat_every_s)
         state["checks"]["recovery"] = worker.recover()           # restart recovery BEFORE the service reports ready
@@ -115,6 +135,11 @@ def create_app(settings: Settings | None = None, db=None) -> FastAPI:
             state["ready"] = False; state["draining"] = True       # stop reporting ready first so a balancer drains us
             worker.stop()
             log.info("operator shutting down")
+            if hasattr(provider, "client"):
+                try:
+                    provider.client.close()
+                except Exception:
+                    log.exception("model client close failed")
             if own_db:
                 try:
                     d.conn.close()
@@ -143,7 +168,12 @@ def create_app(settings: Settings | None = None, db=None) -> FastAPI:
             app.state.db.one("SELECT 1")
         except Exception:
             raise HTTPException(503, "database unavailable")
-        return {"status": "ready", "mode": s.mode, "checks": state["checks"], "loop": dict(app.state.worker.status, interval_s=s.loop_interval_s)}
+        model = dict(state["checks"].get("model", {}))
+        b = getattr(app.state.system.provider, "budget", None)
+        if b is not None:
+            model["usage"] = {"calls": b.calls, "usd": round(b.usd, 6), "hard_limit_reached": b.calls >= b.max_calls or b.usd >= b.max_usd}
+        return {"status": "ready", "mode": s.mode, "model": model, "checks": state["checks"],
+                "loop": dict(app.state.worker.status, interval_s=s.loop_interval_s, pending_owner_changes=app.state.worker.pending_count())}
 
     @app.get("/admin/kill-switch", dependencies=[Depends(admin)])
     def get_kill():
@@ -175,6 +205,29 @@ def create_app(settings: Settings | None = None, db=None) -> FastAPI:
             raise HTTPException(409, str(e))
         log.warning("approval decided", extra={"fields": {"approval_id": approval_id, "status": st}})
         return {"approval_id": approval_id, "status": st}
+
+    @app.get("/admin/registry/{kind}/{entry_id}", dependencies=[Depends(admin)])
+    def get_registry_entry(kind: str, entry_id: str):
+        """The owner or product entry now in force, with its version."""
+        from operator_agent.services.owner_change import OwnerChangeError, current
+        try:
+            return current(app.state.system, kind, entry_id, app.state.worker)
+        except OwnerChangeError as e:
+            raise HTTPException(e.status, str(e))
+
+    @app.post("/admin/owner-change", dependencies=[Depends(admin)])
+    def owner_change(body: OwnerChangeBody, response: Response):
+        """The owner changes a rule, limit, budget, goal or price. Validated, versioned and published at once. Applied now if no worker cycle is running (200, status
+        `applied`); otherwise at the running cycle's next task boundary (202, status `pending`). The next run after that uses it."""
+        from operator_agent.services.owner_change import OwnerChangeError, apply_owner_change
+        try:
+            out = apply_owner_change(app.state.system, app.state.worker, body.kind, body.entry_id, body.entry, body.changes, body.reason)
+        except OwnerChangeError as e:
+            raise HTTPException(e.status, str(e))
+        if out["status"] == "pending":
+            response.status_code = 202
+        log.warning("owner change " + out["status"], extra={"fields": out})
+        return out
 
     @app.get("/admin/reports", dependencies=[Depends(admin)])
     def reports():
