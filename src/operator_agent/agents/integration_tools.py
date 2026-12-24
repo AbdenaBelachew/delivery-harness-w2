@@ -18,7 +18,9 @@ def integration_tools(db, mem: MemoryManager, products, bus: EventBus, mail: Mai
 
     def send_message(agent, p, run):
         irt = p.get("in_reply_to")      # the purpose is fixed here, in code: a model cannot choose "discount_note" or "meeting_proposal"
-        r = messenger.send(p["prospect_id"], p["template_id"], p["body"], irt, purpose="reply" if irt else None)
+        r = messenger.send(p["prospect_id"], p["template_id"], p["body"], irt, purpose="reply" if irt else None, agent_id=agent.agent_id, product_id=p.get("product_id"))
+        if r.get("suppressed"):      # an earlier claim holds a body that current policy no longer permits (D1): nothing was sent, and the audit row and the open claim say so
+            return {"message_id": None, "suppressed": True, "reason": r["reason"]}
         return {"message_id": r["message_id"], "replayed": r.get("replayed", False), "duplicate": r.get("duplicate", False), "replayed_original": r.get("replayed_original", False)}
 
     def notify_customer(agent, p, run):

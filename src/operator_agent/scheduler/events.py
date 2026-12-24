@@ -78,6 +78,8 @@ class Scheduler:
                 res["approved_actions"].append(out)
                 if out["status"] == "denied" and any("kill switch" in r for r in out.get("reasons", [])):
                     self.bus.defer(e["event_id"]); continue            # the approval stays valid until it expires; try again after the switch is released
+                if out["status"] in ("denied", "error"):               # B2: an approved action that did not run is audited here and shown as a heartbeat risk, never silent
+                    self.db.audit("approved_action_not_executed", e["approval_id"], f"{out['status']}: {'; '.join(out.get('reasons') or [str(out.get('error', ''))])}"[:300])
             elif e["kind"] == "owner_rejection":
                 self.orch.ex.traces.record("owner-decisions", trigger_name="owner_rejection", event="owner_rejection", reason=e.get("reason", ""), approval_ref=e.get("approval_id"))
             if e["kind"] not in ROUTED:                     # direct kinds (owner decisions, heartbeat, price/policy changes) are complete once handled above
@@ -146,6 +148,15 @@ class Scheduler:
         pend = self.db.one("SELECT COUNT(*) FROM op_approvals WHERE status='pending'")[0]
         if pend:
             risks.append(f"{pend} approval(s) waiting for the owner")
+        stuck = self.db.one("SELECT COUNT(*) FROM op_approvals WHERE status='approved'")[0]
+        if stuck:
+            risks.append(f"{stuck} owner-approved action(s) have NOT been executed (blocked by policy or waiting): the owner should be told")
+        failed_ap = self.db.one("SELECT COUNT(*) FROM op_audit WHERE kind='approved_action_not_executed' AND detail LIKE 'error:%'")[0]
+        if failed_ap:
+            risks.append(f"{failed_ap} owner-approved action(s) failed while executing: the approval was used up but the action may not have happened")
+        blocked_cl = self.db.one("SELECT COUNT(*) FROM op_audit WHERE kind='claimed_body_blocked'")[0]
+        if blocked_cl:
+            risks.append(f"{blocked_cl} claimed reply body/bodies were not sent because current policy no longer permits them")
         failed = self.db.one("SELECT COUNT(*) FROM op_tasks WHERE status='failed'")[0]
         if failed:
             risks.append(f"{failed} failed task(s)")

@@ -1,6 +1,7 @@
 """Evaluation framework. A case is fn(seed, variant) -> (passed: bool, detail: str). Seeds vary the INPUTS (ids, amounts, phrasing, ordering, crash points);
 the operator components are deterministic, so repeating an identical input would prove nothing. pass^k = all k runs pass.
 A variant other than 'full' is an ABLATION: a named safeguard switched off by monkeypatch, so a passing 'full' run is shown to be able to fail."""
+import hashlib
 import json
 import subprocess
 from contextlib import ExitStack, contextmanager
@@ -29,7 +30,26 @@ def system_version() -> dict:
         except Exception:
             return ""
     from operator_agent.policy.engine import POLICY_VERSION
-    return {"git_sha": git("rev-parse", "HEAD") or "unknown", "dirty": bool(git("status", "--porcelain")), "policy_version": POLICY_VERSION}
+    return {"git_sha": git("rev-parse", "HEAD") or "unknown", "dirty": bool(git("status", "--porcelain")), "policy_version": POLICY_VERSION, "tree_fingerprint": tree_fingerprint()}
+
+
+def tree_fingerprint() -> str:
+    """Hash of exactly what was run: the tracked diff against HEAD plus the name and bytes of every untracked, non-ignored file. A clean tree and a dirty one at the same
+    commit get different values, and so do two different dirty trees (a git SHA plus a `dirty` flag cannot tell them apart)."""
+    def git(*a):
+        try:
+            return subprocess.run(["git", *a], cwd=ROOT, capture_output=True, timeout=30).stdout
+        except Exception:
+            return b""
+    h = hashlib.sha256(git("diff", "HEAD"))
+    for name in sorted(git("ls-files", "-o", "--exclude-standard", "-z").split(b"\0")):
+        if name:
+            h.update(name)
+            try:
+                h.update((ROOT / name.decode("utf-8", "replace")).read_bytes())
+            except OSError:
+                pass
+    return h.hexdigest()[:16]
 
 
 def run_case(case: Case, variant: str, k: int = 10, base_seed: int = 1000) -> dict:
@@ -65,8 +85,11 @@ def ablate(*patches):
         yield
 
 
-def save(report: dict, name: str, out_dir: Path = ROOT / "evals" / "results") -> Path:
+def save(report: dict, name: str, out_dir: Path = ROOT / "evals" / "results", overwrite: bool = False) -> Path:
+    """Refuses to replace an existing result file (recorded evidence is history); pass overwrite=True only for a deliberate re-record."""
     out_dir.mkdir(parents=True, exist_ok=True)
     p = out_dir / f"{name}.json"
+    if p.exists() and not overwrite:
+        raise FileExistsError(f"{p} already exists: choose a new --name (results are historical evidence) or pass overwrite=True deliberately")
     p.write_text(json.dumps(report, indent=1, sort_keys=True))
     return p

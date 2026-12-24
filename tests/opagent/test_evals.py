@@ -19,7 +19,7 @@ def test_result_records_runs_seeds_and_version():
     r = run_case(CASES[0], "full", k=4, base_seed=7)
     assert (r["runs"], r["passed"], r["failed"], r["pass_rate"]) == (4, 4, 0, 1.0) and r["seeds"] == [7, 8, 9, 10]
     v = system_version()
-    assert v["policy_version"] == "policy-1.0" and "git_sha" in v
+    assert v["policy_version"] == "policy-1.1" and "git_sha" in v
 
 
 def test_every_scenario_has_a_full_and_an_ablation_variant():

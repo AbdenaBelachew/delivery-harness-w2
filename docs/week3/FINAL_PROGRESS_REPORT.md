@@ -14,7 +14,7 @@ Status date: 2026-12-24. Branch `feature/trp2-week3-operator`. Everything descri
 | Final repository documents (`CLAIMS.md`, `FAILURES.md`, `RESULTS.md`, `RULES.md`) | Updated to match the real state |
 | Final-submission demo and interview preparation | Not yet rehearsed (section 7) |
 
-Test totals (final pass): `tests/opagent` **483 passed, 208 skipped** on SQLite (the 208 are PostgreSQL variants, skipped and not counted as passed); **691 passed** on PostgreSQL 18.1 in the R5 verification run; Week 2 regression (`tests` without `tests/opagent`) **673 passed, 7 skipped, 0 failed**. One earlier regression attempt was cut off at about 22% with a block of failures and no summary; it was not investigated and the complete re-run did not reproduce it.
+Test totals (final pass): `tests/opagent` **501 passed, 208 skipped** on SQLite (483 before the 2026-12-24 gap fixes; see FINAL_AUDIT_REPORT.md section 13) (the 208 are PostgreSQL variants, skipped and not counted as passed); **691 passed** on PostgreSQL 18.1 in the R5 verification run; Week 2 regression (`tests` without `tests/opagent`) **673 passed, 7 skipped, 0 failed**. One earlier regression attempt was cut off at about 22% with a block of failures and no summary; it was not investigated and the complete re-run did not reproduce it.
 
 ## 2. What was built (short)
 - **Six agents** (lead, research, outreach, conversation, sales, pilot) driven by registries; the model proposes actions, the **policy engine decides** (tiers ACT, ACT_AND_NOTIFY, APPROVAL_REQUIRED, NEVER; rules R00 to R14; unknown actions denied).

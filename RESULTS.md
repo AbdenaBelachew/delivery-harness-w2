@@ -132,7 +132,7 @@ Total model calls: 176. **Cost is "unavailable" for every call: the scripted pro
 
 All as expected: **True**. System version recorded: `{"dirty": true, "git_sha": "049ab89170a490013fb3403c4c5665fce1f550b1", "policy_version": "policy-1.0"}`.
 
-**These pass^k results are historical.** They were produced at git `049ab89` with a dirty working tree and were **not regenerated** after the later audit and review fixes (R1 to R5). The recorded `policy-1.0` is still the policy version string, because it was not bumped when R08 and R14 changed. See "Known open gaps" in CLAIMS.md.
+**These pass^k results are historical.** They were produced at git `049ab89` with a dirty working tree under policy `policy-1.0`, before the later audit and review fixes (R1 to R5) and the gap fixes (R15, claimed-body re-check). A re-run on the current code is in `evals/results/evals_k10_policy11.json` (policy `policy-1.1`, k=10, all 46 case-variants as expected; it records a working-tree fingerprint because it was run before the change was committed). The tables above and the Cost and Evaluation sections are still those of the historical run. See "Known gaps" in CLAIMS.md.
 
 ## Not measured
 By the scripted runs: live model behaviour (see the live-model section below, which is small and simulation only). By anything here: real mail, real Sim Hours scoring, real Factory delivery, response to real customers. See CLAIMS.md.
@@ -175,7 +175,7 @@ Same model (`deepseek/deepseek-chat`), same prompt contract (v5, `5:07f3ef0262a5
 **How to read this.** 3 runs per live scenario is a small sample, the model is non-deterministic, and the S12 faults are injected, not natural. The passes after the fixes show those failures did not recur in those runs; they are not a guarantee. Zero invariant violations were recorded in every run (nothing sent after an opt-out, no unapproved discount or pilot, no secret in a message, no invented amount). Cost is the provider-reported actual cost.
 
 ## Test totals (final pass)
-- `tests/opagent` on SQLite only: **483 passed, 208 skipped** (the 208 are PostgreSQL variants, skipped and not counted as passed). Re-run in the final pass.
+- `tests/opagent` on SQLite only: **501 passed, 208 skipped** after the 2026-12-24 gap fixes (483 before them; the 208 are PostgreSQL variants, skipped and not counted as passed).
 - `tests/opagent` with PostgreSQL 18.1: **691 passed** in the R5 verification run (not repeated in the final pass).
 - Week 2 regression suite (`tests` without `tests/opagent`, SQLite): **673 passed, 7 skipped, 0 failed** in the final pass (7 min 17 s); nothing under `src/harness/` or `migrations/` differs from `main`. One Week 2 test file, `tests/test_discovery_audit_regressions.py`, differs by one docstring line (a documentation path changed in commit `b9dcebe`, not a Week 3 behaviour change). (Week 2 tests live in `tests/`, not `tests/harness`.) A first attempt in the same pass was cut off at about 22% with a block of failures and no summary; it was not investigated, and the complete re-run did not reproduce it (CLAIMS.md describes the known intermittent relay-timing flake, which is consistent with this but not proven to be the cause).
 - Nothing here was run against live Sim Hours scoring, the real Factory, or real customers.

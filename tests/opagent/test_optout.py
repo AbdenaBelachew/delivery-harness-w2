@@ -272,7 +272,7 @@ def test_a_qualified_message_reaches_the_agent_and_records_nothing(db_factory):
 def test_unrecorded_qualified_requests_still_let_the_policy_engine_protect_later_contact_only_after_a_real_opt_out(db_factory):
     """A hold request is not recorded, so contact is not denied by R01 (the agent is expected to honour it); a later clear opt-out is."""
     s = new_system(provider=CountingProvider(), db=db_factory()); seed_prospect(s)
-    send = Action("send_message", "agent-outreach", {"prospect_id": "p1", "template_id": "tpl-intro-v1", "product_id": H, "body": "hi", "claims": []})
+    send = Action("send_message", "agent-conversation", {"prospect_id": "p1", "template_id": "tpl-reply-v1", "product_id": H, "body": "hi", "claims": [], "in_reply_to": "q1"})
     inbound(s, "Do not call me before 9am please", ext="q1")
     assert s.policy.evaluate(send).outcome != "DENY"
     inbound(s, "Actually, stop contacting us altogether", ext="q2")

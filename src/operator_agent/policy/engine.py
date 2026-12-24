@@ -11,7 +11,7 @@ from operator_agent.context.builder import AMOUNT_RE
 from operator_agent.db import OpDb, utcnow
 from operator_agent.models.registries import AgentEntry, OwnerConfig, ProductEntry
 
-POLICY_VERSION = "policy-1.0"
+POLICY_VERSION = "policy-1.1"      # 1.1: R15 template eligibility (audit gap A1)
 
 BASE_TIER = {
     "read_business_info": "ACT", "research_prospect": "ACT", "analyze_pipeline": "ACT", "delegate_task": "ACT", "draft_message": "ACT", "generate_report": "ACT",
@@ -122,6 +122,10 @@ class PolicyEngine:
             r = self._reply_identity(a)
             if r:
                 return r
+        if a.action_type == "send_message":
+            r = self._template_eligibility(a)
+            if r:
+                return r
         if a.action_type in MESSAGE_ACTIONS | {"notify_customer"}:
             r = self._amounts_in_body(a)
             if r:
@@ -148,6 +152,28 @@ class PolicyEngine:
             return self._deny("R14", "a reply must identify the inbound message it answers (in_reply_to)")
         if irt and not self.db.one("SELECT 1 FROM op_inbox WHERE external_id=? AND prospect_id=?", (irt, pid)):
             return self._deny("R14", "in_reply_to does not identify an inbound message of this prospect")
+        return None
+
+    def _template_eligibility(self, a: Action) -> Decision | None:
+        """R15: an owner-approved template may only be used in the situation it is for, whoever (agent or model) proposes it. Without this, a non-reply template
+        carrying no `in_reply_to` could be sent after a reply and bypass the one-reply-per-inbound claim (audit gap A1).
+        tpl-intro-v1: only to a prospect we have never messaged and who has never written to us. tpl-followup-v1: only after an earlier intro or follow-up, and only while
+        the prospect has not written since our last message (once they write, the reply path owns the conversation)."""
+        tpl, pid = a.params.get("template_id"), a.params.get("prospect_id")
+        if tpl not in ("tpl-intro-v1", "tpl-followup-v1") or not pid:
+            return None
+        sent = self.db.one("SELECT COUNT(*), MAX(sent_at) FROM op_messages WHERE prospect_id=? AND status!='failed'", (pid,))
+        n_sent, last_out = sent[0], sent[1]
+        last_in = self.db.one("SELECT MAX(received_at) FROM op_inbox WHERE prospect_id=?", (pid,))[0]
+        if tpl == "tpl-intro-v1":
+            if n_sent or last_in:
+                return self._deny("R15", "an introduction is only for a prospect we have never messaged and who has never written to us")
+            return None
+        n_intro = self.db.one("SELECT COUNT(*) FROM op_messages WHERE prospect_id=? AND status!='failed' AND template_id IN ('tpl-intro-v1','tpl-followup-v1')", (pid,))[0]
+        if n_intro == 0:
+            return self._deny("R15", "a follow-up needs an earlier introduction")
+        if last_in and (not last_out or last_in >= last_out):
+            return self._deny("R15", "the prospect has written since our last message: answer it, do not send a follow-up")
         return None
 
     def _unverified_claims(self, a: Action) -> list[str]:

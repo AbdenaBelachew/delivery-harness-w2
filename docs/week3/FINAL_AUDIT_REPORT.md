@@ -151,3 +151,6 @@ At your request the documentation test and stale statements were fixed. The audi
 - `test_results_are_regenerated_from_evidence` now compares in memory and never writes files. `tests/opagent` after the fix: **483 passed, 208 skipped, 0 failed** (SQLite), working tree unchanged by the run.
 - Corrected: the Week 2 test-file statement in `CLAIMS.md` and `RESULTS.md` (one docstring line differs), the "Unchanged" row in the progress report.
 - Not changed: the service has no tick loop, approval endpoint or start-up recovery, and gaps A1, B1, B2, D1 and C remain open.
+
+## 13. Gap fixes (2026-12-24, after the audit; local tests only)
+The findings in sections 1 to 11 describe commit `9822377`/`3a047f4`. A follow-up change fixed A1 (rule R15), B1 and D1 (claimed body re-checked), B2 (audit and heartbeat risks), C (no overwrite, fingerprint, `policy-1.1`, pass^k re-run as `evals_k10_policy11.json`) and the missing service loop (`worker.py`, start-up recovery, approvals over HTTP). New tests: `tests/opagent/test_audit_fixes.py`. Not fixed: pilot delivery is not wired into the service; nothing is verified in Sim Hours; the PostgreSQL run was not repeated.

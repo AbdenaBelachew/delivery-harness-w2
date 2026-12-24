@@ -163,7 +163,7 @@ def test_kill_switch_blocks_everything(world):
 def test_every_evaluation_is_persisted_with_version(world):
     world.eng.evaluate(Action("read_business_info", "agent-lead"))
     r = world.db.one("SELECT policy_version, outcome FROM op_policy_evals")
-    assert r == ("policy-1.0", "ALLOW")
+    assert r == ("policy-1.1", "ALLOW")
 
 
 def test_policy_error_fails_closed(world):

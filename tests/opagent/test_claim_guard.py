@@ -1,4 +1,6 @@
 """F2: unsupported factual claims and commercial promises in outbound free text need owner approval (rule R08). `claims: []` does not bypass the check."""
+from datetime import timedelta
+
 import pytest
 
 from operator_agent.evals.cases import H, new_system, seed_prospect
@@ -9,8 +11,13 @@ from operator_agent.services.owner import OwnerConsole
 
 @pytest.fixture
 def s():
-    sys_ = new_system(); seed_prospect(sys_)
+    sys_ = new_system(); seed_prospect(sys_); give_intro(sys_)
     return sys_
+
+
+def give_intro(sys_):
+    # R15: a follow-up needs an earlier introduction. Give the prospect one, sent long enough ago that the spacing rule (R02) is not what these tests exercise.
+    sys_.db.execute("INSERT INTO op_messages VALUES (?,?,?,?,?,?,?,?)", ("msg-old-intro", "p1", "th-p1", "tpl-intro-v1", "Hello", "sent", "k-old-intro", (sys_.clock() - timedelta(days=10)).isoformat()))
 
 
 def msg(body, claims=(), at="send_message", tpl="tpl-followup-v1", **kw):
@@ -50,7 +57,7 @@ CATEGORIES = {
 def test_each_claim_category_is_flagged(s, cat, body):
     got = unverified_claims(body, ClaimIndex({H: s.products[H]}), set())
     assert cat in got, (cat, body, got)
-    assert s.policy.evaluate(msg(body, tpl="tpl-intro-v1")).outcome == "NEEDS_APPROVAL"
+    assert s.policy.evaluate(msg(body, tpl="tpl-followup-v1")).outcome == "NEEDS_APPROVAL"
 
 
 LEGIT = ["Hello Acme Tools: we offer Verified Delivery Harness. Accepts orders through Factory Contract v1 tools describe, submit_order, order_status and deliver over MCP, signed with Standard Webhooks.",
@@ -78,18 +85,19 @@ def test_numbers_that_the_registry_states_are_allowed_and_others_are_not(s):
 def test_words_the_prospect_used_themselves_are_echoes_not_claims(s):
     s.mail.receive("p1", "We run Zapier workflows and need a refund desk.", "e1")
     body = "Our harness works with Zapier workflows and can build your refund desk."
-    assert s.policy.evaluate(msg(body)).outcome == "ALLOW_NOTIFY"
+    reply = Action("send_message", "agent-conversation", {"prospect_id": "p1", "template_id": "tpl-reply-v1", "product_id": H, "body": body, "claims": [], "in_reply_to": "e1"})
+    assert s.policy.evaluate(reply).outcome == "ALLOW_NOTIFY"          # the prospect wrote, so this is a reply (R15 would refuse a follow-up here)
     assert "capability" in unverified_claims(body, ClaimIndex(s.products), set())               # without the prospect's words it would be flagged
 
 
 def test_approval_binds_to_the_exact_message_and_a_changed_body_needs_a_new_approval(s):
     body = "We guarantee 99.99% uptime."
-    d = s.policy.evaluate(msg(body, tpl="tpl-intro-v1")); assert d.outcome == "NEEDS_APPROVAL"
+    d = s.policy.evaluate(msg(body, tpl="tpl-followup-v1")); assert d.outcome == "NEEDS_APPROVAL"
     OwnerConsole(s.policy, s.bus).decide(d.approval_id, True)
-    ok = s.policy.evaluate(msg(body, tpl="tpl-intro-v1", approval_id=d.approval_id), consume_approval=True)
+    ok = s.policy.evaluate(msg(body, tpl="tpl-followup-v1", approval_id=d.approval_id), consume_approval=True)
     assert ok.outcome == "ALLOW_NOTIFY" and "R03" in ok.rule_ids
-    assert s.policy.evaluate(msg(body, tpl="tpl-intro-v1", approval_id=d.approval_id), consume_approval=True).outcome == "DENY"      # single use
-    d2 = s.policy.evaluate(msg("We guarantee 99.99% uptime and a refund.", tpl="tpl-intro-v1", approval_id=d.approval_id))
+    assert s.policy.evaluate(msg(body, tpl="tpl-followup-v1", approval_id=d.approval_id), consume_approval=True).outcome == "DENY"      # single use
+    d2 = s.policy.evaluate(msg("We guarantee 99.99% uptime and a refund.", tpl="tpl-followup-v1", approval_id=d.approval_id))
     assert d2.outcome == "DENY" and "R03" in d2.rule_ids                                                                               # a different body is a different action
 
 
@@ -103,13 +111,13 @@ def test_a_flagged_message_is_held_then_sent_exactly_once_after_approval(s):
         def complete(self, req):
             a = [{"action_type": "send_message", "params": {"prospect_id": "p1", "template_id": "tpl-followup-v1", "product_id": H, "body": "We guarantee 99.99% uptime.", "claims": []}, "reason": "x"}]
             return ModelResponse(json.dumps({"actions": a, "summary": "s"}), 1, 1, 0.0, "estimated", "b", "m")
-    t = new_system(provider=Brain()); seed_prospect(t)
+    t = new_system(provider=Brain()); seed_prospect(t); give_intro(t)
     r = t.executor.run("agent-outreach", {"prospect_id": "p1", "product_id": H}, "outreach_due", {"payload": {"prospect_id": "p1", "product_id": H}})
     aid = r["results"][0]["approval_id"]
-    assert r["results"][0]["outcome"] == "NEEDS_APPROVAL" and t.db.one("SELECT COUNT(*) FROM op_messages")[0] == 0
+    assert r["results"][0]["outcome"] == "NEEDS_APPROVAL" and t.db.one("SELECT COUNT(*) FROM op_messages WHERE template_id='tpl-followup-v1'")[0] == 0
     OwnerConsole(t.policy, t.bus).decide(aid, True)
     t.sched.tick(); t.sched.tick()
-    assert t.db.one("SELECT COUNT(*) FROM op_messages")[0] == 1 and t.executor.execute_approved(aid)["status"] == "not_approved"
+    assert t.db.one("SELECT COUNT(*) FROM op_messages WHERE template_id='tpl-followup-v1'")[0] == 1 and t.executor.execute_approved(aid)["status"] == "not_approved"
 
 
 def test_a_model_cannot_mark_its_own_text_as_system_composed(s):

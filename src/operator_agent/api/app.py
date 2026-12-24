@@ -25,6 +25,8 @@ class Settings:
     admin_token: str = field(default="", repr=False)       # required for /admin/*; empty means the admin API is disabled (fail closed)
     mode: str = "simulation"           # only "simulation" exists: the live model adapter is not wired into this service
     log_level: str = "INFO"
+    loop_interval_s: float = 0.0       # seconds between worker cycles (ingest, heartbeat when due, tick); 0 = no background loop (restart recovery still runs at start-up)
+    heartbeat_every_s: float = 300.0
 
     @classmethod
     def from_env(cls) -> "Settings":
@@ -35,7 +37,8 @@ class Settings:
             db = make_conninfo(host=g("OPERATOR_PG_HOST"), port=g("OPERATOR_PG_PORT", "5432"), user=g("OPERATOR_PG_USER", "operator"),
                                password=g("OPERATOR_PG_PASSWORD") or None, dbname=g("OPERATOR_PG_DBNAME", "operator"))
         return cls(db=db, pg_schema=g("OPERATOR_PG_SCHEMA", "operator"), admin_token=g("OPERATOR_ADMIN_TOKEN", ""), mode=g("OPERATOR_MODE", "simulation"),
-                   log_level=g("OPERATOR_LOG_LEVEL", "INFO"))
+                   log_level=g("OPERATOR_LOG_LEVEL", "INFO"), loop_interval_s=float(g("OPERATOR_LOOP_INTERVAL_SECONDS", "30")),
+                   heartbeat_every_s=float(g("OPERATOR_HEARTBEAT_SECONDS", "300")))
 
     @property
     def is_postgres(self) -> bool:
@@ -77,6 +80,11 @@ def startup_checks(s: Settings, db, system) -> dict:
     return checks
 
 
+class DecideBody(BaseModel):
+    approve: bool
+    reason: str = Field(default="", max_length=200)
+
+
 class KillBody(BaseModel):
     engaged: bool
     reason: str = Field(min_length=3, max_length=200)
@@ -94,13 +102,18 @@ def create_app(settings: Settings | None = None, db=None) -> FastAPI:
         d = db if db is not None else open_db(s)
         system = build(d)
         state["checks"] = startup_checks(s, d, system)
-        app.state.system, app.state.db = system, d
+        from operator_agent.worker import Worker
+        worker = Worker(system, s.loop_interval_s, s.heartbeat_every_s)
+        state["checks"]["recovery"] = worker.recover()           # restart recovery BEFORE the service reports ready
+        app.state.system, app.state.db, app.state.worker = system, d, worker
+        worker.start()                                          # no-op when the interval is 0
         state["ready"] = True
         log.info("operator started", extra={"fields": {"checks": state["checks"]}})
         try:
             yield
         finally:
             state["ready"] = False; state["draining"] = True       # stop reporting ready first so a balancer drains us
+            worker.stop()
             log.info("operator shutting down")
             if own_db:
                 try:
@@ -130,7 +143,7 @@ def create_app(settings: Settings | None = None, db=None) -> FastAPI:
             app.state.db.one("SELECT 1")
         except Exception:
             raise HTTPException(503, "database unavailable")
-        return {"status": "ready", "mode": s.mode, "checks": state["checks"]}
+        return {"status": "ready", "mode": s.mode, "checks": state["checks"], "loop": dict(app.state.worker.status, interval_s=s.loop_interval_s)}
 
     @app.get("/admin/kill-switch", dependencies=[Depends(admin)])
     def get_kill():
@@ -142,6 +155,26 @@ def create_app(settings: Settings | None = None, db=None) -> FastAPI:
         app.state.system.policy.set_kill(body.engaged, body.reason)    # audited by the policy engine
         log.warning("kill switch changed", extra={"fields": {"engaged": body.engaged}})
         return get_kill()
+
+    @app.get("/admin/approvals", dependencies=[Depends(admin)])
+    def pending_approvals():
+        from operator_agent.services.owner import OwnerConsole
+        sysm = app.state.system
+        return {"pending": OwnerConsole(sysm.policy, sysm.bus).pending()}
+
+    @app.post("/admin/approvals/{approval_id}/decide", dependencies=[Depends(admin)])
+    def decide_approval(approval_id: str, body: DecideBody):
+        """The owner's decision. Approving only records it and queues the `owner_approval` event: the worker (or a tick) executes the action, re-checking every hard rule."""
+        from operator_agent.services.owner import OwnerConsole
+        sysm = app.state.system
+        try:
+            st = OwnerConsole(sysm.policy, sysm.bus).decide(approval_id, body.approve, body.reason, by="owner-admin-api")
+        except KeyError:
+            raise HTTPException(404, "unknown approval")
+        except ValueError as e:
+            raise HTTPException(409, str(e))
+        log.warning("approval decided", extra={"fields": {"approval_id": approval_id, "status": st}})
+        return {"approval_id": approval_id, "status": st}
 
     @app.get("/admin/reports", dependencies=[Depends(admin)])
     def reports():
