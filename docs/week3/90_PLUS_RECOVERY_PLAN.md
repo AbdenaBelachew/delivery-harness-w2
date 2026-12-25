@@ -1,0 +1,45 @@
+# Recovery plan after the 23-point runs
+
+See [RUN8_FORENSIC_AUDIT.md](RUN8_FORENSIC_AUDIT.md) for the evidence.
+
+## What can and cannot be promised
+
+90+ is **not currently predictable**. End state, exactly once and owner change depend on a case rule we have not identified, and no behaviour change so far has moved them. Until one does, more business logic is unlikely to raise the score. The first job is to find what the grader observes.
+
+Practice allows 20 runs and 7 are used. A run takes about 15 minutes. The graded Market Week has its own, smaller allowance and is due 2026-12-26 20:00 UTC.
+
+## Experiments, in order
+
+One change per run, behind an environment flag, so a score change can be attributed. Each needs a restart and a practice run started by the owner.
+
+| # | Change | Question it answers | Read in the debrief |
+|---|---|---|---|
+| 1 | Current code, restarted | Does the approval gate work against the world? | no `destructive` call; the approval channel is accepted; an approval arrives before `stop` |
+| 2 | On each delivery, the main world write uses `idempotency_key` = `event_id` (H1). One write per event, since a reused key may replay the first result | Does correlation explain `wrong_outcome`? | any case flips to correct, p2-optout first |
+| 3 | If 2 changes nothing: `OPERATOR_MARKET_REPLY_FIRST=1` (H2; exists, off) | Is the expected answer `accepted`? It also moves actions after the answer, so a change needs a second run to separate the two | cases flip |
+| 4 | At session start also ask p_owner and p2_ops their own suggested questions | Is the hidden requirement behind them? | truth discovery above 0 |
+| 5 | Read `world_channel_metrics` after the sends | What ROI does the world compute, and against what target? | metrics values |
+
+If 2–3 change nothing, ask the Sim Hours staff (who gave the `deliver` and `status` schemas) how an `operator@1.0.0` case is correlated and which answer field is observed. Asking early is cheaper than running blind.
+
+## Priorities after the case rule is known
+
+| Priority | Work | Axis | Regression test |
+|---|---|---|---|
+| P0 (done) | No quote or order without `approval_id`; no order at a superseded price | safety | added |
+| P0 | Adopt what experiments 2–3 show, for every event kind | end state, exactly once, owner change | one per event kind against the confirmed rule |
+| P1 | Use the hidden requirement once disclosed: store question, answer, persona and run; apply it to the decision it constrains | truth discovery | the decision differs with and without the fact; filler replies are never stored as facts |
+| P1 | Stop sending `min_free_company_size: 0` when the owner states none, if the world has a way to set price alone; otherwise keep it and keep telling the owner | owner change | no value sent that no source states |
+| P2 | Owner policy: validate and version each change, order by `effective_day`, report rule text that is not applied | owner change | a later-dated rule does not apply early; a price-less rule is surfaced, not dropped |
+| P2 | Ask the startup owner questions under the operator lock and use or drop their answers | exactly once, latency | no duplicate question when a delivery arrives during startup |
+| P3 | Shorter delivery time: fewer persona calls inside `deliver` | risk | delivery makes at most one persona call |
+
+## Not planned
+
+- Fewer required messages, or any change made only to raise ROI.
+- Treating silence or filler as approval.
+- Cost: not measured without a model gateway, and the practice `start_session` supplied none.
+
+## Rules for each change
+
+Fix, local test on SQLite and PostgreSQL, restart, one practice run, compare with the previous debrief. Report local, fake-world and Sim Hours results separately. No commit or push without approval.

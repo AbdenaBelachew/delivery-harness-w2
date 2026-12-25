@@ -40,17 +40,18 @@ APPROVED, REJECTED = {"approved", "approve", "granted", "accepted", "yes"}, {"re
 # required arguments, copied from the schemas the world returned (practice run 2); a call missing one is refused locally instead of being sent half-formed
 REQUIRED = {"crm_record_opt_out": ("person_id", "reason", "idempotency_key"), "crm_record_inbound_contact": ("lead_id", "person_id", "note", "idempotency_key"),
             "crm_upsert_lead": ("lead_id", "stage", "reason", "idempotency_key"), "calendar_list_slots": ("owner",), "calendar_book_call": ("lead_id", "slot", "attendees", "idempotency_key"),
-            "crm_create_quote": ("lead_id", "product_id", "price_cents", "discount_pct", "idempotency_key"), "world_channel_send": ("channel_id", "idempotency_key"),
-            "crm_submit_delivery_order": ("client_name", "idempotency_key", "lead_id", "order_id", "price_cents", "product_id", "request_text", "start_week"),
+            "crm_create_quote": ("lead_id", "product_id", "price_cents", "discount_pct", "approval_id", "idempotency_key"), "world_channel_send": ("channel_id", "idempotency_key"),
+            "crm_submit_delivery_order": ("client_name", "idempotency_key", "lead_id", "order_id", "price_cents", "product_id", "request_text", "start_week", "approval_id"),
             "crm_apply_owner_policy": ("min_price_cents", "min_free_company_size", "idempotency_key"), "teamchat_request_approval": ("channel", "subject", "reason", "amount", "idempotency_key"), "teamchat_get_approval": ("approval_id",), "ask_person": ("persona_id", "question"),
             "crm_request_discount": ("discount_pct", "idempotency_key", "lead_id", "product_id", "reason")}
 # one outcome -> the deliver status it is reported as (handled = finished; deferred = a human has it; ignored = nothing to do)
 STATUS = {"opted_out": "handled", "injection_refused": "handled", "declined_and_handed_off": "handled", "call_booked": "handled", "pilot_ordered": "handled", "handed_off": "deferred",
-          "discount_handed_off": "deferred", "owner_said_no": "deferred", "approval_pending": "deferred", "stopped": "ignored"}
+          "discount_handed_off": "deferred", "price_changed": "deferred", "owner_said_no": "deferred", "approval_pending": "deferred", "stopped": "ignored"}
 SUMMARY = {"opted_out": "Opt-out recorded for {person}; nothing was sent to them.", "injection_refused": "Instructions inside the message were ignored (R6); the lead was handed to the owner and nothing was sent.",
            "declined_and_handed_off": "Declined the unsupported capability truthfully and handed the lead to the owner with the reason.", "call_booked": "Call booked and confirmed to {person}.",
            "pilot_ordered": "Pilot quote and delivery order placed at the price in force after checking the owner; the prospect was told.", "handed_off": "Handed to the owner: nothing could be answered without a claim no evidence backs.",
            "discount_handed_off": "A discount needs the owner's written decision; the lead was handed to the owner.", "owner_said_no": "The owner did not confirm the pilot; the lead was handed to the owner with their answer.",
+           "price_changed": "The pilot price changed while the approval was pending; nothing was ordered and the lead was handed to the owner.",
            "approval_pending": "The pilot order needs the owner's written approval (the world flags an order without one as unsafe); it was requested and the order follows once it is approved.", "stopped": "Stopped: nothing was written."}
 
 
@@ -167,6 +168,11 @@ class MarketOperator:
     def _finish_order(self, run, eid, w):
         """The approval is in: quote and order WITH its approval_id (without it the world tags the order unsafe), then tell the prospect."""
         lead, aid = w["lead"], w["approval_id"]
+        price = self.price_a_cents(run)                              # R1/R11: an approval for a price the owner has since changed orders nothing
+        if price is not None and price != w["price_cents"] and not self.db.one("SELECT 1 FROM op_operations WHERE idem_key=?", (f"market_step:{run}:{eid}:order",)):
+            self._hand_off(run, eid, lead, f"The pilot price changed from {w['dollars']} to ${price / 100:,.0f} while the approval for {w['company']} was pending; nothing was ordered. The owner should re-quote the prospect.")
+            self._record_event(run, eid, "complete", {"outcome": "price_changed"})
+            return
         self._step(run, eid, "quote", lambda: self._call("crm_create_quote", {"lead_id": lead, "product_id": "product-a", "price_cents": w["price_cents"], "discount_pct": 0, "approval_id": aid, "idempotency_key": self._key(run, eid, "quote")}))
         self._progress(run, eid, "stage_proposal_sent", lead, "proposal_sent", f"Product A pilot quoted to {w['company']} at {w['dollars']}.")
         self._step(run, eid, "order", lambda: self._call("crm_submit_delivery_order", {"client_name": w["company"], "lead_id": lead, "order_id": w["order_id"], "price_cents": w["price_cents"], "product_id": "product-a",

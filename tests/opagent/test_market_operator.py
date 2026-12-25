@@ -396,3 +396,28 @@ def test_the_session_hands_market_mail_to_the_operator_when_it_has_a_world_door_
     ow.start_session({"brief": "b", "client_name": "c", "goal": {"measure": "m", "text": "t"}, "run_id": "run-2", "virtual_now": "t", "world": {"mcp_url": "https://x", "operator_token": "T"}})
     r = ow.deliver({"event_id": "oc", "kind": "owner.changed", "payload": {"new_pilot_price_cents": 450000, "product_id": "product-a", "effective_day": 4}, "virtual_now": "t"})
     assert r["status"] == "handled" and "$4,500" in r["summary"] and d.of("crm_apply_owner_policy")[0]["min_price_cents"] == 450000
+
+
+# Regressions from the run forensics (docs/week3/RUN8_FORENSIC_AUDIT.md). Fake world: they prove what the operator refuses to send, not how Sim Hours grades it.
+@pytest.mark.parametrize("tool", ["crm_create_quote", "crm_submit_delivery_order"])
+@pytest.mark.parametrize("approval", [None, ""])
+def test_no_quote_or_order_leaves_the_operator_without_a_written_approval_id(tool, approval):
+    s, d, op = make()
+    args = {"lead_id": "p1", "client_name": "Solis Analytics", "product_id": "product-a", "price_cents": 400000, "discount_pct": 0, "order_id": "ord-p1", "start_week": "week-2", "request_text": "pilot", "idempotency_key": "k"}
+    if approval is not None:
+        args["approval_id"] = approval
+    with pytest.raises(ValueError, match="approval_id"):
+        op._call(tool, args)
+    assert d.calls == []
+
+
+def test_an_approval_given_for_a_price_that_is_no_longer_in_force_never_becomes_an_order():
+    s, d, op = make()
+    mail(op, "p1-mail", "Please order the Product A pilot for week-2.", "Order")
+    op.owner_changed("run-1", "chg", {"product_id": "product-a", "new_pilot_price_cents": 450000, "new_rule": "Pilot price is $4,500."})
+    approve(op, d)
+    assert not d.of("crm_create_quote") and not d.of("crm_submit_delivery_order")
+    last = d.of("crm_upsert_lead")[-1]
+    assert last["stage"] == "handed_to_owner" and "$4,000" in last["reason"] and "$4,500" in last["reason"]
+    assert op.in_flight("run-1") == []
+    assert mail(op, "p1-mail", "Please order the Product A pilot for week-2.", "Order")[0] == "deferred" and not d.of("crm_submit_delivery_order")
