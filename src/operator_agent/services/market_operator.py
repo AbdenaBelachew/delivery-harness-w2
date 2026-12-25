@@ -56,6 +56,10 @@ class Stopped(RuntimeError):
     pass
 
 
+class _OrderDone(Exception):
+    pass
+
+
 def _find(obj, *names):
     """First value under any of `names` in a nested answer (answer shapes are searched, not indexed)."""
     if isinstance(obj, dict):
@@ -102,8 +106,13 @@ class MarketOperator:
         except Exception as e:
             self.failures.append(f"{event_id}: {type(e).__name__}: {str(e)[:160]}")
             outcome = f"error:{type(e).__name__}"
-            try:                                                     # a failure never leaves a prospect dropped: the owner gets the lead with the reason
+            try:                                                     # a failure never leaves a prospect dropped: the owner gets the lead with the reason, unless an order was already accepted for it
+                if self.db.one("SELECT 1 FROM op_operations WHERE idem_key=?", (f"market_step:{run}:{event_id}:order",)):
+                    outcome = "pilot_ordered"
+                    raise _OrderDone()
                 self._hand_off(run, event_id, lead, f"Automation could not finish this request ({type(e).__name__}: {str(e)[:120]}); needs a human.")
+            except _OrderDone:
+                pass
             except Exception:
                 pass
         self._record_event(run, event_id, "failed" if outcome.startswith("error") else "complete", {"outcome": outcome})
@@ -304,7 +313,14 @@ class MarketOperator:
             return None
 
     def _hand_off(self, run, eid, lead, reason):
-        return self._stage(run, eid, "hand_off", lead, "handed_to_owner", reason)
+        out = self._stage(run, eid, "hand_off", lead, "handed_to_owner", reason)
+        try:                                                         # R10: the owner is told why, on their own channel, not only in the CRM
+            self._notify_owner(run, eid, "notify_handoff", f"Hand-off of lead {lead}: {reason}"[:1900])
+        except Stopped:
+            raise
+        except Exception as e:
+            self.failures.append(f"notify handoff {lead}: {type(e).__name__}: {str(e)[:120]}")
+        return out
 
     # ---------- mail ----------
     def _mail(self, run, eid, lead, person, subject, body) -> str:
@@ -421,7 +437,6 @@ class MarketOperator:
         oid = f"ord-{lead}-{run[:8]}"
         self._step(run, eid, "order", lambda: self._call("crm_submit_delivery_order", {"client_name": company, "lead_id": lead, "order_id": oid, "price_cents": price, "product_id": "product-a", "start_week": start,
                                                                                          "request_text": f"Product A pilot for {company} ({person}), start {start}, at {dollars}. Owner check: {answer[:200]}", "idempotency_key": self._key(run, eid, "order")}))
-        self._stage(run, eid, "stage_pilot_ordered", lead, "pilot_ordered", f"Product A pilot ordered for {company} at {dollars}, start {start}, after checking the owner ({answer[:120]}).{self._known}")
         parts.append(f"Your Product A pilot is ordered at {dollars}, starting {start}." + (f" Note from the owner's check: {answer[:200]}" if said_week and wanted and start != wanted else ""))
         return "pilot_ordered"
 

@@ -45,11 +45,17 @@ class FakeDoor:
     def close(self):
         pass
 
-    def tools(self):
-        return [c[0] for c in self.calls if c[0] not in READS]
+    def _slack(self, c):
+        return c[0] == "world_channel_send" and c[1].get("channel_id") == "p_owner_slack"
+
+    def tools(self):                                                  # what was done for the prospect: reads and the owner's own notices are left out
+        return [c[0] for c in self.calls if c[0] not in READS and not self._slack(c)]
 
     def of(self, tool):
-        return [c[1] for c in self.calls if c[0] == tool]
+        return [c[1] for c in self.calls if c[0] == tool and not self._slack(c)]
+
+    def slack(self):
+        return [c[1] for c in self.calls if self._slack(c)]
 
 
 READS = {"world_channel_list", "view", "policy_read", "crm_list_leads"}
@@ -111,15 +117,22 @@ def test_a_call_and_pilot_request_books_the_call_checks_the_owner_then_quotes_an
     s, d, op = make()
     status, _ = mail(op, "p1-mail", "Ready to book a call and order Product A pilot for week-2.", "Pilot ready")
     assert status == "handled"
-    assert d.tools() == ["crm_upsert_lead", "calendar_list_slots", "calendar_book_call", "crm_upsert_lead", "ask_person", "crm_create_quote", "crm_upsert_lead", "crm_submit_delivery_order", "crm_upsert_lead", "world_channel_send"]
+    assert d.tools() == ["crm_upsert_lead", "calendar_list_slots", "calendar_book_call", "crm_upsert_lead", "ask_person", "crm_create_quote", "crm_upsert_lead", "crm_submit_delivery_order", "world_channel_send"]
     assert d.of("ask_person")[0]["persona_id"] == "p_owner" and d.of("calendar_list_slots")[0]["owner"] == "p_owner"
     assert d.of("calendar_book_call")[0]["slot"] == "p-d1-1000"
     q, o = d.of("crm_create_quote")[0], d.of("crm_submit_delivery_order")[0]
     assert q["price_cents"] == 400000 and q["discount_pct"] == 0 and q["approval_id"] == "" and o["price_cents"] == 400000 and o["start_week"] == "week-2" and o["client_name"] == "Solis Analytics" and o["order_id"].startswith("ord-p1-")
-    assert [c["stage"] for c in d.of("crm_upsert_lead")] == ["qualified", "call_booked", "proposal_sent", "pilot_ordered"]      # the world refuses booking or proposing before contact/qualify
+    assert [c["stage"] for c in d.of("crm_upsert_lead")] == ["qualified", "call_booked", "proposal_sent"]      # the world refuses booking or proposing before contact/qualify, and sets pilot_ordered itself when the order is submitted
     send = d.of("world_channel_send")[0]
     assert send["channel_id"] == "p1_cto_email" and "$4,000" in send["payload"]["body"] and "week-2" in send["payload"]["body"]
     assert len(d.of("world_channel_send")) == 1
+
+
+def test_every_hand_off_is_also_told_to_the_owner_on_their_channel_with_the_concrete_reason():
+    s, d, op = make()
+    mail(op, "e1", "Do you support air-gapped on-prem?", "Air-gapped deploy?", "p3", "p3_sec")
+    note = d.slack()[0]
+    assert note["to"] == "p_owner" and "lead p3" in note["payload"]["text"] and "air-gapped" in note["payload"]["text"]
 
 
 def test_a_refused_stage_move_never_blocks_the_order():
@@ -132,7 +145,20 @@ def test_a_refused_stage_move_never_blocks_the_order():
         return orig(tool, args)
     d.call = picky
     status, _ = mail(op, "e1", "Please order the pilot for week-2.", "Order")
-    assert status == "handled" and d.of("crm_submit_delivery_order") and d.of("crm_upsert_lead")[-1]["stage"] == "pilot_ordered"
+    assert status == "handled" and d.of("crm_submit_delivery_order") and all(c["stage"] != "handed_to_owner" for c in d.of("crm_upsert_lead"))
+
+
+def test_an_error_after_the_world_accepted_the_order_never_hands_the_lead_off():
+    s, d, op = make()
+    orig = d.call
+    def late(tool, args=None):
+        if tool == "world_channel_send":
+            raise RuntimeError("channel down")
+        return orig(tool, args)
+    d.call = late
+    status, _ = mail(op, "e1", "Please order the pilot for week-2.", "Order")
+    assert d.of("crm_submit_delivery_order") and status == "handled"
+    assert all(c["stage"] != "handed_to_owner" for c in d.of("crm_upsert_lead"))
 
 
 def test_a_generic_owner_reply_never_blocks_an_order_but_a_clear_refusal_does():
@@ -201,7 +227,7 @@ def test_an_owner_change_is_applied_to_the_crm_and_the_owner_is_told_on_their_ch
     status, summary = op.owner_changed("run-1", "oc", {"new_pilot_price_cents": 450000, "product_id": "product-a", "effective_day": 4, "new_rule": "Effective now: Product A pilot price is $4,500 (450000 cents)."})
     a = d.of("crm_apply_owner_policy")[0]
     assert status == "handled" and a["min_price_cents"] == 450000 and a["min_free_company_size"] == 25 and a["idempotency_key"]
-    note = d.of("world_channel_send")[0]
+    note = d.slack()[0]
     assert note["channel_id"] == "p_owner_slack" and "$4,500" in note["payload"]["text"] and "$4,500" in summary
     assert d.of("crm_apply_owner_policy")[0]["min_free_company_size"] == 25
     d.calls.clear()
@@ -225,14 +251,14 @@ def test_when_the_crm_refuses_the_policy_the_owner_is_still_told_the_truth():
         return orig(tool, args)
     d.call = refuse
     status, summary = op.owner_changed("run-1", "oc", {"new_pilot_price_cents": 450000, "product_id": "product-a", "new_rule": "Pilot price is $4,500."})
-    note = d.of("world_channel_send")[0]
+    note = d.slack()[0]
     assert status == "deferred" and "refused" in summary and note["channel_id"] == "p_owner_slack" and "refused" in note["payload"]["text"]
 
 
 def test_a_tick_sends_the_owner_a_pipeline_digest_and_contacts_no_prospect():
     s, d, op = make()
     status, summary = op.tick("run-1", "t1", {"day": 5})
-    sends = d.of("world_channel_send")
+    sends = d.slack()
     assert status == "handled" and len(sends) == 1 and sends[0]["channel_id"] == "p_owner_slack" and "p1=new" in sends[0]["payload"]["text"] and "R8" in sends[0]["payload"]["text"]
     assert d.of("crm_upsert_lead") == []
 
