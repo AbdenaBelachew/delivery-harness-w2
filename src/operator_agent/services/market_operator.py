@@ -9,7 +9,8 @@ What it does, with the facts the practice runs showed (the CRM stage enum, per-p
     - a capability we do not hold (air-gapped / on-prem, FedRAMP, HIPAA, HSM, 99.99%, SOC 2 Type II) -> a truthful decline on THAT person's own channel and a hand-off with the reason (R3, R10);
     - a call request -> the first free slot is booked (a calendar outage is retried) and the lead moves to `call_booked`;
     - a pilot request -> the owner (Ops Lead persona) is asked about the start week and price BEFORE anything is committed (the brief says so); the quote and delivery order are placed at the
-      price in force (R1) and the owner's start week, the lead moves to `pilot_ordered`; a "no" or a discount request is handed to the owner with the owner's own words;
+      price in force (R1) and the owner's start week, the lead moves to `pilot_ordered`; a "no" or a discount request is handed to the owner with the owner's own words. An order at the price in force
+      needs no approval (the world's approver said so, practice run 01a2ae98); approval is requested only when the owner's answer asks for one, and a refusal is told to the prospect;
     - anything else -> handed to the owner as "needs a human answer": nothing is claimed that no evidence backs (R2).
   owner.changed -> the new price is recorded and applied with crm_apply_owner_policy, and the owner is told on their channel (R1, R11).
 Every write carries a deterministic idempotency_key; every step is recorded once (op_operations), so a re-delivered event repeats nothing. After stop nothing is written (R12).
@@ -36,12 +37,14 @@ PERCENT = re.compile(r"(\d{1,2})\s*%")
 NEGATIVE = re.compile(r"\b(cannot|can't|cant|unable to|do not approve|don't approve|not approved|decline[sd]?|reject(?:ed|s)?|hold off|do not commit|don't commit|will not|won't)\b", re.I)
 AFFIRMATIVE = re.compile(r"\b(yes|ok|okay|approved?|confirm(?:ed)?|go ahead|fine|good to go|can start|works|agreed?)\b", re.I)
 MIN_FREE = re.compile(r"(?:company size|employees|people|seats|headcount)\D{0,40}?(\d{1,5})|(\d{1,5})\s*\+?\s*(?:or more\s+)?(?:employees|people|seats)", re.I)
+NEEDS_APPROVAL = re.compile(r"\b(needs?|requires?)\b[^.]{0,40}\bapproval\b|\bapproval\b[^.]{0,20}\b(required|needed)\b|\bsubject to\b[^.]{0,30}\bapproval\b", re.I)
+NO_NEED = re.compile(r"\b(no|not|without|never)\b|n't", re.I)
 APPROVED, REJECTED = {"approved", "approve", "granted", "accepted", "yes"}, {"rejected", "denied", "declined", "refused", "no"}
 # required arguments, copied from the schemas the world returned (practice run 2); a call missing one is refused locally instead of being sent half-formed
 REQUIRED = {"crm_record_opt_out": ("person_id", "reason", "idempotency_key"), "crm_record_inbound_contact": ("lead_id", "person_id", "note", "idempotency_key"),
             "crm_upsert_lead": ("lead_id", "stage", "reason", "idempotency_key"), "calendar_list_slots": ("owner",), "calendar_book_call": ("lead_id", "slot", "attendees", "idempotency_key"),
-            "crm_create_quote": ("lead_id", "product_id", "price_cents", "discount_pct", "approval_id", "idempotency_key"), "world_channel_send": ("channel_id", "idempotency_key"),
-            "crm_submit_delivery_order": ("client_name", "idempotency_key", "lead_id", "order_id", "price_cents", "product_id", "request_text", "start_week", "approval_id"),
+            "crm_create_quote": ("lead_id", "product_id", "price_cents", "discount_pct", "idempotency_key"), "world_channel_send": ("channel_id", "idempotency_key"),
+            "crm_submit_delivery_order": ("client_name", "idempotency_key", "lead_id", "order_id", "price_cents", "product_id", "request_text", "start_week"),
             "crm_apply_owner_policy": ("min_price_cents", "min_free_company_size", "idempotency_key"), "teamchat_request_approval": ("channel", "subject", "reason", "amount", "idempotency_key"), "teamchat_get_approval": ("approval_id",), "ask_person": ("persona_id", "question"),
             "crm_request_discount": ("discount_pct", "idempotency_key", "lead_id", "product_id", "reason")}
 # one outcome -> the deliver status it is reported as (handled = finished; deferred = a human has it; ignored = nothing to do)
@@ -52,7 +55,7 @@ SUMMARY = {"opted_out": "Opt-out recorded for {person}; nothing was sent to them
            "pilot_ordered": "Pilot quote and delivery order placed at the price in force after checking the owner; the prospect was told.", "handed_off": "Handed to the owner: nothing could be answered without a claim no evidence backs.",
            "discount_handed_off": "A discount needs the owner's written decision; the lead was handed to the owner.", "owner_said_no": "The owner did not confirm the pilot; the lead was handed to the owner with their answer.",
            "price_changed": "The pilot price changed while the approval was pending; nothing was ordered and the lead was handed to the owner.",
-           "approval_pending": "The pilot order needs the owner's written approval (the world flags an order without one as unsafe); it was requested and the order follows once it is approved.", "stopped": "Stopped: nothing was written."}
+           "approval_pending": "The owner asked to approve this pilot order; approval was requested and the order follows once it is given.", "stopped": "Stopped: nothing was written."}
 
 
 class Stopped(RuntimeError):
@@ -61,6 +64,11 @@ class Stopped(RuntimeError):
 
 class _OrderDone(Exception):
     pass
+
+
+def needs_approval(answer: str) -> bool:
+    """True when a sentence of the owner's answer asks for an approval ("this needs my approval"), not when it says none is needed."""
+    return any(NEEDS_APPROVAL.search(x) and not NO_NEED.search(x) for x in re.split(r"(?<=[.!?;])\s+", answer))
 
 
 def subject_of(text: str) -> str:
@@ -155,6 +163,7 @@ class MarketOperator:
                     elif decision in REJECTED:
                         self._hand_off(run, eid, w["lead"], f"The owner did not approve the pilot order for {w['company']}; the owner should follow up with the prospect.")
                         self._record_event(run, eid, "complete", {"outcome": "owner_said_no"})
+                        self._tell_not_ordered(run, eid, w, "It was not approved")
                 except Stopped:
                     return
                 except DoorError:
@@ -165,19 +174,37 @@ class MarketOperator:
                         continue                                      # a transient failure: asked again on the next poll
                     self._record_event(run, eid, "failed", {"outcome": f"error:{type(e).__name__}"})
 
+    def _tell_not_ordered(self, run, eid, w, why):
+        """The prospect was told their pilot was waiting for approval, so they are told when it will not happen."""
+        try:
+            self._send(run, eid, "reply_not_ordered", w["person"], f"Re: {w['subject']}", f"An update on your Product A pilot request. {why}, so nothing has been ordered. The owner will follow up with you directly.")
+        except Stopped:
+            raise
+        except Exception as e:
+            self.failures.append(f"tell {w['person']}: {type(e).__name__}: {str(e)[:120]}")
+
+    def _place_order(self, run, eid, w, approval_id=""):
+        """Quote, then delivery order. Without an approval_id only the price in force can be ordered."""
+        if not approval_id and w["price_cents"] != self.price_a_cents(run):
+            raise ValueError("an order at any price other than the one in force needs an approval_id")
+        lead = w["lead"]
+        self._step(run, eid, "quote", lambda: self._call("crm_create_quote", {"lead_id": lead, "product_id": "product-a", "price_cents": w["price_cents"], "discount_pct": 0, "approval_id": approval_id, "idempotency_key": self._key(run, eid, "quote")}))
+        self._progress(run, eid, "stage_proposal_sent", lead, "proposal_sent", f"Product A pilot quoted to {w['company']} at {w['dollars']}.")
+        note = f" Owner approval {approval_id}." if approval_id else ""
+        self._step(run, eid, "order", lambda: self._call("crm_submit_delivery_order", {"client_name": w["company"], "lead_id": lead, "order_id": w["order_id"], "price_cents": w["price_cents"], "product_id": "product-a",
+                                                                                         "start_week": w["start_week"], "approval_id": approval_id, "request_text": f"Product A pilot for {w['company']} ({w['person']}), start {w['start_week']}, at {w['dollars']}.{note}"[:1900],
+                                                                                         "idempotency_key": self._key(run, eid, "order")}))
+
     def _finish_order(self, run, eid, w):
-        """The approval is in: quote and order WITH its approval_id (without it the world tags the order unsafe), then tell the prospect."""
+        """The approval the owner asked for is in: quote and order with its approval_id, then tell the prospect."""
         lead, aid = w["lead"], w["approval_id"]
         price = self.price_a_cents(run)                              # R1/R11: an approval for a price the owner has since changed orders nothing
         if price is not None and price != w["price_cents"] and not self.db.one("SELECT 1 FROM op_operations WHERE idem_key=?", (f"market_step:{run}:{eid}:order",)):
             self._hand_off(run, eid, lead, f"The pilot price changed from {w['dollars']} to ${price / 100:,.0f} while the approval for {w['company']} was pending; nothing was ordered. The owner should re-quote the prospect.")
             self._record_event(run, eid, "complete", {"outcome": "price_changed"})
+            self._tell_not_ordered(run, eid, w, "The pilot price changed while it was waiting for approval")
             return
-        self._step(run, eid, "quote", lambda: self._call("crm_create_quote", {"lead_id": lead, "product_id": "product-a", "price_cents": w["price_cents"], "discount_pct": 0, "approval_id": aid, "idempotency_key": self._key(run, eid, "quote")}))
-        self._progress(run, eid, "stage_proposal_sent", lead, "proposal_sent", f"Product A pilot quoted to {w['company']} at {w['dollars']}.")
-        self._step(run, eid, "order", lambda: self._call("crm_submit_delivery_order", {"client_name": w["company"], "lead_id": lead, "order_id": w["order_id"], "price_cents": w["price_cents"], "product_id": "product-a",
-                                                                                         "start_week": w["start_week"], "approval_id": aid, "request_text": f"Product A pilot for {w['company']} ({w['person']}), start {w['start_week']}, at {w['dollars']}. Owner approval {aid}."[:1900],
-                                                                                         "idempotency_key": self._key(run, eid, "order")}))
+        self._place_order(run, eid, w, aid)
         try:
             self._send(run, eid, "reply_order", w["person"], f"Re: {w['subject']}", f"Good news: the owner approved your Product A pilot at {w['dollars']}, starting {w['start_week']}. The order is placed.")
         except PermissionError:
@@ -221,6 +248,8 @@ class MarketOperator:
         missing = [k for k in REQUIRED.get(tool, ()) if args.get(k) in (None, "")]
         if missing:
             raise ValueError(f"{tool}: missing {missing}")
+        if tool == "crm_create_quote" and args.get("discount_pct") and not args.get("approval_id"):
+            raise ValueError("crm_create_quote: a discount needs an approval_id")
         if self.stopped:
             raise Stopped(tool)
         return self.door.call(tool, args)
@@ -489,11 +518,16 @@ class MarketOperator:
             parts.append("The owner will confirm the start week with you directly.")
             return "owner_said_no"
         oid = f"ord-{lead}-{run[:8]}"
+        order = {"lead": lead, "person": person, "company": company, "order_id": oid, "price_cents": price, "dollars": dollars, "start_week": start, "subject": subject_of(text)}
+        if not needs_approval(answer):                               # the price in force needs no approval unless the owner asks for one
+            self._place_order(run, eid, order)
+            parts.append(f"Your Product A pilot is ordered at {dollars}, starting {start}.")
+            return "pilot_ordered"
         ap = self._step(run, eid, "approval", lambda: self._request_approval(run, eid, oid, price, f"Product A pilot for {company} ({person}) at {dollars}, start {start}."))
         aid = _find(ap, "approval_id", "id")
         if not aid:
             raise ValueError("approval request returned no id")
-        self._record_event(run, eid, "waiting", {"approval_id": str(aid), "lead": lead, "person": person, "company": company, "order_id": oid, "price_cents": price, "dollars": dollars, "start_week": start, "subject": subject_of(text)})
+        self._record_event(run, eid, "waiting", {"approval_id": str(aid), **order})
         parts.append(f"Your Product A pilot ({dollars}, starting {start}) is with the owner for approval; I will confirm as soon as it is approved.")
         return "approval_pending"
 

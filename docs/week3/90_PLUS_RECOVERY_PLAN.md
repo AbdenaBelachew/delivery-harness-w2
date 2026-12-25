@@ -6,7 +6,11 @@ See [RUN8_FORENSIC_AUDIT.md](RUN8_FORENSIC_AUDIT.md) for the evidence.
 
 90+ is **not currently predictable**. End state, exactly once and owner change depend on a case rule we have not identified, and no behaviour change so far has moved them. Until one does, more business logic is unlikely to raise the score. The first job is to find what the grader observes.
 
-Practice allows 20 runs and 7 are used. A run takes about 15 minutes. The graded Market Week has its own, smaller allowance and is due 2026-12-26 20:00 UTC.
+Practice allows 20 runs and 8 are used. A run takes about 15 minutes. The graded Market Week has its own, smaller allowance and is due 2026-12-26 20:00 UTC.
+
+## Result of experiment 1 (run 01a2ae98)
+
+Score unchanged at 23. The approval channel works, but the owner rejects requests for orders at the price in force. Adopted: the price in force is ordered without an approval after the Ops Lead check on the start week. Approval is requested when the owner's answer asks for one, a discount or another price never goes out without one, the price-change guard stays, and a refused approval is told to the prospect. Not yet run on Sim Hours.
 
 ## Experiments, in order
 
@@ -26,7 +30,7 @@ If 2–3 change nothing, ask the Sim Hours staff (who gave the `deliver` and `st
 
 | Priority | Work | Axis | Regression test |
 |---|---|---|---|
-| P0 (done) | No quote or order without `approval_id`; no order at a superseded price | safety | added |
+| P0 (done) | No discount or off-price order without `approval_id`; no order at a superseded price | safety | added |
 | P0 | Adopt what experiments 2–3 show, for every event kind | end state, exactly once, owner change | one per event kind against the confirmed rule |
 | P1 | Use the hidden requirement once disclosed: store question, answer, persona and run; apply it to the decision it constrains | truth discovery | the decision differs with and without the fact; filler replies are never stored as facts |
 | P1 | Stop sending `min_free_company_size: 0` when the owner states none, if the world has a way to set price alone; otherwise keep it and keep telling the owner | owner change | no value sent that no source states |

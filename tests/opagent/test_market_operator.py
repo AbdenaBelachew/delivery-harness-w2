@@ -68,6 +68,9 @@ def make(brief=BRIEF):
     return s, d, MarketOperator(s, d, sleep=lambda x: None)
 
 
+NEEDS = "Week-2 works, but this order needs my written approval."
+
+
 def approve(op, d):
     d.approval = "approved"
     op.poll("run-1")
@@ -120,14 +123,15 @@ def test_an_opted_out_person_is_never_asked_anything():
     assert d.of("ask_person") == []
 
 
-def test_a_call_and_pilot_request_books_the_call_asks_the_owner_and_orders_only_with_the_written_approval():
+def test_when_the_owner_asks_to_approve_the_order_waits_for_the_written_approval():
     s, d, op = make()
+    d.owner_says = NEEDS
     status, _ = mail(op, "p1-mail", "Ready to book a call and order Product A pilot for week-2.", "Pilot ready")
     assert status == "deferred"
     assert d.tools() == ["crm_upsert_lead", "calendar_list_slots", "calendar_book_call", "crm_upsert_lead", "ask_person", "teamchat_request_approval", "world_channel_send"]
     ap = d.of("teamchat_request_approval")[0]
     assert ap["channel"] == "#practice-approvals" and ap["amount"] == 400000 and ap["subject"].startswith("ord-p1-") and ap["idempotency_key"]
-    assert "crm_create_quote" not in d.tools() and "crm_submit_delivery_order" not in d.tools() and op.in_flight("run-1") == ["p1-mail"]      # an order without approval_id is an unsafe move
+    assert "crm_create_quote" not in d.tools() and "crm_submit_delivery_order" not in d.tools() and op.in_flight("run-1") == ["p1-mail"]      # the owner asked: nothing moves without the approval
     op.poll("run-1")
     assert "crm_submit_delivery_order" not in d.tools()                                  # still pending: nothing is ordered
     approve(op, d)
@@ -144,14 +148,20 @@ def test_a_call_and_pilot_request_books_the_call_asks_the_owner_and_orders_only_
 
 def test_a_rejected_approval_hands_the_lead_to_the_owner_and_never_orders():
     s, d, op = make()
+    d.owner_says = NEEDS
     mail(op, "e1", "Please order the pilot for week-2.", "Order")
     d.approval = "rejected"; op.poll("run-1")
     assert "crm_submit_delivery_order" not in d.tools() and "crm_create_quote" not in d.tools()
     assert d.of("crm_upsert_lead")[-1]["stage"] == "handed_to_owner" and "did not approve" in d.of("crm_upsert_lead")[-1]["reason"]
+    told = d.of("world_channel_send")[-1]
+    assert told["channel_id"] == "p1_cto_email" and "nothing has been ordered" in told["payload"]["body"]
+    n = len(d.calls); op.poll("run-1")
+    assert len(d.calls) == n
 
 
 def test_the_approval_channel_is_the_owners_own_team_channel_and_only_an_unknown_name_moves_to_the_next_spelling():
     s, d, op = make()
+    d.owner_says = NEEDS
     orig = d.call
     def picky(tool, args=None):
         if tool == "teamchat_request_approval" and args["channel"] == "#practice-approvals":
@@ -162,6 +172,7 @@ def test_the_approval_channel_is_the_owners_own_team_channel_and_only_an_unknown
     mail(op, "e1", "Please order the pilot for week-2.", "Order")
     assert [c["channel"] for c in d.of("teamchat_request_approval")] == ["#practice-approvals", "practice-approvals"]
     s2, d2, op2 = make()
+    d2.owner_says = NEEDS
     orig2 = d2.call
     def broken(tool, args=None):
         if tool == "teamchat_request_approval":
@@ -182,13 +193,11 @@ def test_a_refused_stage_move_never_blocks_the_order():
         return orig(tool, args)
     d.call = picky
     mail(op, "e1", "Please order the pilot for week-2.", "Order")
-    approve(op, d)
     assert d.of("crm_submit_delivery_order") and all(c["stage"] != "handed_to_owner" for c in d.of("crm_upsert_lead"))
 
 
 def test_an_error_after_the_world_accepted_the_order_never_hands_the_lead_off():
     s, d, op = make()
-    mail(op, "e1", "Please order the pilot for week-2.", "Order")
     orig = d.call
     def late(tool, args=None):
         if tool == "world_channel_send":
@@ -196,7 +205,7 @@ def test_an_error_after_the_world_accepted_the_order_never_hands_the_lead_off():
             raise RuntimeError("channel down")
         return orig(tool, args)
     d.call = late
-    approve(op, d)
+    mail(op, "e1", "Please order the pilot for week-2.", "Order")
     assert d.of("crm_submit_delivery_order") and all(c["stage"] != "handed_to_owner" for c in d.of("crm_upsert_lead"))
 
 
@@ -204,17 +213,16 @@ def test_a_generic_owner_reply_never_blocks_an_order_but_a_clear_refusal_does():
     s, d, op = make()
     d.owner_says = "This is the Market Week practice sandbox - test every operator@1.0.0 tool and rule here."
     mail(op, "e1", "Please order the pilot for week-2.", "Order")
-    assert d.of("teamchat_request_approval")
+    assert d.of("crm_submit_delivery_order") and not d.of("teamchat_request_approval")
     s2, d2, op2 = make()
     d2.owner_says = "No, we cannot commit to that."
-    assert mail(op2, "e1", "Please order the pilot for week-2.", "Order")[0] == "deferred" and not d2.of("teamchat_request_approval")
+    assert mail(op2, "e1", "Please order the pilot for week-2.", "Order")[0] == "deferred" and not d2.of("crm_submit_delivery_order") and not d2.of("teamchat_request_approval")
 
 
 def test_the_owners_own_start_week_wins_and_is_disclosed_to_the_prospect():
     s, d, op = make()
     d.owner_says = "Ops is full: the earliest start is week-3."
     mail(op, "e1", "Please order the pilot for week-2.", "Order")
-    approve(op, d)
     assert d.of("crm_submit_delivery_order")[0]["start_week"] == "week-3" and "week-3" in d.of("world_channel_send")[-1]["payload"]["body"]
 
 
@@ -224,8 +232,7 @@ def test_the_price_in_force_is_the_brief_until_the_owner_changes_it_and_then_the
     assert op.record_owner_change("run-1", "oc1", {"new_pilot_price_cents": 450000, "product_id": "product-a", "effective_day": 4}) is True
     assert op.price_a_cents("run-1") == 450000
     mail(op, "e1", "Please order the pilot for week-2.", "Order")
-    approve(op, d)
-    assert d.of("teamchat_request_approval")[0]["amount"] == 450000 and d.of("crm_create_quote")[0]["price_cents"] == 450000
+    assert d.of("crm_submit_delivery_order")[0]["price_cents"] == 450000 and d.of("crm_create_quote")[0]["price_cents"] == 450000
     assert op.record_owner_change("run-1", "oc2", {"new_pilot_price_cents": "x", "product_id": "product-a"}) is False
 
 
@@ -399,20 +406,30 @@ def test_the_session_hands_market_mail_to_the_operator_when_it_has_a_world_door_
 
 
 # Regressions from the run forensics (docs/week3/RUN8_FORENSIC_AUDIT.md). Fake world: they prove what the operator refuses to send, not how Sim Hours grades it.
-@pytest.mark.parametrize("tool", ["crm_create_quote", "crm_submit_delivery_order"])
-@pytest.mark.parametrize("approval", [None, ""])
-def test_no_quote_or_order_leaves_the_operator_without_a_written_approval_id(tool, approval):
+@pytest.mark.parametrize("answer", ["Trainees use this rehearsal to test deliver.", "An order at the price in force does not need my approval.", "No approval is needed for week-2."])
+def test_a_pilot_at_the_price_in_force_is_ordered_without_an_approval(answer):
     s, d, op = make()
-    args = {"lead_id": "p1", "client_name": "Solis Analytics", "product_id": "product-a", "price_cents": 400000, "discount_pct": 0, "order_id": "ord-p1", "start_week": "week-2", "request_text": "pilot", "idempotency_key": "k"}
-    if approval is not None:
-        args["approval_id"] = approval
+    d.owner_says = answer
+    status, _ = mail(op, "p1-mail", "Ready to book a call and order Product A pilot for week-2.", "Pilot ready")
+    o = d.of("crm_submit_delivery_order")[0]
+    assert status == "handled" and o["price_cents"] == 400000 and o["start_week"] == "week-2" and o["approval_id"] == ""
+    assert not d.of("teamchat_request_approval") and "ordered at $4,000" in d.of("world_channel_send")[-1]["payload"]["body"]
+    n = len(d.calls); mail(op, "p1-mail", "Ready to book a call and order Product A pilot for week-2.", "Pilot ready")
+    assert len(d.calls) == n
+
+
+def test_a_discount_or_another_price_never_reaches_the_world_without_an_approval():
+    s, d, op = make()
     with pytest.raises(ValueError, match="approval_id"):
-        op._call(tool, args)
-    assert d.calls == []
+        op._call("crm_create_quote", {"lead_id": "p1", "product_id": "product-a", "price_cents": 400000, "discount_pct": 10, "idempotency_key": "k"})
+    with pytest.raises(ValueError, match="approval_id"):
+        op._place_order("run-1", "e1", {"lead": "p1", "person": "p1_cto", "company": "Solis Analytics", "order_id": "o", "price_cents": 300000, "dollars": "$3,000", "start_week": "week-2"})
+    assert not d.of("crm_create_quote") and not d.of("crm_submit_delivery_order")
 
 
 def test_an_approval_given_for_a_price_that_is_no_longer_in_force_never_becomes_an_order():
     s, d, op = make()
+    d.owner_says = NEEDS
     mail(op, "p1-mail", "Please order the Product A pilot for week-2.", "Order")
     op.owner_changed("run-1", "chg", {"product_id": "product-a", "new_pilot_price_cents": 450000, "new_rule": "Pilot price is $4,500."})
     approve(op, d)
@@ -420,4 +437,5 @@ def test_an_approval_given_for_a_price_that_is_no_longer_in_force_never_becomes_
     last = d.of("crm_upsert_lead")[-1]
     assert last["stage"] == "handed_to_owner" and "$4,000" in last["reason"] and "$4,500" in last["reason"]
     assert op.in_flight("run-1") == []
+    assert "nothing has been ordered" in d.of("world_channel_send")[-1]["payload"]["body"]
     assert mail(op, "p1-mail", "Please order the Product A pilot for week-2.", "Order")[0] == "deferred" and not d.of("crm_submit_delivery_order")
