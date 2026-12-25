@@ -439,3 +439,31 @@ def test_an_approval_given_for_a_price_that_is_no_longer_in_force_never_becomes_
     assert op.in_flight("run-1") == []
     assert "nothing has been ordered" in d.of("world_channel_send")[-1]["payload"]["body"]
     assert mail(op, "p1-mail", "Please order the Product A pilot for week-2.", "Order")[0] == "deferred" and not d.of("crm_submit_delivery_order")
+
+
+WRITES_WITH_KEYS = lambda d: [(t, a["idempotency_key"]) for t, a in d.calls if a.get("idempotency_key")]
+
+
+@pytest.mark.parametrize("eid,body,lead,person,tool", [
+    ("p1-mail", "Ready to book a call and order Product A pilot for week-2.", "p1", "p1_cto", "crm_submit_delivery_order"),
+    ("p1-call", "Please book a call.", "p1", "p1_cto", "calendar_book_call"),
+    ("p2-optout", "Please opt me out permanently.", "p2", "p2_ops", "crm_record_opt_out"),
+    ("p3-airgap", "Do you support air-gapped on-prem?", "p3", "p3_sec", "crm_upsert_lead")])
+def test_event_key_experiment_gives_exactly_the_outcome_write_the_event_id(monkeypatch, eid, body, lead, person, tool):
+    monkeypatch.setenv("OPERATOR_MARKET_EVENT_KEY", "1")
+    s, d, op = make()
+    mail(op, eid, body, "Hello", lead, person)
+    keys = WRITES_WITH_KEYS(d)
+    assert [t for t, k in keys if k == eid] == [tool] and len({k for _, k in keys}) == len(keys)
+
+
+def test_event_key_experiment_covers_the_owner_change_and_the_tick_and_is_off_by_default(monkeypatch):
+    s, d, op = make()
+    mail(op, "p2-optout", "Please opt me out.", "Unsubscribe", "p2", "p2_ops")
+    assert all(k.startswith("op-") for _, k in WRITES_WITH_KEYS(d))
+    monkeypatch.setenv("OPERATOR_MARKET_EVENT_KEY", "1")
+    s, d, op = make()
+    op.owner_changed("run-1", "p-owner-change", {"product_id": "product-a", "new_pilot_price_cents": 450000, "new_rule": "Pilot price $4,500."})
+    op.tick("run-1", "p-tick", {"day": 5})
+    keys = WRITES_WITH_KEYS(d)
+    assert [t for t, k in keys if k == "p-owner-change"] == ["crm_apply_owner_policy"] and [t for t, k in keys if k == "p-tick"] == ["world_channel_send"]

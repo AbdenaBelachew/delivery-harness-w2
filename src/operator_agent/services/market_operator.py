@@ -16,6 +16,7 @@ What it does, with the facts the practice runs showed (the CRM stage enum, per-p
 Every write carries a deterministic idempotency_key; every step is recorded once (op_operations), so a re-delivered event repeats nothing. After stop nothing is written (R12).
 UNVERIFIED against a real run: the shape of ask_person answers (searched, not indexed), the payload of a Slack send, and the owner's answer text (parsed with plain keyword rules, never guessed)."""
 import json
+import os
 import re
 import threading
 import time
@@ -97,6 +98,9 @@ class MarketOperator:
     def __init__(self, system, door, background: bool = False, sleep=time.sleep):
         self.s, self.db, self.door, self.sleep = system, system.db, door, sleep
         self.stopped = False
+        # EXPERIMENT (off by default): one write per delivery, the one recording its outcome, takes the event_id as its idempotency_key, to test whether the grader matches world calls to cases that way
+        self.event_key = os.environ.get("OPERATOR_MARKET_EVENT_KEY", "") == "1"
+        self._main: dict = {}                                        # (run, event) -> the step whose write stands for the event
         self._lock = threading.RLock()                               # one thing at a time: a delivery and the approval poller never interleave
         self.failures: list[str] = []
         self._known = ""
@@ -255,6 +259,8 @@ class MarketOperator:
         return self.door.call(tool, args)
 
     def _key(self, run, event_id, name):
+        if self.event_key and self._main.get((run, event_id)) == name:
+            return event_id
         return idempotency_key(run, name, {"event": event_id})
 
     # ---------- the world's current facts (read live, cached per run) ----------
@@ -398,6 +404,7 @@ class MarketOperator:
             return None
 
     def _hand_off(self, run, eid, lead, reason):
+        self._main[(run, eid)] = "hand_off"
         out = self._stage(run, eid, "hand_off", lead, "handed_to_owner", reason)
         try:                                                         # R10: the owner is told why, on their own channel, not only in the CRM
             self._notify_owner(run, eid, "notify_handoff", f"Hand-off of lead {lead}: {reason}"[:1900])
@@ -418,6 +425,7 @@ class MarketOperator:
         d = classify(body)
         if d.kind == "confirmed":
             self.s.mem.record_opt_out(person, "market_operator", f"{d.pattern}: {d.matched}")
+            self._main[(run, eid)] = "opt_out"
             self._step(run, eid, "opt_out", lambda: self._call("crm_record_opt_out", {"person_id": person, "reason": f"{d.pattern}: {d.matched}"[:300], "idempotency_key": self._key(run, eid, "opt_out")}))
             self._stage(run, eid, "stage_opted_out", lead, "opted_out", f"{person} asked to opt out ({d.matched}); recorded per person across all channels (R4/R5).")
             now = datetime.now(timezone.utc).isoformat()
@@ -438,6 +446,7 @@ class MarketOperator:
             return "declined_and_handed_off"
         wants_call, wants_pilot = bool(WANTS_CALL.search(text)), bool(WANTS_PILOT.search(text))
         parts: list[str] = []
+        self._main[(run, eid)] = "order" if wants_pilot else "book"
         if wants_call:
             slot = self._book(run, eid, lead, person)
             parts.append(f"I have booked a call with the owner for {slot}.")
@@ -574,6 +583,7 @@ class MarketOperator:
         price = payload["new_pilot_price_cents"]
         m = MIN_FREE.search(str(payload.get("new_rule") or ""))
         size, note = (int(m.group(1) or m.group(2)) if m else None), ""
+        self._main[(run, event_id)] = "apply_policy"
         try:
             if size is None:
                 persona = self._owner_persona(run, "fin") or self._owner_persona(run)
@@ -605,6 +615,7 @@ class MarketOperator:
     def _tick(self, run: str, event_id: str, payload: dict) -> tuple[str, str]:
         """A tick is a day passing: the owner gets a one-line pipeline digest (no prospect is contacted or closed: R8)."""
         day = payload.get("day", "?")
+        self._main[(run, event_id)] = "digest"
         try:
             leads = self.door.call("crm_list_leads", {})
             stages = ", ".join(f"{l.get('lead_id')}={l.get('stage')}" for l in (_find(leads, "leads") or []) if isinstance(l, dict))

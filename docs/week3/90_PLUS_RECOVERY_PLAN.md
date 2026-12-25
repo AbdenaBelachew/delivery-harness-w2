@@ -12,6 +12,8 @@ Practice allows 20 runs and 8 are used. A run takes about 15 minutes. The graded
 
 Score unchanged at 23. The approval channel works, but the owner rejects requests for orders at the price in force. Adopted: the price in force is ordered without an approval after the Ops Lead check on the start week. Approval is requested when the owner's answer asks for one, a discount or another price never goes out without one, the price-change guard stays, and a refused approval is told to the prospect. Not yet run on Sim Hours.
 
+Experiment 2 is implemented as `OPERATOR_MARKET_EVENT_KEY=1` (off by default): one write per delivery, the one recording its outcome, takes `event_id` as its key.
+
 ## Experiments, in order
 
 One change per run, behind an environment flag, so a score change can be attributed. Each needs a restart and a practice run started by the owner.
