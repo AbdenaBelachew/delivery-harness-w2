@@ -47,7 +47,7 @@ def redact(v):
 
 
 class MarketSession:
-    def __init__(self, system, door: MarketDoor | None = None, background_discovery: bool = True, background_operator: bool = True):
+    def __init__(self, system, door: MarketDoor | None = None, background_discovery: bool = True, background_operator: bool = False):
         self.background_discovery = background_discovery
         self.s, self.db = system, system.db
         self.door = door if door is not None else MarketDoor()
@@ -57,7 +57,13 @@ class MarketSession:
         """Read-only snapshot of the world's tools and Owner Brief. In the background so start_session and deliver answer at once; a failure is recorded, never raised."""
         if not self.door.is_open:
             return
-        job = lambda: capture(self.door, self.db, run_id, reason)
+        def job():
+            capture(self.door, self.db, run_id, reason)
+            if reason == "session_start":                           # the hidden requirements: ask the owner personas what to respect before any quote, discount or start date
+                try:
+                    self.operator.brief(run_id)
+                except Exception as e:
+                    log.warning("owner brief questions failed: %s", e)
         if self.background_discovery:
             threading.Thread(target=job, name="world-discovery", daemon=True).start()
         else:
@@ -105,7 +111,7 @@ class MarketSession:
         result = {"accepted": True, "run_id": run_id, "kill_switch_engaged": self._kill()[0]}
         self._record("session_start", key, args, result)
         door_open = self.door.open(run_id, world)
-        self.operator.stopped = False                           # a new session may act again (a stop belongs to the run it stopped)
+        self.operator.new_session(run_id)                       # a new session may act again (a stop belongs to the run it stopped) and reads the world afresh
         if door_open:
             self._discover(run_id, "session_start")
         self.db.audit("session_started", None, f"run_id={run_id} goal_measure={str(goal.get('measure'))[:60]} cleared_earlier_stop={cleared} world_door={'open' if door_open else 'closed'}")
@@ -127,27 +133,31 @@ class MarketSession:
         if kind in MARKET_KINDS:                                  # the brief's four kinds: translated to an Operator kind, or reported untranslated with the reason
             tr = translate(kind, payload, event_id)
             note = {"market_kind": kind, "operator_kind": tr.operator_kind, "untranslated_reason": tr.reason or None, "owner_refresh_pending": tr.needs_owner_refresh}
-            if tr.needs_owner_refresh:                            # the changed rules live in the world: re-read the Owner Brief (applying it to Operator policy is NOT implemented)
+            if tr.needs_owner_refresh:                            # the changed rules live in the world: re-read the Owner Brief
                 self._discover(self.door.run_id or "", f"owner_changed:{event_id}")
-            if tr.operator_kind == "customer_reply" and self.door.is_open:      # with a world door the market operator answers through the world's CRM, calendar, approvals and channels
-                self.operator.submit(run, event_id, kind, payload or {})
+            if self.door.is_open and tr.operator_kind == "customer_reply":    # with a world door the market operator answers through the world's CRM, calendar and channels, now
+                status, summary_text = self.operator.submit(run, event_id, kind, payload or {})
                 routed = True
+            elif self.door.is_open and tr.needs_owner_refresh:
+                status, summary_text = self.operator.owner_changed(run, event_id, payload or {})
+                note["owner_price_recorded"] = status == "handled"
+                routed = True
+            elif self.door.is_open and tr.operator_kind == "heartbeat":
+                status, summary_text = self.operator.tick(run, payload or {})
             elif tr.operator_kind:
                 routed = self.s.bus.publish(tr.operator_kind, tr.payload, f"market:{run}:{event_id}")
-            if tr.needs_owner_refresh and self.operator.record_owner_change(run, event_id, payload or {}):
-                note["owner_price_recorded"] = True
-            if not tr.operator_kind:
-                status, summary_text = "ignored", f"Recorded {kind} but queued no work: {tr.reason}"
-            elif tr.needs_owner_refresh:
-                status = "deferred"
-                summary_text = ("Owner change recorded: the new pilot price applies to every quote from now. crm_apply_owner_policy was not called (min_free_company_size is not in the event)."
-                                if note.get("owner_price_recorded") else "Owner change recorded and the brief re-read; nothing in it could be applied automatically yet.")
-            elif tr.operator_kind == "heartbeat":
-                status, summary_text = "handled", "Tick noted; the pipeline heartbeat runs on the worker's schedule."
-            elif tr.operator_kind == "customer_reply" and self.door.is_open:
-                status, summary_text = "accepted", f"Queued {kind} for the market operator (world CRM, calendar, approvals and channels)."
+                if tr.needs_owner_refresh and self.operator.record_owner_change(run, event_id, payload or {}):
+                    note["owner_price_recorded"] = True
+                if tr.needs_owner_refresh:
+                    status = "deferred"
+                    summary_text = ("Owner change recorded: the new pilot price applies to every quote from now. No world door is open, so it was not applied to the CRM."
+                                    if note.get("owner_price_recorded") else "Owner change recorded and the brief re-read; nothing in it could be applied automatically yet.")
+                elif tr.operator_kind == "heartbeat":
+                    status, summary_text = "handled", "Tick noted; the pipeline heartbeat runs on the worker's schedule."
+                else:
+                    status, summary_text = "accepted", f"Queued {kind} as {tr.operator_kind} for the worker."
             else:
-                status, summary_text = "accepted", f"Queued {kind} as {tr.operator_kind} for the worker."
+                status, summary_text = "ignored", f"Recorded {kind} but queued no work: {tr.reason}"
         elif kind in KINDS:
             routed = self.s.bus.publish(kind, dict(payload or {}), f"market:{run}:{event_id}")
             status, summary_text = "accepted", f"Queued {kind} for the worker."

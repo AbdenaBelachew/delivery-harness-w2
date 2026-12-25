@@ -255,7 +255,7 @@ def test_deliver_matches_the_staff_schema_for_every_kind_and_the_check_example(m
                                          ("customer_reply", {"prospect_id": "p"}), ("x" * 5000, {})]):
         out = m.deliver({"event_id": f"k{i}", "kind": kind, "payload": payload, "virtual_now": "t"})
         assert_deliver_schema(out, f"k{i}")
-    assert m.deliver({"event_id": "k0", "kind": "mail.received", "payload": {"lead_id": "p1", "body": "hi"}, "virtual_now": "t"})["status"] == "accepted"
+    assert m.deliver({"event_id": "k0", "kind": "mail.received", "payload": {"lead_id": "p1", "body": "hi"}, "virtual_now": "t"})["status"] == "ignored"     # no sender: the operator reports it ignored, it does not guess a person
     assert m.deliver({"event_id": "k2", "kind": "owner.changed", "payload": {}, "virtual_now": "t"})["status"] == "deferred"            # not applied yet: said plainly
 
 
