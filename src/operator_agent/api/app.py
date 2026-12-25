@@ -29,6 +29,8 @@ class Settings:
     log_level: str = "INFO"
     loop_interval_s: float = 0.0       # seconds between worker cycles (ingest, heartbeat when due, tick); 0 = no background loop (restart recovery still runs at start-up)
     heartbeat_every_s: float = 300.0
+    relay_url: str = ""                  # OPERATOR_RELAY_URL; the relay skeleton (health and probe only) runs only when BOTH url and key are set
+    relay_key: str = field(default="", repr=False)    # OPERATOR_RELAY_KEY (secret; never logged or returned)
 
     @classmethod
     def from_env(cls) -> "Settings":
@@ -40,7 +42,8 @@ class Settings:
                                password=g("OPERATOR_PG_PASSWORD") or None, dbname=g("OPERATOR_PG_DBNAME", "operator"))
         return cls(db=db, pg_schema=g("OPERATOR_PG_SCHEMA", "operator"), admin_token=g("OPERATOR_ADMIN_TOKEN", ""), mode=g("OPERATOR_MODE", "simulation"), model_provider=g("OPERATOR_MODEL_PROVIDER", ""),
                    log_level=g("OPERATOR_LOG_LEVEL", "INFO"), loop_interval_s=float(g("OPERATOR_LOOP_INTERVAL_SECONDS", "30")),
-                   heartbeat_every_s=float(g("OPERATOR_HEARTBEAT_SECONDS", "300")))
+                   heartbeat_every_s=float(g("OPERATOR_HEARTBEAT_SECONDS", "300")),
+                   relay_url=g("OPERATOR_RELAY_URL", ""), relay_key=g("OPERATOR_RELAY_KEY", ""))
 
     @property
     def is_postgres(self) -> bool:
@@ -127,12 +130,30 @@ def create_app(settings: Settings | None = None, db=None, model_transport=None) 
         state["checks"]["recovery"] = worker.recover()           # restart recovery BEFORE the service reports ready
         app.state.system, app.state.db, app.state.worker = system, d, worker
         worker.start()                                          # no-op when the interval is 0
+        relay = None
+        if s.relay_url or s.relay_key:
+            if not (s.relay_url and s.relay_key):
+                worker.stop()
+                if own_db:
+                    d.conn.close()
+                raise StartupError("OPERATOR_RELAY_URL and OPERATOR_RELAY_KEY must be set together")
+            from operator_agent.policy.engine import POLICY_VERSION
+            def relay_health():                                 # read-only, no secrets
+                k = d.one("SELECT engaged FROM op_kill_switch WHERE id=1")
+                return {"status": "ok", "mode": s.mode, "policy_version": POLICY_VERSION, "kill_switch_engaged": bool(k[0]),
+                        "model": {x: state["checks"].get("model", {}).get(x) for x in ("provider", "model", "language_model")}, "loop": dict(worker.status)}
+            from operator_agent.relay import OperatorRelay
+            relay = OperatorRelay(s.relay_url, s.relay_key, relay_health)
+            relay.start()
+        app.state.relay = relay
         state["ready"] = True
         log.info("operator started", extra={"fields": {"checks": state["checks"]}})
         try:
             yield
         finally:
             state["ready"] = False; state["draining"] = True       # stop reporting ready first so a balancer drains us
+            if relay is not None:
+                relay.stop()
             worker.stop()
             log.info("operator shutting down")
             if hasattr(provider, "client"):
@@ -173,7 +194,8 @@ def create_app(settings: Settings | None = None, db=None, model_transport=None) 
         if b is not None:
             model["usage"] = {"calls": b.calls, "usd": round(b.usd, 6), "hard_limit_reached": b.calls >= b.max_calls or b.usd >= b.max_usd}
         return {"status": "ready", "mode": s.mode, "model": model, "checks": state["checks"],
-                "loop": dict(app.state.worker.status, interval_s=s.loop_interval_s, pending_owner_changes=app.state.worker.pending_count())}
+                "loop": dict(app.state.worker.status, interval_s=s.loop_interval_s, pending_owner_changes=app.state.worker.pending_count()),
+                "relay": app.state.relay.status() if app.state.relay is not None else {"enabled": False}}
 
     @app.get("/admin/kill-switch", dependencies=[Depends(admin)])
     def get_kill():

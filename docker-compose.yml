@@ -31,6 +31,8 @@ services:
       SIMHOURS_MODEL_OPENAI_BASE_URL: ${SIMHOURS_MODEL_OPENAI_BASE_URL:-}
       SIMHOURS_MODEL_API_KEY: ${SIMHOURS_MODEL_API_KEY:-}
       HARNESS_MODEL_CHEAP: ${HARNESS_MODEL_CHEAP:-}
+      OPERATOR_RELAY_URL: ${OPERATOR_RELAY_URL:-}               # relay skeleton: health and probe only, off unless both are set
+      OPERATOR_RELAY_KEY: ${OPERATOR_RELAY_KEY:-}
     ports: ["127.0.0.1:8090:8090"]
     stop_grace_period: 20s
 volumes:
