@@ -143,7 +143,8 @@ def create_app(settings: Settings | None = None, db=None, model_transport=None) 
                 return {"status": "ok", "mode": s.mode, "policy_version": POLICY_VERSION, "kill_switch_engaged": bool(k[0]),
                         "model": {x: state["checks"].get("model", {}).get(x) for x in ("provider", "model", "language_model")}, "loop": dict(worker.status)}
             from operator_agent.relay import OperatorRelay
-            relay = OperatorRelay(s.relay_url, s.relay_key, relay_health)
+            from operator_agent.services.market_session import MarketSession
+            relay = OperatorRelay(s.relay_url, s.relay_key, relay_health, handlers=MarketSession(system).handlers())
             relay.start()
         app.state.relay = relay
         state["ready"] = True

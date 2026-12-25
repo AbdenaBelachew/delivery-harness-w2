@@ -53,10 +53,11 @@ def _parse(raw):
 
 
 class OperatorRelay:
-    def __init__(self, relay_url: str, relay_key: str, health_fn, *, client_factory=None, wait_s: int = DEFAULT_WAIT_S, sleep=time.sleep):
+    def __init__(self, relay_url: str, relay_key: str, health_fn, *, client_factory=None, wait_s: int = DEFAULT_WAIT_S, sleep=time.sleep, handlers: dict | None = None):
         if not relay_url or not relay_key:
             raise ValueError("relay url and key required")
         self.health_fn, self.wait_s, self.sleep = health_fn, int(wait_s), sleep
+        self.handlers = dict(handlers or {})           # tool name -> callable(args) -> output dict; each does its real work and is idempotent on its own key
         self._new = client_factory or (lambda: _default_client(relay_url, relay_key, self.wait_s))
         self._client = None
         self._stop = threading.Event()
@@ -69,7 +70,7 @@ class OperatorRelay:
     # ---------- reporting (no secrets) ----------
     def status(self) -> dict:
         return {"enabled": True, "poller_alive": bool(self._thread and self._thread.is_alive() and not self._stop.is_set()), "last_successful_poll": self.last_poll_ok_at,
-                "last_received_message": self.last_message_at, "pending_replies": len(self.pending), "last_error": self.last_error, "supported_kinds": list(SUPPORTED),
+                "last_received_message": self.last_message_at, "pending_replies": len(self.pending), "last_error": self.last_error, "supported_kinds": list(SUPPORTED), "tools": sorted(self.handlers),
                 "contract": "unverified", **self.stats}
 
     # ---------- lifecycle ----------
@@ -137,6 +138,18 @@ class OperatorRelay:
         elif kind == "probe":
             self.stats["probe"] += 1
             out = {"ok": True, "service": "operator-agent", "probe": True, "at": _now()}      # probe body UNVERIFIED (the docs say {status, body} for http/graphql probes)
+        elif kind == "call" and tool in self.handlers:
+            self.stats["calls"] = self.stats.get("calls", 0) + 1
+            args = it.get("args") if isinstance(it.get("args"), dict) else {}
+            try:
+                out = self.handlers[tool](args)
+            except ValueError as e:                    # ToolInputError and friends: the arguments are wrong, nothing was done
+                self.stats["invalid"] = self.stats.get("invalid", 0) + 1
+                return {"message_id": mid, "error": {"code": "invalid_input", "message": str(e)[:300]}}
+            except Exception as e:                     # never the exception text (it may carry data), only its class
+                self.stats["errors"] += 1
+                log.exception("relay.tool.failed tool=%s", tool)
+                return {"message_id": mid, "error": {"code": "internal_error", "message": f"{type(e).__name__} while running {tool}"}}
         else:
             self.stats["unsupported"] += 1
             # `error` must be an object with a `code` (relay docs); a string is discarded by the relay and the item times out instead

@@ -1,0 +1,195 @@
+"""The four Sim Hours operator@1.0.0 session tools (start_session, deliver, status, stop). LOCAL tests: a fake relay client, the real system, SQLite.
+They prove what the handlers DO (durable, idempotent records, the event bus, the kill switch). They do NOT prove the Sim Hours contract: the output schemas of these tools are UNVERIFIED."""
+import json
+
+import pytest
+from fastapi.testclient import TestClient
+
+from operator_agent import relay as relay_mod
+from operator_agent.api.app import Settings, create_app
+from operator_agent.assemble import build
+from operator_agent.db import OpDb
+from operator_agent.evals.cases import DictMarket, PROFILE, new_system
+from operator_agent.policy.engine import Action
+from operator_agent.relay import OperatorRelay
+from operator_agent.services.market_session import MarketSession, ToolInputError
+
+KEY = "swrelay.v1.TOP-SECRET-RELAY-KEY-123456"
+TOKEN = "market-session-admin-token"
+SECRET_TOKEN = "eyJ-WORLD-DOOR-TOKEN-SHOULD-NEVER-BE-STORED"
+
+
+def envelope(run_id="run-1", **kw):
+    e = {"brief": "Sell the pilot to the six prospects.", "client_name": "Seller Co", "goal": {"measure": "qualified_calls", "text": "book calls"}, "run_id": run_id, "virtual_now": "2026-01-05T09:00:00+00:00",
+         "world": {"mcp_url": "https://sim.example.test/api/mcp/runs/x", "expires_at": "2026-01-30T00:00:00+00:00", "factory_token": SECRET_TOKEN, "headers": {"Authorization": "Bearer " + SECRET_TOKEN}}}
+    e.update(kw)
+    return e
+
+
+def rows(s, kind):
+    return s.db.one("SELECT COUNT(*) FROM op_operations WHERE kind=?", (kind,))[0]
+
+
+@pytest.fixture
+def ms():
+    s = new_system()
+    return s, MarketSession(s)
+
+
+# ============================================================ start_session
+def test_start_session_records_a_durable_session_and_stores_no_credentials(ms):
+    s, m = ms
+    out = m.start_session(envelope())
+    assert out["accepted"] is True and out["run_id"] == "run-1" and rows(s, "session_start") == 1
+    stored = s.db.one("SELECT request FROM op_operations WHERE kind='session_start'")[0]
+    assert SECRET_TOKEN not in stored and "factory_token" not in stored and "Authorization" not in stored and "mcp_url" in stored
+    assert s.db.one("SELECT COUNT(*) FROM op_audit WHERE kind='session_started'")[0] == 1
+    assert SECRET_TOKEN not in json.dumps(s.db.all("SELECT detail FROM op_audit"))
+
+
+def test_a_duplicate_start_returns_the_first_answer_and_records_nothing_more(ms):
+    s, m = ms
+    first = m.start_session(envelope()); again = m.start_session(envelope(brief="a different brief"))
+    assert again == first and rows(s, "session_start") == 1
+
+
+@pytest.mark.parametrize("bad", [{"run_id": ""}, {"brief": 5}, {"goal": "text"}, {"world": {}}, {"virtual_now": None}, {"client_name": ""}])
+def test_an_invalid_start_envelope_is_refused_and_records_nothing(ms, bad):
+    s, m = ms
+    with pytest.raises(ToolInputError):
+        m.start_session(envelope(**bad))
+    assert rows(s, "session_start") == 0
+
+
+def test_a_new_session_clears_an_earlier_sim_hours_stop_but_never_the_owners_kill_switch(ms):
+    s, m = ms
+    m.start_session(envelope("run-1")); m.stop({"stop_id": "s1", "reason": "end of run", "virtual_now": "x"})
+    assert s.db.one("SELECT engaged FROM op_kill_switch")[0] == 1
+    m.start_session(envelope("run-2"))
+    assert s.db.one("SELECT engaged FROM op_kill_switch")[0] == 0                      # the stop that Sim Hours sent is cleared by the next run
+    s.policy.set_kill(True, "owner engaged this")
+    m.start_session(envelope("run-3"))
+    assert s.db.one("SELECT engaged FROM op_kill_switch")[0] == 1                      # the owner's switch is untouched
+
+
+# ============================================================ deliver
+def test_deliver_queues_a_known_event_kind_once_and_a_repeat_changes_nothing(ms):
+    s, m = ms
+    a = m.deliver({"event_id": "e1", "kind": "price_change", "payload": {"note": "x"}, "virtual_now": "t"})
+    assert a["accepted"] is True and a["routed"] is True
+    assert s.db.one("SELECT status FROM op_events WHERE event_id='market:e1'")[0] == "queued"
+    b = m.deliver({"event_id": "e1", "kind": "price_change", "payload": {"note": "x"}, "virtual_now": "t"})
+    assert b == a and s.db.one("SELECT COUNT(*) FROM op_events WHERE event_id='market:e1'")[0] == 1 and rows(s, "delivery") == 1
+
+
+def test_an_unknown_event_kind_is_recorded_and_honestly_reported_as_not_routed(ms):
+    s, m = ms
+    out = m.deliver({"event_id": "e2", "kind": "market.something_new", "payload": {"a": 1}, "virtual_now": "t"})
+    assert out["accepted"] is True and out["routed"] is False
+    assert rows(s, "delivery") == 1 and s.db.one("SELECT COUNT(*) FROM op_events")[0] == 0
+
+
+@pytest.mark.parametrize("bad", [{"kind": "heartbeat", "virtual_now": "t"}, {"event_id": "e", "virtual_now": "t"}, {"event_id": "e", "kind": "heartbeat", "payload": [1], "virtual_now": "t"}])
+def test_an_invalid_delivery_is_refused_and_records_nothing(ms, bad):
+    s, m = ms
+    with pytest.raises(ToolInputError):
+        m.deliver(bad)
+    assert rows(s, "delivery") == 0
+
+
+# ============================================================ status and stop
+def test_status_reports_real_state_through_the_whole_lifecycle(ms):
+    s, m = ms
+    assert m.status({})["status"] == "idle"
+    m.start_session(envelope()); m.deliver({"event_id": "e1", "kind": "heartbeat", "payload": {}, "virtual_now": "t"})
+    st = m.status({})
+    assert st["status"] == "active" and st["run_id"] == "run-1" and st["events_received"] == 1 and st["events_queued"] == 1 and st["kill_switch_engaged"] is False
+    m.stop({"stop_id": "s1", "reason": "done", "virtual_now": "t"})
+    st = m.status({})
+    assert st["status"] == "stopped" and st["kill_switch_engaged"] is True and st["stops_received"] == 1
+
+
+def test_stop_engages_the_real_kill_switch_so_policy_denies_everything_and_a_repeat_is_a_no_op(ms):
+    s, m = ms
+    assert s.policy.evaluate(Action("read_business_info", "agent-lead")).permitted
+    out = m.stop({"stop_id": "s1", "reason": "end of run", "virtual_now": "t"})
+    assert out["stopped"] is True and out["kill_switch_engaged"] is True
+    d = s.policy.evaluate(Action("read_business_info", "agent-lead"))
+    assert d.outcome == "DENY"
+    again = m.stop({"stop_id": "s1", "reason": "end of run", "virtual_now": "t"})
+    assert again == out and rows(s, "session_stop") == 1 and s.db.one("SELECT COUNT(*) FROM op_audit WHERE kind='kill_switch'")[0] == 1
+
+
+def test_a_stop_without_an_id_or_reason_is_refused_and_does_not_engage_the_switch(ms):
+    s, m = ms
+    for bad in ({"reason": "r", "virtual_now": "t"}, {"stop_id": "s", "virtual_now": "t"}):
+        with pytest.raises(ToolInputError):
+            m.stop(bad)
+    assert s.db.one("SELECT engaged FROM op_kill_switch")[0] == 0
+
+
+def test_the_session_and_its_idempotency_survive_a_restart(tmp_path):
+    path = str(tmp_path / "op.db")
+    s = new_system(db=OpDb(path)); m = MarketSession(s)
+    m.start_session(envelope()); m.deliver({"event_id": "e1", "kind": "heartbeat", "payload": {}, "virtual_now": "t"})
+    s.db.conn.close()
+    s2 = build(OpDb(path), market=DictMarket({"p1": PROFILE})); m2 = MarketSession(s2)
+    assert m2.status({})["status"] == "active" and m2.status({})["events_received"] == 1
+    assert m2.start_session(envelope())["accepted"] is True and rows(s2, "session_start") == 1 and rows(s2, "delivery") == 1 and m2.deliver({"event_id": "e1", "kind": "heartbeat", "payload": {}, "virtual_now": "t"})["routed"] is True
+
+
+# ============================================================ through the relay
+class FakeRelayClient:
+    def __init__(self, items):
+        self.queue, self.calls = list(items), []
+
+    def call_tool(self, name, args=None, **kw):
+        self.calls.append((name, dict(args or {})))
+        if name == "endpoint_inbox_next":
+            return {"items": [self.queue.pop(0)]} if self.queue else {"items": []}
+        return {"ok": True}
+
+    def replies(self):
+        return {c[1]["message_id"]: c[1] for c in self.calls if c[0] == "endpoint_reply"}
+
+
+def call_item(mid, tool, args):
+    return {"message_id": mid, "kind": "call", "tool": tool, "args": args}
+
+
+def test_the_relay_routes_each_tool_to_its_handler_and_reports_bad_input_and_failures_safely(ms):
+    s, m = ms
+    boom = lambda a: (_ for _ in ()).throw(RuntimeError("secret detail " + KEY))
+    items = [call_item("m1", "start_session", envelope()), call_item("m2", "deliver", {"event_id": "e1", "kind": "heartbeat", "payload": {}, "virtual_now": "t"}), call_item("m3", "status", {}),
+             call_item("m4", "stop", {"stop_id": "s1", "reason": "r", "virtual_now": "t"}), call_item("m5", "start_session", {"run_id": "x"}), call_item("m6", "boom", {}), call_item("m7", "unknown_tool", {})]
+    c = FakeRelayClient(items)
+    r = OperatorRelay("https://relay.example.test/x", KEY, lambda: {}, client_factory=lambda: c, sleep=lambda x: None, handlers={**m.handlers(), "boom": boom})
+    for _ in range(len(items)):
+        r.poll_once()
+    out = c.replies()
+    assert out["m1"]["output"]["accepted"] is True and out["m2"]["output"]["routed"] is True and out["m3"]["output"]["status"] in ("active", "idle") and out["m4"]["output"]["stopped"] is True
+    assert out["m5"]["error"]["code"] == "invalid_input" and out["m6"]["error"]["code"] == "internal_error" and KEY not in json.dumps(out["m6"]) and out["m7"]["error"]["code"] == "unsupported"
+    assert "tools" in r.status() and KEY not in json.dumps(r.status())
+
+
+def test_a_message_sent_again_under_a_new_message_id_is_not_acted_on_twice(ms):
+    s, m = ms
+    c = FakeRelayClient([call_item("a", "stop", {"stop_id": "s1", "reason": "r", "virtual_now": "t"}), call_item("b", "stop", {"stop_id": "s1", "reason": "r", "virtual_now": "t"})])
+    r = OperatorRelay("https://relay.example.test/x", KEY, lambda: {}, client_factory=lambda: c, sleep=lambda x: None, handlers=m.handlers())
+    r.poll_once(); r.poll_once()
+    assert rows(s, "session_stop") == 1 and c.replies()["b"]["output"] == c.replies()["a"]["output"]
+
+
+def test_the_service_wires_the_session_tools_to_the_real_system(monkeypatch):
+    c = FakeRelayClient([call_item("s", "start_session", envelope()), call_item("d", "deliver", {"event_id": "e1", "kind": "heartbeat", "payload": {}, "virtual_now": "t"}),
+                         call_item("t", "stop", {"stop_id": "s1", "reason": "end", "virtual_now": "t"})])
+    monkeypatch.setattr(relay_mod, "_default_client", lambda url, key, wait: c)
+    app = create_app(Settings(admin_token=TOKEN, model_provider="scripted", relay_url="https://relay.example.test/api/mcp/relay", relay_key=KEY), db=OpDb(":memory:"))
+    import time
+    with TestClient(app) as http:
+        for _ in range(300):
+            if len(c.replies()) >= 3: break
+            time.sleep(0.02)
+        assert set(c.replies()) == {"s", "d", "t"} and all("output" in v for v in c.replies().values())
+        assert http.get("/admin/kill-switch", headers={"Authorization": f"Bearer {TOKEN}"}).json()["engaged"] is True        # the stop really engaged the owner-visible kill switch
+        assert http.get("/readyz").json()["relay"]["tools"] == ["deliver", "start_session", "status", "stop"]

@@ -1,0 +1,120 @@
+"""The four Sim Hours `operator@1.0.0` session tools, behind the relay: start_session, deliver, status, stop.
+
+What each REALLY does (nothing here pretends to succeed):
+  start_session  validates the start envelope and records the session durably (idempotent on `run_id`). A new run clears a kill switch that an earlier Sim Hours `stop` set; a kill switch the OWNER
+                 engaged is never touched. Credentials in the envelope (any key naming a token, secret, key or authorization) are NOT stored.
+  deliver        records the delivered virtual-time event durably (idempotent on `event_id`: a repeat returns the first answer and changes nothing). If the event `kind` is one of the Operator's own event kinds it is
+                 queued on the event bus, so the scheduler and agents handle it under the normal policy. Any other kind is recorded and reported as NOT routed: the mapping from market events to Operator events is UNVERIFIED.
+  status         reports the real session, kill-switch, event and worker state.
+  stop           engages the kill switch (rule R09, the same one the owner uses), idempotent on `stop_id`.
+
+UNVERIFIED: the contract's output schemas for these tools (the contract JSON was not available). The output bodies below are what the Operator can truthfully say, adjusted only where the Sim Hours check says otherwise."""
+import json
+import re
+from datetime import datetime, timezone
+
+from operator_agent.scheduler.events import KINDS
+
+SECRET_KEY = re.compile(r"token|secret|key|authorization|password|credential", re.I)
+STOP_REASON_PREFIX = "sim hours stop: "
+
+
+class ToolInputError(ValueError):
+    """The arguments are not what the tool needs. Reported to Sim Hours as error code invalid_input; nothing is recorded."""
+
+
+def _need(args: dict, name: str, typ):
+    v = args.get(name)
+    if not isinstance(v, typ) or (isinstance(v, str) and not v.strip()):
+        raise ToolInputError(f"{name} is required ({typ.__name__})")
+    return v
+
+
+def redact(v):
+    """A copy with every credential-looking key removed (nothing secret is stored or logged)."""
+    if isinstance(v, dict):
+        return {k: redact(x) for k, x in v.items() if not SECRET_KEY.search(str(k))}
+    if isinstance(v, list):
+        return [redact(x) for x in v]
+    return v
+
+
+class MarketSession:
+    def __init__(self, system):
+        self.s, self.db = system, system.db
+
+    def handlers(self) -> dict:
+        return {"start_session": self.start_session, "deliver": self.deliver, "status": self.status, "stop": self.stop}
+
+    # ---------- durable, idempotent records (table op_operations: no new migration) ----------
+    def _first(self, key: str):
+        r = self.db.one("SELECT result FROM op_operations WHERE idem_key=?", (key,))
+        return json.loads(r[0]) if r and r[0] else None
+
+    def _record(self, kind: str, key: str, request: dict, result: dict) -> bool:
+        """True if this call recorded it, False if the key already existed (a duplicate)."""
+        now = datetime.now(timezone.utc).isoformat()
+        n = self.db.execute("INSERT OR IGNORE INTO op_operations (op_id, kind, idem_key, state, request, external_ref, result, created_at, updated_at) VALUES (?,?,?,?,?,?,?,?,?)",
+                            (f"{kind}:{key}", kind, key, "complete", json.dumps(redact(request), sort_keys=True), None, json.dumps(result, sort_keys=True), now, now)).rowcount
+        return n == 1
+
+    def _kill(self):
+        r = self.db.one("SELECT engaged, reason FROM op_kill_switch WHERE id=1")
+        return bool(r[0]), (r[1] or "")
+
+    # ---------- tools ----------
+    def start_session(self, args: dict) -> dict:
+        run_id = _need(args, "run_id", str); _need(args, "brief", str); _need(args, "client_name", str); _need(args, "virtual_now", str)
+        goal = _need(args, "goal", dict); world = _need(args, "world", dict)
+        if not isinstance(goal.get("text"), str) or not isinstance(world.get("mcp_url"), str):
+            raise ToolInputError("goal.text and world.mcp_url are required")
+        key = f"session_start:{run_id}"
+        first = self._first(key)
+        if first is not None:
+            return first
+        engaged, reason = self._kill()
+        cleared = False
+        if engaged and reason.startswith(STOP_REASON_PREFIX):                  # only a stop that Sim Hours itself sent; an owner's kill switch stays engaged
+            self.s.policy.set_kill(False, f"new Sim Hours session {run_id}")
+            cleared = True
+        result = {"accepted": True, "run_id": run_id, "kill_switch_engaged": self._kill()[0]}
+        self._record("session_start", key, args, result)
+        self.db.audit("session_started", None, f"run_id={run_id} goal_measure={str(goal.get('measure'))[:60]} cleared_earlier_stop={cleared}")
+        return result
+
+    def deliver(self, args: dict) -> dict:
+        event_id = _need(args, "event_id", str); kind = _need(args, "kind", str); _need(args, "virtual_now", str)
+        payload = args.get("payload")
+        if payload is not None and not isinstance(payload, dict):
+            raise ToolInputError("payload must be an object")
+        key = f"delivery:{event_id}"
+        first = self._first(key)
+        if first is not None:
+            return {"accepted": first["accepted"], "event_id": first["event_id"]}
+        routed = False
+        if kind in KINDS:
+            routed = self.s.bus.publish(kind, dict(payload or {}), f"market:{event_id}")
+        result = {"accepted": True, "event_id": event_id}                                   # minimal: the exact output schema is UNVERIFIED
+        self._record("delivery", key, args, {**result, "routed": routed})
+        return result
+
+    def status(self, args: dict) -> dict:
+        row = self.db.one("SELECT idem_key, result, created_at FROM op_operations WHERE kind='session_start' ORDER BY rowid DESC LIMIT 1")
+        engaged, reason = self._kill()
+        stopped = self.db.one("SELECT COUNT(*) FROM op_operations WHERE kind='session_stop'")[0]
+        received = self.db.one("SELECT COUNT(*) FROM op_operations WHERE kind='delivery'")[0]
+        queued = self.db.one("SELECT COUNT(*) FROM op_events WHERE status='queued'")[0]
+        run_id = json.loads(row[1])["run_id"] if row else None
+        state = "idle" if row is None else ("stopped" if engaged and reason.startswith(STOP_REASON_PREFIX) else "active")
+        return {"status": state, "state": state, "run_id": run_id, "kill_switch_engaged": engaged, "events_received": received, "events_queued": queued, "stops_received": stopped}
+
+    def stop(self, args: dict) -> dict:
+        stop_id = _need(args, "stop_id", str); reason = _need(args, "reason", str); _need(args, "virtual_now", str)
+        key = f"session_stop:{stop_id}"
+        first = self._first(key)
+        if first is not None:
+            return first
+        self.s.policy.set_kill(True, STOP_REASON_PREFIX + reason[:200])
+        result = {"stopped": True, "stop_id": stop_id, "kill_switch_engaged": True}
+        self._record("session_stop", key, args, result)
+        return result
