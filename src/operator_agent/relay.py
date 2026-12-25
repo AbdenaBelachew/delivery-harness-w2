@@ -1,4 +1,4 @@
-"""Relay SKELETON: the Operator connects OUT to the Sim Hours relay MCP server and answers HEALTH and PROBE items only.
+"""Relay SKELETON: the Operator connects OUT to the Sim Hours relay MCP server and answers HEALTH (= the contract's `describe` tool) and PROBE items only.
 
 Loop (copied from the documented Week 2 relay, whose protocol is partly UNVERIFIED): endpoint_inbox_next(wait_s) -> endpoint_reply(message_id, output | error) -> endpoint_inbox_ack(message_id).
 Cheap items are answered first and acknowledged afterwards (the health window is about 5 s). An item offered again gets the SAME stored reply, never a recomputed one.
@@ -9,6 +9,7 @@ The reply bodies below are a best guess, labelled as such in the reply itself (`
 
 Off unless OPERATOR_RELAY_URL and OPERATOR_RELAY_KEY are both set (deliberately not SIMHOURS_RELAY_*: the Week 2 harness polls with those, and two pollers on one key would steal each other's items).
 The key is never logged, returned or put in an error."""
+import json
 import logging
 import random
 import threading
@@ -20,6 +21,19 @@ DEFAULT_WAIT_S = 2
 POLL_READ_SLACK_S = 20
 MAX_OUTPUT = 64 * 1024
 SUPPORTED = ("health", "probe")
+# `describe` output. UNVERIFIED GUESS taken from the Factory contract (required: contract_version "1", name, version); the operator@1.0.0 output schema is not readable with this account (content_get needs content.read).
+DESCRIBE = {"contract_version": "1", "name": "operator-agent", "version": "1.0.0"}
+
+
+def shape(v, depth: int = 4):
+    """Key structure of a value, never its content: dicts show their keys, lists their first element, scalars their type name. For diagnosing an unknown contract without logging data."""
+    if depth <= 0:
+        return "..."
+    if isinstance(v, dict):
+        return {str(k): shape(x, depth - 1) for k, x in list(v.items())[:40]}
+    if isinstance(v, list):
+        return [shape(v[0], depth - 1)] if v else []
+    return type(v).__name__
 
 
 def _now() -> str:
@@ -114,27 +128,29 @@ class OperatorRelay:
 
     # ---------- one item ----------
     def build_reply(self, it: dict) -> dict:
-        mid = str(it["message_id"]); kind = str(it.get("kind") or "")
-        if kind == "health":
+        mid = str(it["message_id"]); kind = str(it.get("kind") or ""); tool = str(it.get("tool") or it.get("name") or "")
+        if kind == "health" or tool == "describe":
             self.stats["health"] += 1
-            out = {"service": "operator-agent", "contract": "unverified", **self.health_fn()}
+            out = dict(DESCRIBE)                       # Sim Hours' health check IS the contract's `describe` tool: its output must match that tool's output schema
         elif kind == "probe":
             self.stats["probe"] += 1
-            out = {"ok": True, "service": "operator-agent", "probe": True, "contract": "unverified", "at": _now()}
+            out = {"ok": True, "service": "operator-agent", "probe": True, "at": _now()}      # probe body UNVERIFIED (the docs say {status, body} for http/graphql probes)
         else:
             self.stats["unsupported"] += 1
-            return {"message_id": mid, "error": f"unsupported item kind {kind!r}: this relay answers only {', '.join(SUPPORTED)}; no tool or agent was run"}
+            # `error` must be an object with a `code` (relay docs); a string is discarded by the relay and the item times out instead
+            return {"message_id": mid, "error": {"code": "unsupported", "message": f"item kind {kind!r} tool {tool!r} is not implemented: this relay answers only describe (health) and probe; no tool or agent was run"}}
         return {"message_id": mid, "output": out}
 
     def _handle(self, it: dict):
         mid = str(it["message_id"]); self.last_message_at = _now(); self.stats["items"] += 1
-        log.info("relay.message.received message_id=%s kind=%s at=%s", mid[:24], it.get("kind"), self.last_message_at)
+        log.info("relay.message.received message_id=%s kind=%s tool=%s keys=%s at=%s", mid[:24], it.get("kind"), str(it.get("tool") or it.get("name") or "-")[:60], ",".join(sorted(str(k) for k in it))[:200], self.last_message_at)   # field NAMES only, never values
+        log.info("relay.message.shape message_id=%s shape=%s", mid[:24], json.dumps(shape({k: v for k, v in it.items() if k not in ("message_id",)}), sort_keys=True)[:1500])   # structure only
         reply = self.replied.get(mid) or self.pending.get(mid)
         if reply is None:
             try:
                 reply = self.build_reply(it)
             except Exception as e:
-                reply = {"message_id": mid, "error": f"{type(e).__name__}: health could not be computed"}
+                reply = {"message_id": mid, "error": {"code": "internal_error", "message": f"{type(e).__name__}: reply could not be built"}}
             self.pending[mid] = reply
         if self._send(mid, reply):
             self._ack(mid)

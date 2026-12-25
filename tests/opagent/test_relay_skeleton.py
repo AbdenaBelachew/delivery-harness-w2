@@ -58,7 +58,7 @@ def test_a_health_item_is_answered_first_and_acknowledged_afterwards_with_no_sec
     assert r.poll_once() == 1
     assert c.names() == ["endpoint_inbox_next", "endpoint_reply", "endpoint_inbox_ack"]                 # reply first: the health window is about 5 s
     rep = c.replies()[0]
-    assert rep["message_id"] == "m1" and rep["output"]["status"] == "ok" and rep["output"]["service"] == "operator-agent" and rep["output"]["contract"] == "unverified"
+    assert rep == {"message_id": "m1", "output": {"contract_version": "1", "name": "operator-agent", "version": "1.0.0"}}          # the contract's `describe` output (a guess taken from the Factory contract: UNVERIFIED)
     assert KEY not in json.dumps(c.calls) and KEY not in json.dumps(r.status())
 
 
@@ -73,14 +73,14 @@ def test_any_other_item_gets_an_explicit_unsupported_error_and_runs_nothing(kind
     c = FakeRelayClient([item("x1", kind, tool="send_message", arguments={"prospect_id": "p1"})]); r = make(c)
     r.poll_once()
     rep = c.replies()[0]
-    assert "output" not in rep and "unsupported" in rep["error"] and "no tool or agent was run" in rep["error"]
-    assert r.n["calls"] == 0 and r.stats["unsupported"] == 1                                            # not even the health function ran
+    assert "output" not in rep and rep["error"]["code"] == "unsupported" and "no tool or agent was run" in rep["error"]["message"] and isinstance(rep["error"], dict)    # an object with a code: a string is discarded by the relay
+    assert r.n["calls"] == 0 and r.stats["unsupported"] == 1
 
 
 def test_an_offered_again_item_gets_the_same_stored_reply_and_is_not_recomputed():
     c = FakeRelayClient([item(), item()]); r = make(c)
     r.poll_once(); r.poll_once()
-    assert r.n["calls"] == 1 and len(c.replies()) == 2 and c.replies()[0] == c.replies()[1]
+    assert r.stats["health"] == 1 and len(c.replies()) == 2 and c.replies()[0] == c.replies()[1]
 
 
 def test_a_failed_reply_is_kept_and_retried_at_the_next_poll_and_sent_once_confirmed():
@@ -88,7 +88,7 @@ def test_a_failed_reply_is_kept_and_retried_at_the_next_poll_and_sent_once_confi
     r.poll_once()
     assert r.stats["reply_failures"] == 1 and "m1" in r.pending and "endpoint_inbox_ack" not in c.names()   # not acknowledged while unanswered
     r.poll_once()
-    assert "m1" not in r.pending and r.replied["m1"]["output"]["status"] == "ok" and c.names().count("endpoint_inbox_ack") == 1 and r.n["calls"] == 1
+    assert "m1" not in r.pending and r.replied["m1"]["output"]["name"] == "operator-agent" and c.names().count("endpoint_inbox_ack") == 1 and r.stats["health"] == 1
     assert KEY not in json.dumps(r.status())                                                              # the hostile error text never reaches the status
 
 
@@ -98,12 +98,10 @@ def test_a_malformed_envelope_and_an_empty_inbox_do_not_reply_or_crash():
     e = make(FakeRelayClient()); assert e.poll_once() == 0 and e.stats["empty"] == 1 and e.last_error is None
 
 
-def test_a_health_function_that_fails_still_answers_with_an_error_not_silence():
-    def boom():
-        raise RuntimeError("db down " + KEY)
-    c = FakeRelayClient([item()]); r = make(c, health=boom)
+def test_a_call_item_for_describe_gets_the_same_describe_output():
+    c = FakeRelayClient([item("d1", "call", tool="describe", args={})]); r = make(c)
     r.poll_once()
-    assert "error" in c.replies()[0] and KEY not in json.dumps(c.replies()[0])
+    assert c.replies()[0]["output"] == {"contract_version": "1", "name": "operator-agent", "version": "1.0.0"}
 
 
 def test_the_background_loop_survives_poll_errors_logs_no_key_and_stops(caplog):
@@ -153,11 +151,10 @@ def test_the_service_answers_health_with_the_kill_switch_state_and_probe_and_rep
     app = create_app(Settings(admin_token=TOKEN, model_provider="scripted", relay_url="https://relay.example.test/api/mcp/relay", relay_key=KEY), db=OpDb(":memory:"))
     with TestClient(app) as http:
         wait(served)
-        out = served.replies()[0]["output"]
-        assert out["status"] == "ok" and out["kill_switch_engaged"] is False and out["policy_version"] == "policy-1.1" and out["model"]["provider"] == "scripted"
+        assert served.replies()[0]["output"] == {"contract_version": "1", "name": "operator-agent", "version": "1.0.0"}
         http.post("/admin/kill-switch", json={"engaged": True, "reason": "test"}, headers={"Authorization": f"Bearer {TOKEN}"})
         served.queue.append(item("h2", "health")); wait(served, 2)
-        assert served.replies()[1]["output"]["kill_switch_engaged"] is True                                  # health is read-only and still answered under the kill switch
+        assert served.replies()[1]["output"]["name"] == "operator-agent"                                      # health is read-only and still answered under the kill switch
         r = http.get("/readyz").json()["relay"]
         assert r["enabled"] is True and r["supported_kinds"] == ["health", "probe"] and r["contract"] == "unverified" and KEY not in json.dumps(r)
 
@@ -170,7 +167,7 @@ def test_a_call_item_through_the_service_never_reaches_the_executor_or_changes_s
         monkeypatch.setattr(s.executor, "run", lambda *a, **k: (_ for _ in ()).throw(AssertionError("executor must not run")))
         before = s.db.one("SELECT COUNT(*) FROM op_audit")[0], s.db.one("SELECT COUNT(*) FROM op_messages")[0]
         wait(served)
-        assert "unsupported" in served.replies()[0]["error"]
+        assert served.replies()[0]["error"]["code"] == "unsupported"
         assert (s.db.one("SELECT COUNT(*) FROM op_audit")[0], s.db.one("SELECT COUNT(*) FROM op_messages")[0]) == before
 
 
