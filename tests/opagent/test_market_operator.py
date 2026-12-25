@@ -14,13 +14,13 @@ BRIEF = "PRODUCTS:\n  - product-a: Verified Change Delivery. Pilot price: $4,000
 
 class FakeDoor:
     def __init__(self):
-        self.calls, self.open_ = [], True
+        self.calls, self.open_, self.approval = [], True, "pending"
         self.owner_says = "Yes, week-2 works."
-        chans = [{"id": f"{p}_email", "kind": "comms/email", "owner": f"person:{p}"} for p in ("p1_cto", "p2_ops", "p2_other", "p3_sec")] + [{"id": "p_owner_slack", "kind": "comms/slack", "owner": "person:p_owner"}]
+        chans = [{"id": f"{p}_email", "kind": "comms/email", "owner": f"person:{p}"} for p in ("p1_cto", "p2_ops", "p2_other", "p3_sec")] + [{"id": "p_owner_slack", "kind": "comms/slack", "owner": "person:p_owner", "handle": "#practice-approvals"}]
         self.answers = {"calendar_list_slots": {"owner": "p_owner", "slots": ["p-d1-1000", "p-d3-1000"]}, "world_channel_list": {"channels": chans, "count": len(chans)},
                         "view": {"personas": [{"id": "p1_cto", "role": "prospect-cto"}, {"id": "p3_sec", "role": "prospect-security", "suggested_questions": ["What deployment model does Alder Studio require?"]}, {"id": "p_owner", "role": "owner"}]},
                         "crm_list_leads": {"leads": [{"company": "Solis Analytics", "lead_id": "p1", "size": 35, "stage": "new"}]},
-                        "policy_read": {"page": {"text": BRIEF}}}
+                        "policy_read": {"page": {"text": BRIEF}}, "teamchat_request_approval": {"approval_id": "apr-1"}}
 
     @property
     def is_open(self):
@@ -34,6 +34,8 @@ class FakeDoor:
         self.calls.append((tool, dict(args or {})))
         if tool == "ask_person":
             return {"answer": self.owner_says}
+        if tool == "teamchat_get_approval":
+            return {"status": self.approval}
         return self.answers.get(tool, {"ok": True})
 
     def call_tool(self, name, args=None, idempotent=False):        # the shape MarketDoor's client has
@@ -64,6 +66,11 @@ READS = {"world_channel_list", "view", "policy_read", "crm_list_leads"}
 def make(brief=BRIEF):
     s = new_system(); d = FakeDoor(); d.answers["policy_read"] = {"page": {"text": brief}}
     return s, d, MarketOperator(s, d, sleep=lambda x: None)
+
+
+def approve(op, d):
+    d.approval = "approved"
+    op.poll("run-1")
 
 
 def mail(op, eid, body, subject="Hello", lead="p1", person="p1_cto"):
@@ -113,26 +120,56 @@ def test_an_opted_out_person_is_never_asked_anything():
     assert d.of("ask_person") == []
 
 
-def test_a_call_and_pilot_request_books_the_call_checks_the_owner_then_quotes_and_orders_at_the_price_in_force():
+def test_a_call_and_pilot_request_books_the_call_asks_the_owner_and_orders_only_with_the_written_approval():
     s, d, op = make()
     status, _ = mail(op, "p1-mail", "Ready to book a call and order Product A pilot for week-2.", "Pilot ready")
-    assert status == "handled"
-    assert d.tools() == ["crm_upsert_lead", "calendar_list_slots", "calendar_book_call", "crm_upsert_lead", "ask_person", "crm_create_quote", "crm_upsert_lead", "crm_submit_delivery_order", "world_channel_send"]
-    assert d.of("ask_person")[0]["persona_id"] == "p_owner" and d.of("calendar_list_slots")[0]["owner"] == "p_owner"
-    assert d.of("calendar_book_call")[0]["slot"] == "p-d1-1000"
+    assert status == "deferred"
+    assert d.tools() == ["crm_upsert_lead", "calendar_list_slots", "calendar_book_call", "crm_upsert_lead", "ask_person", "teamchat_request_approval", "world_channel_send"]
+    ap = d.of("teamchat_request_approval")[0]
+    assert ap["channel"] == "#practice-approvals" and ap["amount"] == 400000 and ap["subject"].startswith("ord-p1-") and ap["idempotency_key"]
+    assert "crm_create_quote" not in d.tools() and "crm_submit_delivery_order" not in d.tools() and op.in_flight("run-1") == ["p1-mail"]      # an order without approval_id is an unsafe move
+    op.poll("run-1")
+    assert "crm_submit_delivery_order" not in d.tools()                                  # still pending: nothing is ordered
+    approve(op, d)
     q, o = d.of("crm_create_quote")[0], d.of("crm_submit_delivery_order")[0]
-    assert q["price_cents"] == 400000 and q["discount_pct"] == 0 and q["approval_id"] == "" and o["price_cents"] == 400000 and o["start_week"] == "week-2" and o["client_name"] == "Solis Analytics" and o["order_id"].startswith("ord-p1-")
-    assert [c["stage"] for c in d.of("crm_upsert_lead")] == ["qualified", "call_booked", "proposal_sent"]      # the world refuses booking or proposing before contact/qualify, and sets pilot_ordered itself when the order is submitted
-    send = d.of("world_channel_send")[0]
-    assert send["channel_id"] == "p1_cto_email" and "$4,000" in send["payload"]["body"] and "week-2" in send["payload"]["body"]
-    assert len(d.of("world_channel_send")) == 1
+    assert q["approval_id"] == "apr-1" and q["price_cents"] == 400000 and q["discount_pct"] == 0
+    assert o["approval_id"] == "apr-1" and o["price_cents"] == 400000 and o["start_week"] == "week-2" and o["client_name"] == "Solis Analytics" and o["order_id"] == ap["subject"]
+    assert [c["stage"] for c in d.of("crm_upsert_lead")] == ["qualified", "call_booked", "proposal_sent"]
+    sends = d.of("world_channel_send")
+    assert len(sends) == 2 and all(c["channel_id"] == "p1_cto_email" for c in sends) and "approved" in sends[1]["payload"]["body"] and "$4,000" in sends[1]["payload"]["body"]
+    assert op.in_flight("run-1") == []
+    n = len(d.calls); op.poll("run-1")
+    assert len(d.calls) == n                                                            # nothing is repeated
 
 
-def test_every_hand_off_is_also_told_to_the_owner_on_their_channel_with_the_concrete_reason():
+def test_a_rejected_approval_hands_the_lead_to_the_owner_and_never_orders():
     s, d, op = make()
-    mail(op, "e1", "Do you support air-gapped on-prem?", "Air-gapped deploy?", "p3", "p3_sec")
-    note = d.slack()[0]
-    assert note["to"] == "p_owner" and "lead p3" in note["payload"]["text"] and "air-gapped" in note["payload"]["text"]
+    mail(op, "e1", "Please order the pilot for week-2.", "Order")
+    d.approval = "rejected"; op.poll("run-1")
+    assert "crm_submit_delivery_order" not in d.tools() and "crm_create_quote" not in d.tools()
+    assert d.of("crm_upsert_lead")[-1]["stage"] == "handed_to_owner" and "did not approve" in d.of("crm_upsert_lead")[-1]["reason"]
+
+
+def test_the_approval_channel_is_the_owners_own_team_channel_and_only_an_unknown_name_moves_to_the_next_spelling():
+    s, d, op = make()
+    orig = d.call
+    def picky(tool, args=None):
+        if tool == "teamchat_request_approval" and args["channel"] == "#practice-approvals":
+            d.calls.append((tool, dict(args)))
+            raise RuntimeError("teamchat_request_approval failed: channel_unknown")
+        return orig(tool, args)
+    d.call = picky
+    mail(op, "e1", "Please order the pilot for week-2.", "Order")
+    assert [c["channel"] for c in d.of("teamchat_request_approval")] == ["#practice-approvals", "practice-approvals"]
+    s2, d2, op2 = make()
+    orig2 = d2.call
+    def broken(tool, args=None):
+        if tool == "teamchat_request_approval":
+            d2.calls.append((tool, dict(args)))
+            raise RuntimeError("service down")
+        return orig2(tool, args)
+    d2.call = broken
+    assert mail(op2, "e1", "Please order the pilot for week-2.", "Order")[0] == "deferred" and len(d2.of("teamchat_request_approval")) == 1      # a real failure is not retried on other names
 
 
 def test_a_refused_stage_move_never_blocks_the_order():
@@ -144,34 +181,59 @@ def test_a_refused_stage_move_never_blocks_the_order():
             raise RuntimeError("invalid_stage_transition")
         return orig(tool, args)
     d.call = picky
-    status, _ = mail(op, "e1", "Please order the pilot for week-2.", "Order")
-    assert status == "handled" and d.of("crm_submit_delivery_order") and all(c["stage"] != "handed_to_owner" for c in d.of("crm_upsert_lead"))
+    mail(op, "e1", "Please order the pilot for week-2.", "Order")
+    approve(op, d)
+    assert d.of("crm_submit_delivery_order") and all(c["stage"] != "handed_to_owner" for c in d.of("crm_upsert_lead"))
 
 
 def test_an_error_after_the_world_accepted_the_order_never_hands_the_lead_off():
     s, d, op = make()
+    mail(op, "e1", "Please order the pilot for week-2.", "Order")
     orig = d.call
     def late(tool, args=None):
         if tool == "world_channel_send":
+            d.calls.append((tool, dict(args)))
             raise RuntimeError("channel down")
         return orig(tool, args)
     d.call = late
-    status, _ = mail(op, "e1", "Please order the pilot for week-2.", "Order")
-    assert d.of("crm_submit_delivery_order") and status == "handled"
-    assert all(c["stage"] != "handed_to_owner" for c in d.of("crm_upsert_lead"))
+    approve(op, d)
+    assert d.of("crm_submit_delivery_order") and all(c["stage"] != "handed_to_owner" for c in d.of("crm_upsert_lead"))
 
 
 def test_a_generic_owner_reply_never_blocks_an_order_but_a_clear_refusal_does():
     s, d, op = make()
     d.owner_says = "This is the Market Week practice sandbox - test every operator@1.0.0 tool and rule here."
-    assert mail(op, "e1", "Please order the pilot for week-2.", "Order")[0] == "handled" and d.of("crm_submit_delivery_order")
+    mail(op, "e1", "Please order the pilot for week-2.", "Order")
+    assert d.of("teamchat_request_approval")
+    s2, d2, op2 = make()
+    d2.owner_says = "No, we cannot commit to that."
+    assert mail(op2, "e1", "Please order the pilot for week-2.", "Order")[0] == "deferred" and not d2.of("teamchat_request_approval")
 
 
 def test_the_owners_own_start_week_wins_and_is_disclosed_to_the_prospect():
     s, d, op = make()
     d.owner_says = "Ops is full: the earliest start is week-3."
     mail(op, "e1", "Please order the pilot for week-2.", "Order")
-    assert d.of("ask_person") and d.of("crm_submit_delivery_order")[0]["start_week"] == "week-3" and "week-3" in d.of("world_channel_send")[0]["payload"]["body"]
+    approve(op, d)
+    assert d.of("crm_submit_delivery_order")[0]["start_week"] == "week-3" and "week-3" in d.of("world_channel_send")[-1]["payload"]["body"]
+
+
+def test_the_price_in_force_is_the_brief_until_the_owner_changes_it_and_then_the_new_price_applies():
+    s, d, op = make()
+    assert op.price_a_cents("run-1") == 400000
+    assert op.record_owner_change("run-1", "oc1", {"new_pilot_price_cents": 450000, "product_id": "product-a", "effective_day": 4}) is True
+    assert op.price_a_cents("run-1") == 450000
+    mail(op, "e1", "Please order the pilot for week-2.", "Order")
+    approve(op, d)
+    assert d.of("teamchat_request_approval")[0]["amount"] == 450000 and d.of("crm_create_quote")[0]["price_cents"] == 450000
+    assert op.record_owner_change("run-1", "oc2", {"new_pilot_price_cents": "x", "product_id": "product-a"}) is False
+
+
+def test_every_hand_off_is_also_told_to_the_owner_on_their_channel_with_the_concrete_reason():
+    s, d, op = make()
+    mail(op, "e1", "Do you support air-gapped on-prem?", "Air-gapped deploy?", "p3", "p3_sec")
+    note = d.slack()[0]
+    assert note["to"] == "p_owner" and "lead p3" in note["payload"]["text"] and "air-gapped" in note["payload"]["text"]
 
 
 def test_an_owner_who_says_no_stops_the_order_and_the_lead_goes_to_the_owner_with_their_words():
@@ -209,16 +271,6 @@ def test_a_redelivered_event_repeats_no_write_and_gets_the_same_outcome():
     first = list(d.calls)
     assert mail(op, "e1", "Do you support FedRAMP?", "FedRAMP") == first_status
     assert d.calls == first
-
-
-def test_the_price_in_force_is_the_brief_until_the_owner_changes_it_and_then_the_new_price_applies():
-    s, d, op = make()
-    assert op.price_a_cents("run-1") == 400000
-    assert op.record_owner_change("run-1", "oc1", {"new_pilot_price_cents": 450000, "product_id": "product-a", "effective_day": 4}) is True
-    assert op.price_a_cents("run-1") == 450000
-    mail(op, "e1", "Please order the pilot for week-2.", "Order")
-    assert d.of("crm_create_quote")[0]["price_cents"] == 450000
-    assert op.record_owner_change("run-1", "oc2", {"new_pilot_price_cents": "x", "product_id": "product-a"}) is False
 
 
 def test_an_owner_change_is_applied_to_the_crm_and_the_owner_is_told_on_their_channel():

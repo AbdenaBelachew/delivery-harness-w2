@@ -144,7 +144,7 @@ def create_app(settings: Settings | None = None, db=None, model_transport=None) 
                         "model": {x: state["checks"].get("model", {}).get(x) for x in ("provider", "model", "language_model")}, "loop": dict(worker.status)}
             from operator_agent.relay import OperatorRelay
             from operator_agent.services.market_session import MarketSession
-            market = MarketSession(system)
+            market = MarketSession(system, approval_poller=True)
             app.state.market = market
             relay = OperatorRelay(s.relay_url, s.relay_key, relay_health, handlers=market.handlers())
             relay.start()

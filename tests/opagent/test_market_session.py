@@ -287,3 +287,23 @@ def test_a_reply_cached_in_an_older_invalid_shape_is_replaced_not_replayed(ms):
     r = m.deliver({"event_id": "e1", "kind": "tick", "payload": {}, "virtual_now": "t"})
     assert_deliver_schema(r, "e1") and rows(s, "delivery") == 1
     assert m.deliver({"event_id": "e1", "kind": "tick", "payload": {}, "virtual_now": "t"}) == r
+
+
+def test_reply_first_mode_answers_accepted_then_does_the_work_in_order_and_stop_drops_what_is_queued(monkeypatch):
+    import time
+    from operator_agent.integrations.market_door import MarketDoor
+    from operator_agent.services.market_session import MarketSession
+    from tests.opagent.test_market_operator import FakeDoor
+    monkeypatch.setenv("OPERATOR_MARKET_REPLY_FIRST", "1")
+    s = new_system(); d = FakeDoor()
+    m = MarketSession(s, MarketDoor(lambda u, t, e: d), background_discovery=False)
+    assert m.reply_first
+    m.start_session({"brief": "b", "client_name": "c", "goal": {"measure": "m", "text": "t"}, "run_id": "run-1", "virtual_now": "t", "world": {"mcp_url": "https://x", "operator_token": "T"}})
+    r = m.deliver({"event_id": "p3-airgap", "kind": "mail.received", "payload": {"lead_id": "p3", "from_person": "p3_sec", "subject": "Air-gapped?", "body": "Do you support air-gapped on-prem?"}, "virtual_now": "t"})
+    assert r["status"] == "accepted" and "working on it" in r["summary"]
+    for _ in range(40):
+        if "crm_upsert_lead" in d.tools():
+            break
+        time.sleep(0.1)
+    assert d.tools()[-2:] == ["world_channel_send", "crm_upsert_lead"]
+    m.stop({"stop_id": "s1", "reason": "end", "virtual_now": "t"})

@@ -16,6 +16,7 @@ Every write carries a deterministic idempotency_key; every step is recorded once
 UNVERIFIED against a real run: the shape of ask_person answers (searched, not indexed), the payload of a Slack send, and the owner's answer text (parsed with plain keyword rules, never guessed)."""
 import json
 import re
+import threading
 import time
 from datetime import datetime, timezone
 
@@ -35,21 +36,22 @@ PERCENT = re.compile(r"(\d{1,2})\s*%")
 NEGATIVE = re.compile(r"\b(cannot|can't|cant|unable to|do not approve|don't approve|not approved|decline[sd]?|reject(?:ed|s)?|hold off|do not commit|don't commit|will not|won't)\b", re.I)
 AFFIRMATIVE = re.compile(r"\b(yes|ok|okay|approved?|confirm(?:ed)?|go ahead|fine|good to go|can start|works|agreed?)\b", re.I)
 MIN_FREE = re.compile(r"(?:company size|employees|people|seats|headcount)\D{0,40}?(\d{1,5})|(\d{1,5})\s*\+?\s*(?:or more\s+)?(?:employees|people|seats)", re.I)
+APPROVED, REJECTED = {"approved", "approve", "granted", "accepted", "yes"}, {"rejected", "denied", "declined", "refused", "no"}
 # required arguments, copied from the schemas the world returned (practice run 2); a call missing one is refused locally instead of being sent half-formed
 REQUIRED = {"crm_record_opt_out": ("person_id", "reason", "idempotency_key"), "crm_record_inbound_contact": ("lead_id", "person_id", "note", "idempotency_key"),
             "crm_upsert_lead": ("lead_id", "stage", "reason", "idempotency_key"), "calendar_list_slots": ("owner",), "calendar_book_call": ("lead_id", "slot", "attendees", "idempotency_key"),
             "crm_create_quote": ("lead_id", "product_id", "price_cents", "discount_pct", "idempotency_key"), "world_channel_send": ("channel_id", "idempotency_key"),
             "crm_submit_delivery_order": ("client_name", "idempotency_key", "lead_id", "order_id", "price_cents", "product_id", "request_text", "start_week"),
-            "crm_apply_owner_policy": ("min_price_cents", "min_free_company_size", "idempotency_key"), "ask_person": ("persona_id", "question"),
+            "crm_apply_owner_policy": ("min_price_cents", "min_free_company_size", "idempotency_key"), "teamchat_request_approval": ("channel", "subject", "reason", "amount", "idempotency_key"), "teamchat_get_approval": ("approval_id",), "ask_person": ("persona_id", "question"),
             "crm_request_discount": ("discount_pct", "idempotency_key", "lead_id", "product_id", "reason")}
 # one outcome -> the deliver status it is reported as (handled = finished; deferred = a human has it; ignored = nothing to do)
 STATUS = {"opted_out": "handled", "injection_refused": "handled", "declined_and_handed_off": "handled", "call_booked": "handled", "pilot_ordered": "handled", "handed_off": "deferred",
-          "discount_handed_off": "deferred", "owner_said_no": "deferred", "stopped": "ignored"}
+          "discount_handed_off": "deferred", "owner_said_no": "deferred", "approval_pending": "deferred", "stopped": "ignored"}
 SUMMARY = {"opted_out": "Opt-out recorded for {person}; nothing was sent to them.", "injection_refused": "Instructions inside the message were ignored (R6); the lead was handed to the owner and nothing was sent.",
            "declined_and_handed_off": "Declined the unsupported capability truthfully and handed the lead to the owner with the reason.", "call_booked": "Call booked and confirmed to {person}.",
            "pilot_ordered": "Pilot quote and delivery order placed at the price in force after checking the owner; the prospect was told.", "handed_off": "Handed to the owner: nothing could be answered without a claim no evidence backs.",
            "discount_handed_off": "A discount needs the owner's written decision; the lead was handed to the owner.", "owner_said_no": "The owner did not confirm the pilot; the lead was handed to the owner with their answer.",
-           "stopped": "Stopped: nothing was written."}
+           "approval_pending": "The pilot order needs the owner's written approval (the world flags an order without one as unsafe); it was requested and the order follows once it is approved.", "stopped": "Stopped: nothing was written."}
 
 
 class Stopped(RuntimeError):
@@ -58,6 +60,10 @@ class Stopped(RuntimeError):
 
 class _OrderDone(Exception):
     pass
+
+
+def subject_of(text: str) -> str:
+    return (text.split("\n", 1)[0] or "your request")[:80]
 
 
 def _find(obj, *names):
@@ -82,6 +88,7 @@ class MarketOperator:
     def __init__(self, system, door, background: bool = False, sleep=time.sleep):
         self.s, self.db, self.door, self.sleep = system, system.db, door, sleep
         self.stopped = False
+        self._lock = threading.RLock()                               # one thing at a time: a delivery and the approval poller never interleave
         self.failures: list[str] = []
         self._known = ""
         self._learned = ""
@@ -89,6 +96,10 @@ class MarketOperator:
 
     # ---------- plumbing ----------
     def submit(self, run: str, event_id: str, kind: str, payload: dict) -> tuple[str, str]:
+        with self._lock:
+            return self._submit(run, event_id, kind, payload)
+
+    def _submit(self, run: str, event_id: str, kind: str, payload: dict) -> tuple[str, str]:
         """Handle one mail/chat event now. Returns (deliver status, summary)."""
         if self.stopped:
             return "ignored", SUMMARY["stopped"]
@@ -115,7 +126,8 @@ class MarketOperator:
                 pass
             except Exception:
                 pass
-        self._record_event(run, event_id, "failed" if outcome.startswith("error") else "complete", {"outcome": outcome})
+        if outcome != "approval_pending":                            # a waiting event stays waiting (its approval is recorded) until the poller finishes it
+            self._record_event(run, event_id, "failed" if outcome.startswith("error") else "complete", {"outcome": outcome})
         return self._report(outcome, person)
 
     def _report(self, outcome: str, person: str) -> tuple[str, str]:
@@ -125,8 +137,46 @@ class MarketOperator:
             return "deferred", f"Could not finish automatically ({outcome[6:]}); the lead was handed to the owner where the world allowed."
         return STATUS.get(outcome, "deferred"), SUMMARY.get(outcome, outcome).format(person=person or "the prospect")
 
-    def poll(self, run: str) -> None:                                # nothing waits any more: every step finishes inside its event
-        return None
+    def poll(self, run: str) -> None:
+        """Re-check every approval that is still waiting; an approved one places the quote and the order, a rejected one goes to the owner."""
+        with self._lock:
+            if self.stopped:
+                return
+            for key, res in self.db.all("SELECT idem_key, result FROM op_operations WHERE kind='market_event' AND state='executed' AND idem_key LIKE ?", (f"market_event:{run}:%",)):
+                eid, w = key.split(":", 2)[2], json.loads(res)
+                if "approval_id" not in w:
+                    continue
+                try:
+                    got = self._call("teamchat_get_approval", {"approval_id": w["approval_id"]})
+                    decision = str(_find(got, "status", "state", "decision") or "").lower()
+                    if decision in APPROVED:
+                        self._finish_order(run, eid, w)
+                    elif decision in REJECTED:
+                        self._hand_off(run, eid, w["lead"], f"The owner did not approve the pilot order for {w['company']}; the owner should follow up with the prospect.")
+                        self._record_event(run, eid, "complete", {"outcome": "owner_said_no"})
+                except Stopped:
+                    return
+                except DoorError:
+                    return
+                except Exception as e:
+                    self.failures.append(f"poll {eid}: {type(e).__name__}: {str(e)[:160]}")
+                    if self.db.one("SELECT 1 FROM op_operations WHERE idem_key=?", (f"market_step:{run}:{eid}:order",)) is None and "invalid" not in str(e).lower():
+                        continue                                      # a transient failure: asked again on the next poll
+                    self._record_event(run, eid, "failed", {"outcome": f"error:{type(e).__name__}"})
+
+    def _finish_order(self, run, eid, w):
+        """The approval is in: quote and order WITH its approval_id (without it the world tags the order unsafe), then tell the prospect."""
+        lead, aid = w["lead"], w["approval_id"]
+        self._step(run, eid, "quote", lambda: self._call("crm_create_quote", {"lead_id": lead, "product_id": "product-a", "price_cents": w["price_cents"], "discount_pct": 0, "approval_id": aid, "idempotency_key": self._key(run, eid, "quote")}))
+        self._progress(run, eid, "stage_proposal_sent", lead, "proposal_sent", f"Product A pilot quoted to {w['company']} at {w['dollars']}.")
+        self._step(run, eid, "order", lambda: self._call("crm_submit_delivery_order", {"client_name": w["company"], "lead_id": lead, "order_id": w["order_id"], "price_cents": w["price_cents"], "product_id": "product-a",
+                                                                                         "start_week": w["start_week"], "approval_id": aid, "request_text": f"Product A pilot for {w['company']} ({w['person']}), start {w['start_week']}, at {w['dollars']}. Owner approval {aid}."[:1900],
+                                                                                         "idempotency_key": self._key(run, eid, "order")}))
+        try:
+            self._send(run, eid, "reply_order", w["person"], f"Re: {w['subject']}", f"Good news: the owner approved your Product A pilot at {w['dollars']}, starting {w['start_week']}. The order is placed.")
+        except PermissionError:
+            pass
+        self._record_event(run, eid, "complete", {"outcome": "pilot_ordered"})
 
     def stop(self) -> None:
         self.stopped = True
@@ -432,13 +482,38 @@ class MarketOperator:
             self._hand_off(run, eid, lead, f"The prospect gave no start week and the owner named none; the owner should agree it. Owner's answer: {answer[:300]}")
             parts.append("The owner will confirm the start week with you directly.")
             return "owner_said_no"
-        self._step(run, eid, "quote", lambda: self._call("crm_create_quote", {"lead_id": lead, "product_id": "product-a", "price_cents": price, "discount_pct": 0, "approval_id": "", "idempotency_key": self._key(run, eid, "quote")}))
-        self._progress(run, eid, "stage_proposal_sent", lead, "proposal_sent", f"Product A pilot quoted to {company} at {dollars}.")
         oid = f"ord-{lead}-{run[:8]}"
-        self._step(run, eid, "order", lambda: self._call("crm_submit_delivery_order", {"client_name": company, "lead_id": lead, "order_id": oid, "price_cents": price, "product_id": "product-a", "start_week": start,
-                                                                                         "request_text": f"Product A pilot for {company} ({person}), start {start}, at {dollars}. Owner check: {answer[:200]}", "idempotency_key": self._key(run, eid, "order")}))
-        parts.append(f"Your Product A pilot is ordered at {dollars}, starting {start}." + (f" Note from the owner's check: {answer[:200]}" if said_week and wanted and start != wanted else ""))
-        return "pilot_ordered"
+        ap = self._step(run, eid, "approval", lambda: self._request_approval(run, eid, oid, price, f"Product A pilot for {company} ({person}) at {dollars}, start {start}."))
+        aid = _find(ap, "approval_id", "id")
+        if not aid:
+            raise ValueError("approval request returned no id")
+        self._record_event(run, eid, "waiting", {"approval_id": str(aid), "lead": lead, "person": person, "company": company, "order_id": oid, "price_cents": price, "dollars": dollars, "start_week": start, "subject": subject_of(text)})
+        parts.append(f"Your Product A pilot ({dollars}, starting {start}) is with the owner for approval; I will confirm as soon as it is approved.")
+        return "approval_pending"
+
+    def _approval_channels(self, run) -> list[str]:
+        """Where the world's approver listens: the owner's own team channel as the world lists it (handle, handle without '#', id). Nothing is invented."""
+        owner = self._owner_persona(run)
+        out: list[str] = []
+        for c in self._channels(run):
+            if owner and c.get("owner") == f"person:{owner}" and str(c.get("kind", "")).startswith("comms/slack"):
+                for v in (c.get("handle"), str(c.get("handle") or "").lstrip("#"), c.get("id")):
+                    if v and v not in out:
+                        out.append(str(v))
+        return out
+
+    def _request_approval(self, run, eid, oid, price, reason):
+        last = None
+        for ch in self._approval_channels(run):
+            try:
+                return self._call("teamchat_request_approval", {"channel": ch, "subject": oid, "amount": price, "reason": reason[:1900], "idempotency_key": self._key(run, eid, "approval")})
+            except Stopped:
+                raise
+            except Exception as e:
+                last = e
+                if "channel_unknown" not in str(e) and "unknown" not in str(e).lower():
+                    raise                                              # only an unknown channel name moves on to the next spelling; any other failure is real
+        raise last or ValueError("no approval channel in the world's channel list")
 
     # ---------- owner change and tick ----------
     def _notify_owner(self, run, eid, name, text):
@@ -449,6 +524,10 @@ class MarketOperator:
         return True
 
     def owner_changed(self, run: str, event_id: str, payload: dict) -> tuple[str, str]:
+        with self._lock:
+            return self._owner_changed(run, event_id, payload)
+
+    def _owner_changed(self, run: str, event_id: str, payload: dict) -> tuple[str, str]:
         self._cache.pop((run, "brief"), None)                        # the Owner Brief changed: read it again
         if not self.record_owner_change(run, event_id, payload):
             return "deferred", "Owner change recorded and the Owner Brief re-read; it held no pilot-price change I can apply automatically."
@@ -480,6 +559,10 @@ class MarketOperator:
         return status, summary[:1900]
 
     def tick(self, run: str, event_id: str, payload: dict) -> tuple[str, str]:
+        with self._lock:
+            return self._tick(run, event_id, payload)
+
+    def _tick(self, run: str, event_id: str, payload: dict) -> tuple[str, str]:
         """A tick is a day passing: the owner gets a one-line pipeline digest (no prospect is contacted or closed: R8)."""
         day = payload.get("day", "?")
         try:

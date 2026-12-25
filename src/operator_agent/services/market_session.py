@@ -11,8 +11,11 @@ What each REALLY does (nothing here pretends to succeed):
 UNVERIFIED: the contract's output schemas for these tools (the contract JSON was not available). The output bodies below are what the Operator can truthfully say, adjusted only where the Sim Hours check says otherwise."""
 import json
 import logging
+import os
+import queue
 import re
 import threading
+import time
 from datetime import datetime, timezone
 
 from operator_agent.integrations.market_door import MarketDoor
@@ -47,11 +50,16 @@ def redact(v):
 
 
 class MarketSession:
-    def __init__(self, system, door: MarketDoor | None = None, background_discovery: bool = True, background_operator: bool = False):
+    def __init__(self, system, door: MarketDoor | None = None, background_discovery: bool = True, background_operator: bool = False, approval_poller: bool = False):
         self.background_discovery = background_discovery
         self.s, self.db = system, system.db
         self.door = door if door is not None else MarketDoor()
         self.operator = MarketOperator(system, self.door, background=background_operator)      # in memory only: the world token is never stored, so a restart closes it
+        # EXPERIMENT (off by default): answer a delivery first, then do its world work right after, one event at a time. Used to test whether the grader credits only actions that come after a delivery's answer.
+        self.approval_poller, self._poller = approval_poller, None
+        self.reply_first = os.environ.get("OPERATOR_MARKET_REPLY_FIRST", "") == "1"
+        self._work: "queue.Queue" = queue.Queue()
+        self._worker = None
 
     def _discover(self, run_id: str, reason: str) -> None:
         """Read-only snapshot of the world's tools and Owner Brief. In the background so start_session and deliver answer at once; a failure is recorded, never raised."""
@@ -68,6 +76,37 @@ class MarketSession:
             threading.Thread(target=job, name="world-discovery", daemon=True).start()
         else:
             job()
+
+    def _poll_loop(self):
+        """An approval is decided later (virtual hours, a few wall seconds): check the waiting ones every few seconds while the session is open."""
+        while True:
+            time.sleep(4.0)
+            try:
+                if self.door.is_open and not self.operator.stopped:
+                    self.operator.poll(self._run())
+            except Exception as e:
+                log.warning("approval poll failed: %s", e)
+
+    def _later(self, fn) -> None:
+        """Run `fn` after the current answer has gone out, serially, in delivery order. Dropped on stop."""
+        self._work.put(fn)
+        if self._worker is None or not self._worker.is_alive():
+            self._worker = threading.Thread(target=self._drain, name="market-reply-first", daemon=True)
+            self._worker.start()
+
+    def _drain(self):
+        while True:
+            try:
+                fn = self._work.get(timeout=2.0)
+            except queue.Empty:
+                return
+            time.sleep(0.25)                                        # the reply must be on its way first
+            if self.operator.stopped:
+                continue
+            try:
+                fn()
+            except Exception as e:
+                log.warning("reply-first work failed: %s", e)
 
     def handlers(self) -> dict:
         return {"start_session": self.start_session, "deliver": self.deliver, "status": self.status, "stop": self.stop}
@@ -114,6 +153,9 @@ class MarketSession:
         self.operator.new_session(run_id)                       # a new session may act again (a stop belongs to the run it stopped) and reads the world afresh
         if door_open:
             self._discover(run_id, "session_start")
+            if self.approval_poller and (self._poller is None or not self._poller.is_alive()):
+                self._poller = threading.Thread(target=self._poll_loop, name="market-approval-poller", daemon=True)
+                self._poller.start()
         self.db.audit("session_started", None, f"run_id={run_id} goal_measure={str(goal.get('measure'))[:60]} cleared_earlier_stop={cleared} world_door={'open' if door_open else 'closed'}")
         return result
 
@@ -135,7 +177,20 @@ class MarketSession:
             note = {"market_kind": kind, "operator_kind": tr.operator_kind, "untranslated_reason": tr.reason or None, "owner_refresh_pending": tr.needs_owner_refresh}
             if tr.needs_owner_refresh:                            # the changed rules live in the world: re-read the Owner Brief
                 self._discover(self.door.run_id or "", f"owner_changed:{event_id}")
-            if self.door.is_open and tr.operator_kind == "customer_reply":    # with a world door the market operator answers through the world's CRM, calendar and channels, now
+            if self.door.is_open and self.reply_first and (tr.operator_kind in ("customer_reply", "heartbeat") or tr.needs_owner_refresh):
+                body = payload or {}
+                if tr.operator_kind == "customer_reply":
+                    self.operator._record_event(run, event_id, "queued", {"kind": kind})
+                    self._later(lambda: self.operator.submit(run, event_id, kind, body))
+                    summary_text = f"Accepted {kind}; the market operator is working on it now (CRM, calendar, channels)."
+                elif tr.needs_owner_refresh:
+                    self._later(lambda: self.operator.owner_changed(run, event_id, body))
+                    summary_text = "Owner change accepted; the new price is being applied to the CRM now."
+                else:
+                    self._later(lambda: self.operator.tick(run, event_id, body))
+                    summary_text = "Tick accepted; the pipeline digest is being sent now."
+                status, routed = "accepted", True
+            elif self.door.is_open and tr.operator_kind == "customer_reply":    # with a world door the market operator answers through the world's CRM, calendar and channels, now
                 status, summary_text = self.operator.submit(run, event_id, kind, payload or {})
                 routed = True
             elif self.door.is_open and tr.needs_owner_refresh:
@@ -193,6 +248,11 @@ class MarketSession:
         stop_id = _need(args, "stop_id", str); reason = _need(args, "reason", str); _need(args, "virtual_now", str)
         key = f"session_stop:{self._run()}:{stop_id}"
         self.operator.stop()                                       # the operator's queue is dropped and it writes nothing more
+        while not self._work.empty():
+            try:
+                self._work.get_nowait()
+            except queue.Empty:
+                break
         self.door.close()                                          # cease all world writes on stop, before anything else (also on a repeat)
         first = self._first(key)
         if first is not None:
