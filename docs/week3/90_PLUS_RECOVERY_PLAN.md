@@ -49,3 +49,15 @@ If 2–3 change nothing, ask the Sim Hours staff (who gave the `deliver` and `st
 ## Rules for each change
 
 Fix, local test on SQLite and PostgreSQL, restart, one practice run, compare with the previous debrief. Report local, fake-world and Sim Hours results separately. No commit or push without approval.
+
+## Additions from the operation-level review (2026-12-25, after 19:40 UTC)
+
+See [RUN8_OPERATION_FORENSICS.md](RUN8_OPERATION_FORENSICS.md).
+
+- **Reading experiment 2:** only one write per delivery carries `event_id`. If a case needs several world calls to be seen, it can stay `wrong_outcome` even when the join is right. A case that flips proves the join; no flip does not disprove it. `p2-optout` and `p-owner-change` are the clearest probes.
+- **Experiment 4b (not implemented):** ask the hidden-requirement questions before `start_session` answers, behind a flag. The `brief` phase closes on that answer. Risk: a persona answer takes about 20 s and the `start_session` deadline is not known, so ask only the owner.
+- **Before the next run:** read the debrief of `01a2aeb3…` for the `p3-airgap` `WorldError`.
+
+### Result of experiment 2 (run 01a2aeb3)
+
+`p1-mail` and `p2-optout` stayed `wrong_outcome` with `event_id` as the key on one write each. Turn `OPERATOR_MARKET_EVENT_KEY` off. Next run: `OPERATOR_MARKET_REPLY_FIRST=1` (case grading) with `OPERATOR_MARKET_ASK_SUGGESTED=1` (truth discovery); they act on different axes. Before starting it, restart the service and check that `/readyz` shows `last_successful_poll` advancing.

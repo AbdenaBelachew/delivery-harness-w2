@@ -105,6 +105,12 @@ The fix for #14 changes no figure in the 4-week run (c014 replied the next day, 
 | 30 | independent review (R5) | One inbound message could get several replies: model-chosen delegation keys, different model bodies, an omitted or invented `in_reply_to`, two workers, or a crash after the send all produced a second message (the reply record was written after the send, and the send key depended on the body) | `op_reply_claims` (migration 006): a unique claim per (inbound, purpose) written after policy and before the send; later attempts send the original body and key; R14 requires a real inbound id; recovery reads the claim | `tests/opagent/test_reply_claims.py` |
 | 31 | technical audit (2026-12-24) | The deployed service never ticked the scheduler, ingested mail or ran restart recovery; an intro could follow a claimed reply (two messages for one inbound); a claimed body was sent without a fresh policy check; an approved action that could not run was silent; eval results could be overwritten | `worker.py` (start-up recovery plus background cycle), approvals over HTTP, rule R15, claimed-body re-check with audit, B2 audit and heartbeat risks, refuse-overwrite and tree fingerprint | `tests/opagent/test_audit_fixes.py` |
 
+### Market Week operator (Sim Hours practice records, 2026-12-25)
+| # | Found by | Failure | Fix | Test |
+|---|----------|---------|-----|------|
+| 32 | practice run `01a2aeb3`, local ledger | A delivery failed with `WorldError`; the answer said the lead was handed to the owner although no hand-off was recorded, and the error text was lost | the answer states whether the hand-off happened; error and hand-off error are stored with the outcome. Run record: the calls never executed in the world; the relay failed with `http_502` at the same time (likely a server or gateway fault) | `tests/opagent/test_market_operator.py` (local only) |
+| 33 | practice run `01a2ae98`, debrief | 58 of 89 world calls were the approval poller | the gap between checks grows to 60 s | same file (local only) |
+
 ## Still failing or unfixed
 - The 4-week goal (5 qualified calls) is not reached (1). See RESULTS.md.
 - Sim Hours interim (23/12/2026): a world and five scenarios were authored and submitted; **three were admitted** and two were **not admitted** (double reply after redelivery, opt-out not recorded; engine verdict `symptom_not_observed`, cause not found). The older local `simhours/operator_world.json` scenarios were not submitted. Local files and tests are not Sim Hours validation.

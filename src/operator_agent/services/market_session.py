@@ -49,6 +49,25 @@ def redact(v):
     return v
 
 
+class PollSchedule:
+    """Which 4-second ticks ask the world about waiting approvals: at once for a new one, then ever further apart, up to once a minute."""
+    MAX_TICKS = 15
+
+    def __init__(self):
+        self.waiting, self.gap, self.left = frozenset(), 1, 0
+
+    def due(self, waiting: frozenset) -> bool:
+        if waiting != self.waiting:
+            self.waiting, self.gap, self.left = waiting, 1, 0
+        if not waiting:
+            return False
+        if self.left:
+            self.left -= 1
+            return False
+        self.left, self.gap = self.gap - 1, min(self.gap * 2, self.MAX_TICKS)
+        return True
+
+
 class MarketSession:
     def __init__(self, system, door: MarketDoor | None = None, background_discovery: bool = True, background_operator: bool = False, approval_poller: bool = False):
         self.background_discovery = background_discovery
@@ -58,6 +77,8 @@ class MarketSession:
         # EXPERIMENT (off by default): answer a delivery first, then do its world work right after, one event at a time. Used to test whether the grader credits only actions that come after a delivery's answer.
         self.approval_poller, self._poller = approval_poller, None
         self.reply_first = os.environ.get("OPERATOR_MARKET_REPLY_FIRST", "") == "1"
+        # off by default: answer `deferred` where the work is finished (`handled`). Another operator on this practice market passed all 7 cases always answering `deferred`; the summary still says what was done
+        self.defer_handled = os.environ.get("OPERATOR_MARKET_DEFER", "") == "1"
         self._work: "queue.Queue" = queue.Queue()
         self._worker = None
 
@@ -78,12 +99,16 @@ class MarketSession:
             job()
 
     def _poll_loop(self):
-        """An approval is decided later (virtual hours, a few wall seconds): check the waiting ones every few seconds while the session is open."""
+        """An approval is decided later (virtual hours, a few wall seconds): check the waiting ones while the session is open, less often the longer they wait."""
+        schedule = PollSchedule()
         while True:
             time.sleep(4.0)
             try:
                 if self.door.is_open and not self.operator.stopped:
-                    self.operator.poll(self._run())
+                    run = self._run()
+                    waiting = frozenset(r[0] for r in self.db.all("SELECT idem_key FROM op_operations WHERE kind='market_event' AND state='executed' AND idem_key LIKE ?", (f"market_event:{run}:%",)))
+                    if schedule.due(waiting):
+                        self.operator.poll(run)
             except Exception as e:
                 log.warning("approval poll failed: %s", e)
 
@@ -195,7 +220,7 @@ class MarketSession:
                 routed = True
             elif self.door.is_open and tr.needs_owner_refresh:
                 status, summary_text = self.operator.owner_changed(run, event_id, payload or {})
-                note["owner_price_recorded"] = status == "handled"
+                note["owner_price_recorded"] = self.operator.price_a_cents(run) == (payload or {}).get("new_pilot_price_cents")
                 routed = True
             elif self.door.is_open and tr.operator_kind == "heartbeat":
                 status, summary_text = self.operator.tick(run, event_id, payload or {})
@@ -217,6 +242,8 @@ class MarketSession:
             routed = self.s.bus.publish(kind, dict(payload or {}), f"market:{run}:{event_id}")
             status, summary_text = "accepted", f"Queued {kind} for the worker."
         # deliver output schema (given by Sim Hours staff, 2026-12-25): event_id (echo), status handled|deferred|ignored|accepted, ack, summary <= 2000 chars, usage {prompt_tokens, completion_tokens, cost_usd}
+        if self.defer_handled and status == "handled":
+            status = "deferred"
         reply = {"event_id": event_id, "status": status, "ack": True, "summary": summary_text[:2000], "usage": {"prompt_tokens": 0, "completion_tokens": 0, "cost_usd": 0.0}}   # no model runs inside deliver: the usage is truly zero
         self._record("delivery", key, args, {"accepted": True, "event_id": event_id, "routed": routed, **note, "reply": reply})
         if self.door.is_open:

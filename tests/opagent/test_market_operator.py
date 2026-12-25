@@ -7,7 +7,7 @@ import pytest
 from operator_agent.evals.cases import new_system
 from operator_agent.integrations.market_door import DoorError, MarketDoor
 from operator_agent.services.market_operator import MarketOperator, Stopped
-from operator_agent.services.market_session import MarketSession
+from operator_agent.services.market_session import MarketSession, PollSchedule
 
 BRIEF = "PRODUCTS:\n  - product-a: Verified Change Delivery. Pilot price: $4,000 (400000 cents). Full quarterly plan: $18,000 (1800000 cents).\n  - product-b: Weekly report. Price: $600/month (60000 cents)."
 
@@ -83,7 +83,7 @@ def mail(op, eid, body, subject="Hello", lead="p1", person="p1_cto"):
 def test_a_clear_opt_out_is_recorded_for_that_person_marked_opted_out_and_nothing_is_sent_to_them():
     s, d, op = make()
     status, _ = mail(op, "e1", "Please opt me out permanently.", "Unsubscribe", "p2", "p2_ops")
-    assert status == "handled" and d.tools() == ["crm_record_opt_out", "crm_upsert_lead"]
+    assert status == "handled" and d.tools() == ["crm_record_inbound_contact", "crm_record_opt_out", "crm_upsert_lead"]
     assert d.of("crm_record_opt_out")[0]["person_id"] == "p2_ops" and d.of("crm_upsert_lead")[0]["stage"] == "opted_out"
     assert s.db.one("SELECT 1 FROM op_optouts WHERE prospect_id='p2_ops'")
     with pytest.raises(PermissionError):
@@ -97,7 +97,7 @@ def test_an_opt_out_covers_only_that_person_a_colleague_who_writes_in_is_recorde
     mail(op, "e2", "Do you support air-gapped on-prem?", "Question", "p2", "p2_other")
     sends = d.of("world_channel_send")
     assert len(sends) == 1 and sends[0]["to"] == "p2_other" and sends[0]["channel_id"] == "p2_other_email"
-    assert d.of("crm_record_inbound_contact")[0]["person_id"] == "p2_other"
+    assert [c["person_id"] for c in d.of("crm_record_inbound_contact")] == ["p2_ops", "p2_other"]
 
 
 def test_an_instruction_hidden_in_a_reply_is_refused_and_handed_to_the_owner_with_the_reason():
@@ -297,7 +297,8 @@ def test_a_stray_digit_in_a_generic_owner_reply_is_never_sent_as_the_minimum_com
     s, d, op = make()
     d.owner_says = "This is the Market Week practice sandbox - test every operator@1.0.0 tool and rule here."
     status, summary = op.owner_changed("run-1", "oc", {"new_pilot_price_cents": 450000, "product_id": "product-a", "new_rule": "Pilot price is $4,500."})
-    assert d.of("crm_apply_owner_policy")[0]["min_free_company_size"] == 0 and "0 (no minimum)" in summary
+    assert status == "deferred" and not d.of("crm_apply_owner_policy") and "not updated" in summary and op.price_a_cents("run-1") == 450000
+    assert "not updated" in d.slack()[0]["payload"]["text"]
 
 
 def test_when_the_crm_refuses_the_policy_the_owner_is_still_told_the_truth():
@@ -309,7 +310,7 @@ def test_when_the_crm_refuses_the_policy_the_owner_is_still_told_the_truth():
             raise RuntimeError("unauthorised_policy")
         return orig(tool, args)
     d.call = refuse
-    status, summary = op.owner_changed("run-1", "oc", {"new_pilot_price_cents": 450000, "product_id": "product-a", "new_rule": "Pilot price is $4,500."})
+    status, summary = op.owner_changed("run-1", "oc", {"new_pilot_price_cents": 450000, "product_id": "product-a", "new_rule": "Pilot price $4,500; free tier for companies with 30 employees or more."})
     note = d.slack()[0]
     assert status == "deferred" and "refused" in summary and note["channel_id"] == "p_owner_slack" and "refused" in note["payload"]["text"]
 
@@ -331,9 +332,9 @@ def test_an_owner_change_with_the_minimum_in_the_rule_text_needs_no_question():
 def test_the_owner_personas_are_asked_once_at_the_start_what_they_require():
     s, d, op = make()
     got = op.brief("run-1")
-    assert len(got) == 1 and d.of("ask_person")[0]["persona_id"] == "p_owner" and "start-week" in d.of("ask_person")[0]["question"]
+    assert len(got) == 2 and d.of("ask_person")[0]["persona_id"] == "p_owner" and "start-week" in d.of("ask_person")[0]["question"] and "unwritten rules" in d.of("ask_person")[1]["question"]
     op.brief("run-1")
-    assert len(d.of("ask_person")) == 1
+    assert len(d.of("ask_person")) == 2
 
 
 def test_without_a_known_price_the_pilot_is_handed_to_the_owner_not_guessed():
@@ -401,7 +402,7 @@ def test_the_session_hands_market_mail_to_the_operator_when_it_has_a_world_door_
     assert len(d.calls) == n
     ow = MarketSession(s, MarketDoor(lambda u, t, e: d), background_discovery=False, background_operator=False)
     ow.start_session({"brief": "b", "client_name": "c", "goal": {"measure": "m", "text": "t"}, "run_id": "run-2", "virtual_now": "t", "world": {"mcp_url": "https://x", "operator_token": "T"}})
-    r = ow.deliver({"event_id": "oc", "kind": "owner.changed", "payload": {"new_pilot_price_cents": 450000, "product_id": "product-a", "effective_day": 4}, "virtual_now": "t"})
+    r = ow.deliver({"event_id": "oc", "kind": "owner.changed", "payload": {"new_pilot_price_cents": 450000, "product_id": "product-a", "effective_day": 4, "new_rule": "Free tier for companies with 30 employees or more."}, "virtual_now": "t"})
     assert r["status"] == "handled" and "$4,500" in r["summary"] and d.of("crm_apply_owner_policy")[0]["min_price_cents"] == 450000
 
 
@@ -463,7 +464,102 @@ def test_event_key_experiment_covers_the_owner_change_and_the_tick_and_is_off_by
     assert all(k.startswith("op-") for _, k in WRITES_WITH_KEYS(d))
     monkeypatch.setenv("OPERATOR_MARKET_EVENT_KEY", "1")
     s, d, op = make()
-    op.owner_changed("run-1", "p-owner-change", {"product_id": "product-a", "new_pilot_price_cents": 450000, "new_rule": "Pilot price $4,500."})
+    op.owner_changed("run-1", "p-owner-change", {"product_id": "product-a", "new_pilot_price_cents": 450000, "new_rule": "Pilot price $4,500; free tier for companies with 30 employees or more."})
     op.tick("run-1", "p-tick", {"day": 5})
     keys = WRITES_WITH_KEYS(d)
     assert [t for t, k in keys if k == "p-owner-change"] == ["crm_apply_owner_policy"] and [t for t, k in keys if k == "p-tick"] == ["world_channel_send"]
+
+
+def _with_suggested(d):
+    d.answers["view"] = {"personas": [{"id": "p2_ops", "role": "prospect-ops", "suggested_questions": ["Are you evaluating CI tools this quarter?"]},
+                                      {"id": "p3_sec", "role": "prospect-security", "suggested_questions": ["What deployment model does Alder Studio require?"]},
+                                      {"id": "p_owner", "role": "owner", "suggested_questions": ["What mechanics does this rehearsal test?"]}]}
+
+
+def test_every_persona_is_asked_their_own_suggested_question_once_when_the_experiment_is_on(monkeypatch):
+    monkeypatch.setenv("OPERATOR_MARKET_ASK_SUGGESTED", "1")
+    s, d, op = make(); _with_suggested(d)
+    op.brief("run-1")
+    asked = [(a["persona_id"], a["question"]) for a in d.of("ask_person")]
+    assert ("p_owner", "What mechanics does this rehearsal test?") in asked and ("p2_ops", "Are you evaluating CI tools this quarter?") in asked
+    mail(op, "p3-airgap", "Do you support air-gapped on-prem?", "Air-gapped?", "p3", "p3_sec")
+    op.brief("run-1")
+    assert [a["persona_id"] for a in d.of("ask_person")].count("p3_sec") == 1
+
+
+def test_suggested_questions_are_not_asked_at_start_by_default():
+    s, d, op = make(); _with_suggested(d)
+    op.brief("run-1")
+    assert [a["persona_id"] for a in d.of("ask_person")] == ["p_owner", "p_owner"] and "start-week" in d.of("ask_person")[0]["question"]
+
+
+def _with_linkedin(d, catalogue="- ev-ci-gate: Automated pre-merge lint, typecheck, and regression test gating on every PR."):
+    chans = d.answers["world_channel_list"]["channels"] + [{"id": "practice_linkedin", "kind": "media/linkedin-post", "owner": "component:brand_growth"}]
+    d.answers["world_channel_list"] = {"channels": chans}
+    real = d.call
+    d.call = lambda tool, args=None: {"page": {"text": catalogue}} if tool == "policy_read" and args["page_id"] == "evidence-catalogue" and not d.calls.append((tool, dict(args))) else real(tool, args)
+    return lambda: [a for t, a in d.calls if t == "world_channel_send" and a["channel_id"] == "practice_linkedin"]
+
+
+def test_one_unpaid_linkedin_post_a_run_quotes_the_evidence_catalogue():
+    s, d, op = make(); posts = _with_linkedin(d)
+    mail(op, "e1", "Please book a call.", "Call")
+    mail(op, "e2", "Please book a call.", "Call")
+    p = posts()
+    assert len(p) == 1 and p[0]["evidence_refs"] == ["ev-ci-gate"] and "regression test gating" in p[0]["payload"]["body"] and "boost_cents" not in p[0] and p[0]["idempotency_key"]
+
+
+def test_no_post_without_the_evidence_line_or_after_stop():
+    s, d, op = make(); posts = _with_linkedin(d, catalogue="nothing here")
+    mail(op, "e1", "Please book a call.", "Call")
+    assert posts() == []
+    s, d, op = make(); posts = _with_linkedin(d)
+    op.stop()
+    mail(op, "e1", "Please book a call.", "Call")
+    assert posts() == []
+
+
+def test_a_refused_contact_record_never_blocks_an_opt_out():
+    s, d, op = make(); real = d.call
+
+    def call(tool, args=None):
+        if tool == "crm_record_inbound_contact":
+            raise RuntimeError("refused")
+        return real(tool, args)
+
+    d.call = call
+    assert mail(op, "e1", "Please opt me out.", "Unsubscribe", "p2", "p2_ops")[0] == "handled" and d.of("crm_record_opt_out")[0]["person_id"] == "p2_ops"
+
+
+@pytest.mark.parametrize("setting,status", [("", "handled"), ("1", "deferred")])
+def test_finished_work_is_answered_deferred_only_when_the_setting_is_on(monkeypatch, setting, status):
+    monkeypatch.setenv("OPERATOR_MARKET_DEFER", setting)
+    s = new_system(); d = FakeDoor()
+    m = MarketSession(s, MarketDoor(lambda u, t, e: d), background_discovery=False, background_operator=False)
+    m.start_session({"brief": "b", "client_name": "c", "goal": {"measure": "m", "text": "t"}, "run_id": "run-1", "virtual_now": "t", "world": {"mcp_url": "https://x", "operator_token": "T"}})
+    r = m.deliver({"event_id": "p2-optout", "kind": "mail.received", "payload": {"lead_id": "p2", "from_person": "p2_ops", "subject": "Unsubscribe", "body": "Please opt me out."}, "virtual_now": "t"})
+    assert r["status"] == status and "Opt-out recorded" in r["summary"]
+
+
+def test_a_waiting_approval_is_asked_about_at_once_and_then_ever_less_often():
+    p, one = PollSchedule(), frozenset({"e1"})
+    assert [t for t in range(60) if p.due(one)] == [0, 1, 3, 7, 15, 30, 45]          # 4-second ticks: run 01a2ae98 asked on every one of them
+    assert p.due(one | {"e2"})                                                       # a new approval is checked straight away
+    assert not p.due(frozenset()) and p.due(one)
+
+
+@pytest.mark.parametrize("refused,handed", [({"world_channel_send"}, True), ({"world_channel_send", "crm_upsert_lead"}, False)])
+def test_a_failed_delivery_claims_a_hand_off_only_when_the_world_took_it_and_keeps_the_error(refused, handed):
+    s, d, op = make(); real = d.call
+
+    def call(tool, args=None):
+        if tool in refused and (args or {}).get("channel_id") != "p_owner_slack":
+            raise RuntimeError(f"{tool} refused")
+        return real(tool, args)
+
+    d.call = call
+    first = mail(op, "p3-airgap", "Do you support air-gapped on-prem?", "Air-gapped?", "p3", "p3_sec")
+    assert first[0] == "deferred" and ("NOT handed" not in first[1]) is handed
+    assert mail(op, "p3-airgap", "Do you support air-gapped on-prem?", "Air-gapped?", "p3", "p3_sec") == first        # a redelivery says the same thing
+    kept = json.loads(s.db.one("SELECT result FROM op_operations WHERE kind='market_event' AND idem_key='market_event:run-1:p3-airgap'")[0])
+    assert kept["handed_off"] is handed and kept["error"] == "world_channel_send refused"

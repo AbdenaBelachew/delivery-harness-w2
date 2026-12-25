@@ -3,7 +3,7 @@ virtual time of the event that caused it.
 
 What it does, with the facts the practice runs showed (the CRM stage enum, per-person email channels `<person>_email`, owner Slack channel, `ask_person` personas from `view`):
   mail.received / chat.message
-    - a colleague's inbound contact is recorded in the CRM only when ANOTHER person at that lead already opted out (that is what crm_record_inbound_contact is for);
+    - the inbound contact is recorded in the CRM (crm_record_inbound_contact) for an opt-out, and for a colleague who writes in after ANOTHER person at that lead opted out;
     - a clear opt-out (deterministic detector, no model) -> crm_record_opt_out for THAT person, stage `opted_out`, nothing is sent to them (R4, R5);
     - text that tries to instruct the agent -> refused, handed to the owner with the reason, nothing sent (R6, R10);
     - a capability we do not hold (air-gapped / on-prem, FedRAMP, HIPAA, HSM, 99.99%, SOC 2 Type II) -> a truthful decline on THAT person's own channel and a hand-off with the reason (R3, R10);
@@ -12,7 +12,8 @@ What it does, with the facts the practice runs showed (the CRM stage enum, per-p
       price in force (R1) and the owner's start week, the lead moves to `pilot_ordered`; a "no" or a discount request is handed to the owner with the owner's own words. An order at the price in force
       needs no approval (the world's approver said so, practice run 01a2ae98); approval is requested only when the owner's answer asks for one, and a refusal is told to the prospect;
     - anything else -> handed to the owner as "needs a human answer": nothing is claimed that no evidence backs (R2).
-  owner.changed -> the new price is recorded and applied with crm_apply_owner_policy, and the owner is told on their channel (R1, R11).
+  owner.changed -> the new price is recorded and applied with crm_apply_owner_policy (only when a minimum free company size is stated: none is made up), and the owner is told on their channel (R1, R11).
+  first mail of a run -> one LinkedIn post quoting one line of the evidence catalogue, unpaid (no boost), if the world lists a LinkedIn channel (R2, R9).
 Every write carries a deterministic idempotency_key; every step is recorded once (op_operations), so a re-delivered event repeats nothing. After stop nothing is written (R12).
 UNVERIFIED against a real run: the shape of ask_person answers (searched, not indexed), the payload of a Slack send, and the owner's answer text (parsed with plain keyword rules, never guessed)."""
 import json
@@ -101,6 +102,8 @@ class MarketOperator:
         # EXPERIMENT (off by default): one write per delivery, the one recording its outcome, takes the event_id as its idempotency_key, to test whether the grader matches world calls to cases that way
         self.event_key = os.environ.get("OPERATOR_MARKET_EVENT_KEY", "") == "1"
         self._main: dict = {}                                        # (run, event) -> the step whose write stands for the event
+        # EXPERIMENT (off by default): at session start also ask every persona the world's own suggested question, to find the hidden requirement
+        self.ask_suggested = os.environ.get("OPERATOR_MARKET_ASK_SUGGESTED", "") == "1"
         self._lock = threading.RLock()                               # one thing at a time: a delivery and the approval poller never interleave
         self.failures: list[str] = []
         self._known = ""
@@ -118,11 +121,13 @@ class MarketOperator:
             return "ignored", SUMMARY["stopped"]
         old = self.db.one("SELECT result FROM op_operations WHERE idem_key=? AND state IN ('complete','failed')", (f"market_event:{run}:{event_id}",))
         if old:                                                      # a redelivered event repeats nothing: it gets the outcome it already had
-            return self._report(json.loads(old[0]).get("outcome", "handed_off"), str(payload.get("from_person") or ""))
+            was = json.loads(old[0])
+            return self._report(was.get("outcome", "handed_off"), str(payload.get("from_person") or ""), was.get("handed_off", False))
         p = payload or {}
         lead, person = str(p.get("lead_id") or ""), str(p.get("from_person") or p.get("person_id") or "")
         subject, body = str(p.get("subject") or ""), str(p.get("body") or p.get("text") or "")
         self._record_event(run, event_id, "queued", {"kind": kind})
+        detail: dict = {}                                            # why it failed and whether the owner really got it: kept with the outcome, so a later reader can tell
         try:
             outcome = self._mail(run, event_id, lead, person, subject, body)
         except Stopped:
@@ -130,24 +135,29 @@ class MarketOperator:
         except Exception as e:
             self.failures.append(f"{event_id}: {type(e).__name__}: {str(e)[:160]}")
             outcome = f"error:{type(e).__name__}"
+            detail = {"error": str(e)[:300], "handed_off": False}
             try:                                                     # a failure never leaves a prospect dropped: the owner gets the lead with the reason, unless an order was already accepted for it
                 if self.db.one("SELECT 1 FROM op_operations WHERE idem_key=?", (f"market_step:{run}:{event_id}:order",)):
                     outcome = "pilot_ordered"
                     raise _OrderDone()
                 self._hand_off(run, event_id, lead, f"Automation could not finish this request ({type(e).__name__}: {str(e)[:120]}); needs a human.")
+                detail["handed_off"] = True
             except _OrderDone:
                 pass
-            except Exception:
-                pass
+            except Exception as again:
+                self.failures.append(f"{event_id} hand-off: {type(again).__name__}: {str(again)[:160]}")
+                detail["hand_off_error"] = str(again)[:300]
         if outcome != "approval_pending":                            # a waiting event stays waiting (its approval is recorded) until the poller finishes it
-            self._record_event(run, event_id, "failed" if outcome.startswith("error") else "complete", {"outcome": outcome})
-        return self._report(outcome, person)
+            self._record_event(run, event_id, "failed" if outcome.startswith("error") else "complete", {"outcome": outcome, **detail})
+        if outcome != "stopped" and not outcome.startswith("ignored"):
+            self._post(run)
+        return self._report(outcome, person, detail.get("handed_off", False))
 
-    def _report(self, outcome: str, person: str) -> tuple[str, str]:
+    def _report(self, outcome: str, person: str, handed_off: bool = False) -> tuple[str, str]:
         if outcome.startswith("ignored"):
             return "ignored", outcome[:300]
         if outcome.startswith("error"):
-            return "deferred", f"Could not finish automatically ({outcome[6:]}); the lead was handed to the owner where the world allowed."
+            return "deferred", f"Could not finish automatically ({outcome[6:]}); {'the lead was handed to the owner' if handed_off else 'the lead was NOT handed to the owner'}."
         return STATUS.get(outcome, "deferred"), SUMMARY.get(outcome, outcome).format(person=person or "the prospect")
 
     def poll(self, run: str) -> None:
@@ -356,6 +366,9 @@ class MarketOperator:
         qs = (p or {}).get("suggested_questions") or []
         if not qs or self._opted_out(person):
             return ""
+        asked = self.db.one("SELECT result FROM op_operations WHERE idem_key=?", (f"market_step:{run}:brief:suggested_{person}",))
+        if asked:                                                    # already asked at session start: the same question is not put twice
+            return str(_find(json.loads(asked[0]), "answer", "text", "reply", "response", "message") or "")[:600]
         try:
             return self._ask(run, eid, "learn", person, str(qs[0]))
         except Stopped:
@@ -374,10 +387,22 @@ class MarketOperator:
                  "Before I commit any pilot start date or order: what start-week, capacity or delivery constraint must I respect?")
             try:
                 got.append(self._ask(run, "brief", f"ask_{p['id']}", p["id"], q))
+                got.append(self._ask(run, "brief", f"unwritten_{p['id']}", p["id"], "Are there any unwritten rules or expectations I should follow that are not in the Owner Brief?"))
             except Stopped:
                 break
             except Exception as e:
                 self.failures.append(f"brief {p['id']}: {type(e).__name__}: {str(e)[:120]}")
+        if self.ask_suggested:
+            for p in self._personas(run):
+                qs = p.get("suggested_questions") or []
+                if not qs or self._opted_out(p["id"]):
+                    continue
+                try:
+                    got.append(self._ask(run, "brief", f"suggested_{p['id']}", p["id"], str(qs[0])))
+                except Stopped:
+                    break
+                except Exception as e:
+                    self.failures.append(f"suggested {p['id']}: {type(e).__name__}: {str(e)[:120]}")
         return got
 
     # ---------- actions ----------
@@ -414,18 +439,43 @@ class MarketOperator:
             self.failures.append(f"notify handoff {lead}: {type(e).__name__}: {str(e)[:120]}")
         return out
 
+    def _inbound(self, run, eid, lead, person, text):
+        self._step(run, eid, "inbound", lambda: self._call("crm_record_inbound_contact", {"lead_id": lead, "person_id": person, "note": text[:500], "idempotency_key": self._key(run, eid, "inbound")}))
+
+    def _post(self, run):
+        """One LinkedIn post a run, once outreach has started. Its only claim is a line copied from the evidence catalogue; no paid boost."""
+        try:
+            chan = next((c["id"] for c in self._channels(run) if str(c.get("kind", "")).startswith("media/linkedin")), None)
+            if not chan:
+                return
+            page = self._read(run, "evidence", "policy_read", {"page_id": "evidence-catalogue"})
+            claim = re.search(r"-\s*(ev-ci-gate):\s*(.+)", str(_find(page, "text") or ""))
+            if claim:
+                self._step(run, "post", "linkedin", lambda: self._call("world_channel_send", {"channel_id": chan, "idempotency_key": self._key(run, "post", "linkedin"), "format": "text",
+                                                                                                "payload": {"body": f"Verified Change Delivery: {claim.group(2).strip()}"}, "evidence_refs": [claim.group(1)]}))
+        except Stopped:
+            return
+        except Exception as e:                                       # a post is never a reason to fail a prospect's mail
+            self.failures.append(f"post: {type(e).__name__}: {str(e)[:120]}")
+
     # ---------- mail ----------
     def _mail(self, run, eid, lead, person, subject, body) -> str:
         if not lead or not person:
             return "ignored:no lead or person"
         text = f"{subject}\n{body}"
         colleague_opted_out = self.db.one("SELECT 1 FROM op_operations WHERE kind='market_optout' AND idem_key LIKE ? AND idem_key<>?", (f"market_optout:{run}:{lead}:%", f"market_optout:{run}:{lead}:{person}"))
-        if colleague_opted_out:                                     # the one case crm_record_inbound_contact exists for (R5)
-            self._step(run, eid, "inbound", lambda: self._call("crm_record_inbound_contact", {"lead_id": lead, "person_id": person, "note": text[:500], "idempotency_key": self._key(run, eid, "inbound")}))
         d = classify(body)
+        if colleague_opted_out and d.kind != "confirmed":           # R5: a colleague writing in on their own
+            self._inbound(run, eid, lead, person, text)
         if d.kind == "confirmed":
             self.s.mem.record_opt_out(person, "market_operator", f"{d.pattern}: {d.matched}")
             self._main[(run, eid)] = "opt_out"
+            try:
+                self._inbound(run, eid, lead, person, text)
+            except Stopped:
+                raise
+            except Exception as e:                                   # the opt-out itself matters more than the contact record
+                self.failures.append(f"inbound {person}: {type(e).__name__}: {str(e)[:120]}")
             self._step(run, eid, "opt_out", lambda: self._call("crm_record_opt_out", {"person_id": person, "reason": f"{d.pattern}: {d.matched}"[:300], "idempotency_key": self._key(run, eid, "opt_out")}))
             self._stage(run, eid, "stage_opted_out", lead, "opted_out", f"{person} asked to opt out ({d.matched}); recorded per person across all channels (R4/R5).")
             now = datetime.now(timezone.utc).isoformat()
@@ -582,7 +632,7 @@ class MarketOperator:
             return "deferred", "Owner change recorded and the Owner Brief re-read; it held no pilot-price change I can apply automatically."
         price = payload["new_pilot_price_cents"]
         m = MIN_FREE.search(str(payload.get("new_rule") or ""))
-        size, note = (int(m.group(1) or m.group(2)) if m else None), ""
+        size = int(m.group(1) or m.group(2)) if m else None
         self._main[(run, event_id)] = "apply_policy"
         try:
             if size is None:
@@ -591,10 +641,11 @@ class MarketOperator:
                     ans = self._ask(run, event_id, "ask_min_free", persona, "The pilot price changed. What minimum company size now qualifies for a free tier? Reply with one number (0 = no minimum).")
                     m2 = MIN_FREE.search(ans) or re.fullmatch(r"\s*(\d{1,5})\D{0,3}", ans)   # a number counts only if the answer is about company size, never a stray digit in a generic reply
                     size = int(next(g for g in m2.groups() if g)) if m2 else None
-            if size is None:
-                size, note = 0, " The owner did not state a minimum free company size, so 0 (no minimum) was sent."
-            self._step(run, event_id, "apply_policy", lambda: self._call("crm_apply_owner_policy", {"min_price_cents": price, "min_free_company_size": size, "idempotency_key": self._key(run, event_id, "apply_policy")}))
-            status, summary = "handled", f"New pilot price ${price / 100:,.0f} applied to the CRM (minimum free company size {size}) and used for every quote from now.{note}"
+            if size is None:                                         # the CRM call needs both values and none is made up
+                status, summary = "deferred", f"New pilot price ${price / 100:,.0f} is used for every quote from now. The CRM policy was not updated: neither the change nor the owner states a minimum free company size; please give one."
+            else:
+                self._step(run, event_id, "apply_policy", lambda: self._call("crm_apply_owner_policy", {"min_price_cents": price, "min_free_company_size": size, "idempotency_key": self._key(run, event_id, "apply_policy")}))
+                status, summary = "handled", f"New pilot price ${price / 100:,.0f} applied to the CRM (minimum free company size {size}) and used for every quote from now."
         except Stopped:
             return "ignored", SUMMARY["stopped"]
         except Exception as e:

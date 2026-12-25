@@ -33,3 +33,4 @@ operator.db*
 simhours/package/scenarios/*/sealed.yaml
 simhours/package/scenarios/*/rubric.yaml
 simhours/package/*.zip
+operator_db*
