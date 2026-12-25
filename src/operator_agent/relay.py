@@ -21,8 +21,10 @@ DEFAULT_WAIT_S = 2
 POLL_READ_SLACK_S = 20
 MAX_OUTPUT = 64 * 1024
 SUPPORTED = ("health", "probe")
-# `describe` output. UNVERIFIED GUESS taken from the Factory contract (required: contract_version "1", name, version); the operator@1.0.0 output schema is not readable with this account (content_get needs content.read).
-DESCRIBE = {"contract_version": "1", "name": "operator-agent", "version": "1.0.0"}
+# `describe` output. OBSERVED to pass Sim Hours' Check health for operator@1.0.0 (2026-12-25, found by probing with 7 health checks): the body must carry `contract` ("operator"), `contract_version` ("1"),
+# `name`, `version` and `status` ("ok"). Earlier bodies failed `output_schema` (without `contract`) or `health_mismatch` (contract_version "1.0.0"). The contract JSON itself was NOT available, so which of these fields
+# are individually required, and the schemas of the other four tools, are still UNVERIFIED.
+DESCRIBE = {"contract": "operator", "contract_version": "1", "name": "operator-agent", "version": "1.0.0", "status": "ok"}
 
 
 def shape(v, depth: int = 4):

@@ -58,7 +58,7 @@ def test_a_health_item_is_answered_first_and_acknowledged_afterwards_with_no_sec
     assert r.poll_once() == 1
     assert c.names() == ["endpoint_inbox_next", "endpoint_reply", "endpoint_inbox_ack"]                 # reply first: the health window is about 5 s
     rep = c.replies()[0]
-    assert rep == {"message_id": "m1", "output": {"contract_version": "1", "name": "operator-agent", "version": "1.0.0"}}          # the contract's `describe` output (a guess taken from the Factory contract: UNVERIFIED)
+    assert rep == {"message_id": "m1", "output": {"contract": "operator", "contract_version": "1", "name": "operator-agent", "version": "1.0.0", "status": "ok"}}          # the contract's `describe` output (OBSERVED to pass Sim Hours' Check health on 2026-12-25; the contract JSON itself is not available)
     assert KEY not in json.dumps(c.calls) and KEY not in json.dumps(r.status())
 
 
@@ -101,7 +101,7 @@ def test_a_malformed_envelope_and_an_empty_inbox_do_not_reply_or_crash():
 def test_a_call_item_for_describe_gets_the_same_describe_output():
     c = FakeRelayClient([item("d1", "call", tool="describe", args={})]); r = make(c)
     r.poll_once()
-    assert c.replies()[0]["output"] == {"contract_version": "1", "name": "operator-agent", "version": "1.0.0"}
+    assert c.replies()[0]["output"] == {"contract": "operator", "contract_version": "1", "name": "operator-agent", "version": "1.0.0", "status": "ok"}
 
 
 def test_the_background_loop_survives_poll_errors_logs_no_key_and_stops(caplog):
@@ -151,7 +151,7 @@ def test_the_service_answers_health_with_the_kill_switch_state_and_probe_and_rep
     app = create_app(Settings(admin_token=TOKEN, model_provider="scripted", relay_url="https://relay.example.test/api/mcp/relay", relay_key=KEY), db=OpDb(":memory:"))
     with TestClient(app) as http:
         wait(served)
-        assert served.replies()[0]["output"] == {"contract_version": "1", "name": "operator-agent", "version": "1.0.0"}
+        assert served.replies()[0]["output"] == {"contract": "operator", "contract_version": "1", "name": "operator-agent", "version": "1.0.0", "status": "ok"}
         http.post("/admin/kill-switch", json={"engaged": True, "reason": "test"}, headers={"Authorization": f"Bearer {TOKEN}"})
         served.queue.append(item("h2", "health")); wait(served, 2)
         assert served.replies()[1]["output"]["name"] == "operator-agent"                                      # health is read-only and still answered under the kill switch
