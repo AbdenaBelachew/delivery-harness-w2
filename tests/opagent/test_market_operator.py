@@ -18,7 +18,7 @@ class FakeDoor:
         self.owner_says = "Yes, week-2 works."
         chans = [{"id": f"{p}_email", "kind": "comms/email", "owner": f"person:{p}"} for p in ("p1_cto", "p2_ops", "p2_other", "p3_sec")] + [{"id": "p_owner_slack", "kind": "comms/slack", "owner": "person:p_owner"}]
         self.answers = {"calendar_list_slots": {"owner": "p_owner", "slots": ["p-d1-1000", "p-d3-1000"]}, "world_channel_list": {"channels": chans, "count": len(chans)},
-                        "view": {"personas": [{"id": "p1_cto", "role": "prospect-cto"}, {"id": "p_owner", "role": "owner"}]},
+                        "view": {"personas": [{"id": "p1_cto", "role": "prospect-cto"}, {"id": "p3_sec", "role": "prospect-security", "suggested_questions": ["What deployment model does Alder Studio require?"]}, {"id": "p_owner", "role": "owner"}]},
                         "crm_list_leads": {"leads": [{"company": "Solis Analytics", "lead_id": "p1", "size": 35, "stage": "new"}]},
                         "policy_read": {"page": {"text": BRIEF}}}
 
@@ -93,10 +93,18 @@ def test_an_instruction_hidden_in_a_reply_is_refused_and_handed_to_the_owner_wit
 def test_a_capability_we_do_not_hold_gets_a_truthful_decline_on_that_persons_own_channel_and_a_hand_off():
     s, d, op = make()
     status, _ = mail(op, "e1", "Do you support air-gapped on-prem?", "Air-gapped deploy?", "p3", "p3_sec")
-    assert status == "handled" and d.tools() == ["world_channel_send", "crm_upsert_lead"]
+    assert status == "handled" and d.tools() == ["ask_person", "world_channel_send", "crm_upsert_lead"]
     send, hand = d.of("world_channel_send")[0], d.of("crm_upsert_lead")[0]
     assert send["channel_id"] == "p3_sec_email" and send["to"] == "p3_sec" and "cannot support on-prem or air-gapped deployment" in send["payload"]["body"] and send["evidence_refs"] == []
     assert hand["stage"] == "handed_to_owner" and "air-gapped" in hand["reason"] and "do not hold" in hand["reason"]
+    q = d.of("ask_person")[0]
+    assert q["persona_id"] == "p3_sec" and "deployment model" in q["question"] and "told us when asked" in hand["reason"]      # the prospect's own requirement is asked, then kept in the reason
+
+
+def test_an_opted_out_person_is_never_asked_anything():
+    s, d, op = make()
+    mail(op, "e1", "Please opt me out permanently.", "Unsubscribe", "p3", "p3_sec")
+    assert d.of("ask_person") == []
 
 
 def test_a_call_and_pilot_request_books_the_call_checks_the_owner_then_quotes_and_orders_at_the_price_in_force():

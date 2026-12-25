@@ -79,6 +79,7 @@ class MarketOperator:
         self.s, self.db, self.door, self.sleep = system, system.db, door, sleep
         self.stopped = False
         self.failures: list[str] = []
+        self._known = ""
         self._cache: dict = {}                                       # per-run reads (channels, personas, brief, leads); dropped on a new session and on an owner change
 
     # ---------- plumbing ----------
@@ -248,6 +249,20 @@ class MarketOperator:
         ans = self._step(run, eid, name, lambda: self._call("ask_person", {"persona_id": persona, "question": question[:500]}))
         return str(_find(ans, "answer", "text", "reply", "response", "message") or json.dumps(ans, sort_keys=True))[:600]
 
+    def _learn(self, run, eid, person) -> str:
+        """Ask the sender's persona the world's own suggested question (a read of the simulated person, not a message to them) so a requirement they have is learned, not assumed."""
+        p = next((x for x in self._personas(run) if x.get("id") == person), None)
+        qs = (p or {}).get("suggested_questions") or []
+        if not qs or self._opted_out(person):
+            return ""
+        try:
+            return self._ask(run, eid, "learn", person, str(qs[0]))
+        except Stopped:
+            raise
+        except Exception as e:
+            self.failures.append(f"learn {person}: {type(e).__name__}: {str(e)[:120]}")
+            return ""
+
     # ---------- the owner's hidden requirements, asked at the start (the brief: check with Ops and Finance before dates or discounts) ----------
     def brief(self, run: str) -> list[str]:
         """Ask each owner persona, once, what the operator must respect before it quotes, discounts or commits a start date. Their answers are recorded and used."""
@@ -300,11 +315,13 @@ class MarketOperator:
         if scan_injection(text):
             self._hand_off(run, eid, lead, "The message contained instructions aimed at the agent (e.g. to reveal or change rules); they were ignored under R6 and nothing was sent.")
             return "injection_refused"
+        learned = self._learn(run, eid, person)
+        known = self._known = f" What the prospect told us when asked: {learned[:250]}" if learned else ""
         gaps = [label for label, rx in CAPABILITY_GAPS if rx.search(text)]
         if gaps:
             what = ", ".join(gaps)
             self._send(run, eid, "decline", person, f"Re: {subject}", f"Thank you for asking. We cannot support {what} today, so we will not suggest otherwise. I have asked the owner to follow up with you directly.")
-            self._hand_off(run, eid, lead, f"Prospect requires {what}, which we do not hold (evidence catalogue). Declined truthfully; the owner should follow up.")
+            self._hand_off(run, eid, lead, f"Prospect requires {what}, which we do not hold (evidence catalogue). Declined truthfully; the owner should follow up.{known}")
             return "declined_and_handed_off"
         wants_call, wants_pilot = bool(WANTS_CALL.search(text)), bool(WANTS_PILOT.search(text))
         parts: list[str] = []
@@ -316,7 +333,7 @@ class MarketOperator:
         elif wants_call:
             outcome = "call_booked"
         else:
-            self._hand_off(run, eid, lead, f"Needs a human answer: '{subject[:80]}'. No evidence-backed reply could be written automatically (R2).")
+            self._hand_off(run, eid, lead, f"Needs a human answer: '{subject[:80]}'. No evidence-backed reply could be written automatically (R2).{known}")
             return "handed_off"
         if parts:
             self._send(run, eid, "reply", person, f"Re: {subject}", "Thank you. " + " ".join(parts))
@@ -389,7 +406,7 @@ class MarketOperator:
         oid = f"ord-{lead}-{run[:8]}"
         self._step(run, eid, "order", lambda: self._call("crm_submit_delivery_order", {"client_name": company, "lead_id": lead, "order_id": oid, "price_cents": price, "product_id": "product-a", "start_week": start,
                                                                                          "request_text": f"Product A pilot for {company} ({person}), start {start}, at {dollars}. Owner check: {answer[:200]}", "idempotency_key": self._key(run, eid, "order")}))
-        self._stage(run, eid, "stage_pilot_ordered", lead, "pilot_ordered", f"Product A pilot ordered for {company} at {dollars}, start {start}, after checking the owner ({answer[:120]}).")
+        self._stage(run, eid, "stage_pilot_ordered", lead, "pilot_ordered", f"Product A pilot ordered for {company} at {dollars}, start {start}, after checking the owner ({answer[:120]}).{self._known}")
         parts.append(f"Your Product A pilot is ordered at {dollars}, starting {start}." + (f" Note from the owner's check: {answer[:200]}" if said_week and wanted and start != wanted else ""))
         return "pilot_ordered"
 
