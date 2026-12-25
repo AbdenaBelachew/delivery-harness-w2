@@ -1,4 +1,4 @@
-"""Read-only capture of what the Market Week world actually offers: tools/list (names and input schemas) and the Owner Brief as policy_list returns it.
+"""Read-only capture of what the Market Week world actually offers: tools/list (names and input schemas) and the Owner Brief as policy_list returns it, and each of its pages as policy_read returns it.
 
 Why: the world tools' argument schemas and the brief's shape are UNVERIFIED (no contract JSON, no world documentation reachable). The first run records them here, durably and
 redacted, so the adapters that WRITE to the world (quotes, bookings, approvals, opt-outs) can be written against evidence, not guesses.
@@ -10,6 +10,7 @@ from datetime import datetime, timezone
 from operator_agent.integrations.market_door import DoorError, MarketDoor
 
 MAX_BYTES = 200_000
+MAX_PAGES = 12
 
 
 def _redact(v):
@@ -37,8 +38,16 @@ def capture(door: MarketDoor, db, run_id: str, reason: str) -> dict:
         brief, truncated = _cap(_redact(door.call("policy_list", {})))
     except Exception as e:
         errors.append(f"policy_list: {type(e).__name__}: {str(e)[:160]}")
+    pages = {}
+    ids = [x.get("id") for x in (brief.get("pages") if isinstance(brief, dict) else None) or [] if isinstance(x, dict) and isinstance(x.get("id"), str)][:MAX_PAGES]
+    for pid in ids:                                           # the brief's pages are read one by one (policy_read {page_id}); reads only
+        try:
+            pages[pid], cut = _cap(_redact(door.call("policy_read", {"page_id": pid})))
+            truncated = truncated or cut
+        except Exception as e:
+            errors.append(f"policy_read {pid}: {type(e).__name__}: {str(e)[:160]}")
     state = "captured" if (tools or brief is not None) else "failed"
-    result = {"state": state, "reason": reason, "run_id": run_id, "tools": tools, "tool_names": sorted(t["name"] for t in tools if t.get("name")), "owner_brief": brief, "owner_brief_truncated": truncated, "errors": errors}
+    result = {"state": state, "reason": reason, "run_id": run_id, "tools": tools, "tool_names": sorted(t["name"] for t in tools if t.get("name")), "owner_brief": brief, "owner_pages": pages, "owner_brief_truncated": truncated, "errors": errors}
     now = datetime.now(timezone.utc).isoformat()
     if old:
         db.execute("DELETE FROM op_operations WHERE idem_key=?", (key,))
@@ -55,4 +64,4 @@ def latest(db) -> dict | None:
 
 def summary(db) -> dict:
     x = latest(db)
-    return {"state": "none"} if x is None else {"state": x["state"], "reason": x["reason"], "tools": len(x["tool_names"]), "owner_brief": x["owner_brief"] is not None, "errors": len(x["errors"])}
+    return {"state": "none"} if x is None else {"state": x["state"], "reason": x["reason"], "tools": len(x["tool_names"]), "owner_brief": x["owner_brief"] is not None, "pages": len(x.get("owner_pages") or {}), "errors": len(x["errors"])}

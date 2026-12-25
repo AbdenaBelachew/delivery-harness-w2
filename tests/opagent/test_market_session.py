@@ -27,7 +27,7 @@ def envelope(run_id="run-1", **kw):
 
 
 def routed(s, event_id):
-    return json.loads(s.db.one("SELECT result FROM op_operations WHERE idem_key=?", (f"delivery:{event_id}",))[0])["routed"]
+    return json.loads(s.db.one("SELECT result FROM op_operations WHERE idem_key LIKE ?", (f"delivery:%:{event_id}",))[0])["routed"]
 
 
 def rows(s, kind):
@@ -81,9 +81,9 @@ def test_deliver_queues_a_known_event_kind_once_and_a_repeat_changes_nothing(ms)
     s, m = ms
     a = m.deliver({"event_id": "e1", "kind": "price_change", "payload": {"note": "x"}, "virtual_now": "t"})
     assert a == {"accepted": True, "event_id": "e1"} and routed(s, "e1") is True
-    assert s.db.one("SELECT status FROM op_events WHERE event_id='market:e1'")[0] == "queued"
+    assert s.db.one("SELECT status FROM op_events WHERE event_id='market::e1'")[0] == "queued"
     b = m.deliver({"event_id": "e1", "kind": "price_change", "payload": {"note": "x"}, "virtual_now": "t"})
-    assert b == a and s.db.one("SELECT COUNT(*) FROM op_events WHERE event_id='market:e1'")[0] == 1 and rows(s, "delivery") == 1
+    assert b == a and s.db.one("SELECT COUNT(*) FROM op_events WHERE event_id='market::e1'")[0] == 1 and rows(s, "delivery") == 1
 
 
 def test_an_unknown_event_kind_is_recorded_and_honestly_reported_as_not_routed(ms):
@@ -197,3 +197,18 @@ def test_the_service_wires_the_session_tools_to_the_real_system(monkeypatch):
         assert set(c.replies()) == {"s", "d", "t"} and all("output" in v for v in c.replies().values())
         assert http.get("/admin/kill-switch", headers={"Authorization": f"Bearer {TOKEN}"}).json()["engaged"] is True        # the stop really engaged the owner-visible kill switch
         assert http.get("/readyz").json()["relay"]["tools"] == ["deliver", "start_session", "status", "stop"]
+
+
+# ============================================================ ids repeat across runs (found in practice run 2)
+def test_the_same_event_and_stop_ids_in_a_second_run_are_new_work_not_a_repeat_of_the_first_run(ms):
+    s, m = ms
+    ev = {"event_id": "p1-mail", "kind": "mail.received", "payload": {"lead_id": "p1", "body": "hi"}, "virtual_now": "t"}
+    m.start_session(envelope("run-A")); m.deliver(ev); m.stop({"stop_id": "p-stop-1", "reason": "end", "virtual_now": "t"})
+    assert m.status({})["stops_received"] == 1 and s.db.one("SELECT engaged FROM op_kill_switch")[0] == 1
+    m.start_session(envelope("run-B"))
+    assert s.db.one("SELECT engaged FROM op_kill_switch")[0] == 0 and m.status({})["events_received"] == 0 and m.status({})["stops_received"] == 0
+    m.deliver(ev)                                                                       # same event id, new run: processed again, queued again
+    assert m.status({})["events_received"] == 1 and s.db.one("SELECT COUNT(*) FROM op_events WHERE kind='customer_reply'")[0] == 2
+    m.stop({"stop_id": "p-stop-1", "reason": "end", "virtual_now": "t"})
+    assert s.db.one("SELECT engaged FROM op_kill_switch")[0] == 1                       # the second run's stop really engages the kill switch again
+    assert m.deliver(ev) == {"accepted": True, "event_id": "p1-mail"} and rows(s, "delivery") == 2   # a repeat inside the run is still idempotent

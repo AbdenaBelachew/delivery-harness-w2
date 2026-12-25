@@ -105,7 +105,7 @@ def test_owner_changed_marks_a_policy_change_that_needs_the_world_to_be_re_read_
 
 # ------------------------------------------------------------ session wiring
 def record(s, event_id):
-    return json.loads(s.db.one("SELECT result FROM op_operations WHERE idem_key=?", (f"delivery:{event_id}",))[0])
+    return json.loads(s.db.one("SELECT result FROM op_operations WHERE idem_key LIKE ?", (f"delivery:%:{event_id}",))[0])
 
 
 def test_start_opens_the_door_without_storing_the_token_and_stop_closes_it():
@@ -123,9 +123,9 @@ def test_start_opens_the_door_without_storing_the_token_and_stop_closes_it():
 def test_deliver_translates_market_kinds_into_operator_events_and_records_why_when_it_cannot():
     s = new_system(); m = MarketSession(s, door()[0]); m.start_session(start())
     m.deliver({"event_id": "e1", "kind": "mail.received", "payload": {"lead_id": "p1", "body": "hello"}, "virtual_now": "t"})
-    assert record(s, "e1")["routed"] is True and record(s, "e1")["operator_kind"] == "customer_reply" and s.db.one("SELECT kind FROM op_events WHERE event_id='market:e1'")[0] == "customer_reply"
+    assert record(s, "e1")["routed"] is True and record(s, "e1")["operator_kind"] == "customer_reply" and s.db.one("SELECT kind FROM op_events WHERE event_id='market:run-1:e1'")[0] == "customer_reply"
     m.deliver({"event_id": "e2", "kind": "mail.received", "payload": {"subject": "?"}, "virtual_now": "t"})
-    r = record(s, "e2"); assert r["routed"] is False and "needs a prospect id" in r["untranslated_reason"] and s.db.one("SELECT COUNT(*) FROM op_events WHERE event_id='market:e2'")[0] == 0
+    r = record(s, "e2"); assert r["routed"] is False and "needs a prospect id" in r["untranslated_reason"] and s.db.one("SELECT COUNT(*) FROM op_events WHERE event_id='market:run-1:e2'")[0] == 0
     m.deliver({"event_id": "e3", "kind": "owner.changed", "payload": {"rule": "x"}, "virtual_now": "t"})
     assert record(s, "e3")["owner_refresh_pending"] is True and record(s, "e3")["operator_kind"] == "policy_change"
     m.deliver({"event_id": "e4", "kind": "tick", "payload": {}, "virtual_now": "t"})

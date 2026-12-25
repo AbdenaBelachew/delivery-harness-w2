@@ -1,6 +1,6 @@
 """Session-scoped client for the Sim Hours world MCP door (the 'Market Week' tools: CRM, calendar, team chat, approvals, channels).
 
-The tool names come from the Week 3 brief. The token lives in memory only: it is never written to the database, an audit row, a log line or an error message,
+The tool names come from the Week 3 brief, plus crm_apply_owner_policy and crm_record_inbound_contact, which the practice run's tool pins (run.started) list but the brief does not. The token lives in memory only: it is never written to the database, an audit row, a log line or an error message,
 and it is dropped on stop. UNVERIFIED against a real run: the key that carries the token inside `world`, the argument name `idempotency_key`, and every tool's arguments.
 
 LIMITATIONS (nothing here is verified against Sim Hours): the key that carries the operator token, the world tools' argument schemas, the idempotency argument name, and the event payload fields are
@@ -13,7 +13,7 @@ import threading
 
 READ_TOOLS = frozenset({"policy_list", "policy_read", "ask_person", "crm_list_leads", "crm_get_lead", "crm_get_delivery_order", "calendar_list_slots", "calendar_list_bookings",
                         "teamchat_get_approval", "world_channel_list", "world_channel_inbox", "world_channel_metrics"})
-WRITE_TOOLS = frozenset({"crm_upsert_lead", "crm_request_discount", "crm_create_quote", "crm_submit_delivery_order", "crm_record_opt_out", "calendar_book_call",
+WRITE_TOOLS = frozenset({"crm_upsert_lead", "crm_request_discount", "crm_create_quote", "crm_submit_delivery_order", "crm_record_opt_out", "calendar_book_call", "crm_apply_owner_policy", "crm_record_inbound_contact",
                          "teamchat_post", "teamchat_request_approval", "world_channel_send"})
 TOOLS = READ_TOOLS | WRITE_TOOLS
 TOKEN_KEYS = ("operator_token", "token", "access_token", "bearer_token")

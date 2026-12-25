@@ -15,7 +15,8 @@ from operator_agent.services.world_discovery import capture, latest, summary
 TOKEN = "WORLD-DOOR-TOKEN-MUST-NOT-LEAK"
 WORLD = {"mcp_url": "https://sim.example.test/mcp/run-1", "operator_token": TOKEN}
 TOOLS = [{"name": "crm_upsert_lead", "description": "d", "inputSchema": {"type": "object", "properties": {"email": {}, "idempotency_key": {}}}}, {"name": "policy_list", "description": "owner brief"}]
-BRIEF = {"policies": [{"id": "p1", "title": "No discounts over 10%"}], "api_key": "should-be-removed"}
+BRIEF = {"pages": [{"id": "owner-brief", "title": "Owner Brief"}, {"id": "written-rules", "title": "Rules"}], "policies": [{"id": "p1", "title": "No discounts over 10%"}], "api_key": "should-be-removed"}
+PAGES = {"owner-brief": {"id": "owner-brief", "text": "Sell Product A pilots."}, "written-rules": {"id": "written-rules", "text": "R1 never contact an opted-out person."}}
 
 
 class Fake:
@@ -28,9 +29,11 @@ class Fake:
         return TOOLS
 
     def call_tool(self, name, args=None, idempotent=False):
-        self.calls.append((name, idempotent))
+        self.calls.append((name, idempotent, args))
         if self.fail:
             raise RuntimeError("policy_list boom")
+        if name == "policy_read":
+            return PAGES[args["page_id"]]
         return BRIEF
 
     def close(self):
@@ -50,10 +53,10 @@ def start(run_id="run-1"):
 def test_capture_stores_tool_schemas_and_the_brief_and_makes_only_reads():
     s = new_system(); d, made = make(); d.open("run-1", WORLD)
     r = capture(d, s.db, "run-1", "session_start")
-    assert r["state"] == "captured" and r["tool_names"] == ["crm_upsert_lead", "policy_list"] and r["owner_brief"]["policies"][0]["id"] == "p1"
+    assert r["state"] == "captured" and r["tool_names"] == ["crm_upsert_lead", "policy_list"] and r["owner_brief"]["policies"][0]["id"] == "p1" and r["owner_pages"] == PAGES
     assert "idempotency_key" in json.dumps(r["tools"])                                  # schema argument names are kept: they are what the writing adapters need
     assert "api_key" not in json.dumps(r["owner_brief"]) and TOKEN not in json.dumps(s.db.all("SELECT request, result FROM op_operations"))
-    assert [c[0] for c in made[0].calls] == ["policy_list"] and all(c[1] is True for c in made[0].calls) and "policy_list" in READ_TOOLS
+    assert [c[0] for c in made[0].calls] == ["policy_list", "policy_read", "policy_read"] and [c[2] for c in made[0].calls[1:]] == [{"page_id": "owner-brief"}, {"page_id": "written-rules"}] and all(c[1] is True for c in made[0].calls) and "policy_list" in READ_TOOLS
 
 
 def test_capture_is_idempotent_once_captured_and_retries_after_a_failure():
@@ -77,7 +80,7 @@ def test_start_session_captures_in_the_background_path_and_status_reports_it():
     assert summary(s.db) == {"state": "none"}
     m.start_session(start())
     st = m.status({})["world_discovery"]
-    assert st == {"state": "captured", "reason": "session_start", "tools": 2, "owner_brief": True, "errors": 0}
+    assert st == {"state": "captured", "reason": "session_start", "tools": 2, "owner_brief": True, "pages": 2, "errors": 0}
 
 
 def test_a_session_without_a_token_makes_no_discovery_and_owner_changed_re_reads_the_brief_once():
@@ -105,3 +108,15 @@ def test_the_admin_endpoint_returns_the_latest_snapshot_and_needs_the_admin_toke
         assert http.get("/admin/world-discovery").status_code in (401, 403)
         j = http.get("/admin/world-discovery", headers={"Authorization": "Bearer adm"}).json()
     assert j["state"] == "captured" and j["tool_names"] == ["crm_upsert_lead", "policy_list"] and TOKEN not in json.dumps(j)
+
+
+def test_a_page_that_cannot_be_read_is_an_error_entry_and_the_other_pages_are_still_captured():
+    s = new_system(); d, made = make(); d.open("run-1", WORLD)
+    orig = made[0].call_tool
+    def flaky(name, args=None, idempotent=False):
+        if name == "policy_read" and args["page_id"] == "owner-brief":
+            raise RuntimeError("page boom")
+        return orig(name, args, idempotent)
+    made[0].call_tool = flaky
+    r = capture(d, s.db, "run-1", "session_start")
+    assert r["state"] == "captured" and list(r["owner_pages"]) == ["written-rules"] and any("owner-brief" in e for e in r["errors"])

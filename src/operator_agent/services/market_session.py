@@ -10,6 +10,7 @@ What each REALLY does (nothing here pretends to succeed):
 
 UNVERIFIED: the contract's output schemas for these tools (the contract JSON was not available). The output bodies below are what the Operator can truthfully say, adjusted only where the Sim Hours check says otherwise."""
 import json
+import logging
 import re
 import threading
 from datetime import datetime, timezone
@@ -21,6 +22,7 @@ from operator_agent.services.world_discovery import capture, summary
 
 SECRET_KEY = re.compile(r"token|secret|key|authorization|password|credential", re.I)
 STOP_REASON_PREFIX = "sim hours stop: "
+log = logging.getLogger("operator_agent.market_session")
 
 
 class ToolInputError(ValueError):
@@ -74,6 +76,11 @@ class MarketSession:
                             (f"{kind}:{key}", kind, key, "complete", json.dumps(redact(request), sort_keys=True), None, json.dumps(result, sort_keys=True), now, now)).rowcount
         return n == 1
 
+    def _run(self) -> str:
+        """The run_id of the latest session. Event ids and stop ids REPEAT across runs (the practice rehearsal reuses p1-mail, p-stop-1 ...), so every per-run key is scoped by it."""
+        r = self.db.one("SELECT idem_key FROM op_operations WHERE kind='session_start' ORDER BY rowid DESC LIMIT 1")
+        return r[0].split(":", 1)[1] if r else ""
+
     def _kill(self):
         r = self.db.one("SELECT engaged, reason FROM op_kill_switch WHERE id=1")
         return bool(r[0]), (r[1] or "")
@@ -106,10 +113,11 @@ class MarketSession:
         payload = args.get("payload")
         if payload is not None and not isinstance(payload, dict):
             raise ToolInputError("payload must be an object")
-        key = f"delivery:{event_id}"
+        run = self._run()
+        key = f"delivery:{run}:{event_id}"
         first = self._first(key)
         if first is not None:
-            return {"accepted": first["accepted"], "event_id": first["event_id"]}
+            return first["reply"] if "reply" in first else {"accepted": first["accepted"], "event_id": first["event_id"]}
         routed, note = False, {}
         if kind in MARKET_KINDS:                                  # the brief's four kinds: translated to an Operator kind, or reported untranslated with the reason
             tr = translate(kind, payload, event_id)
@@ -117,18 +125,19 @@ class MarketSession:
             if tr.needs_owner_refresh:                            # the changed rules live in the world: re-read the Owner Brief (applying it to Operator policy is NOT implemented)
                 self._discover(self.door.run_id or "", f"owner_changed:{event_id}")
             if tr.operator_kind:
-                routed = self.s.bus.publish(tr.operator_kind, tr.payload, f"market:{event_id}")
+                routed = self.s.bus.publish(tr.operator_kind, tr.payload, f"market:{run}:{event_id}")
         elif kind in KINDS:
-            routed = self.s.bus.publish(kind, dict(payload or {}), f"market:{event_id}")
+            routed = self.s.bus.publish(kind, dict(payload or {}), f"market:{run}:{event_id}")
         result = {"accepted": True, "event_id": event_id}                                   # minimal: the exact output schema is UNVERIFIED
-        self._record("delivery", key, args, {**result, "routed": routed, **note})
+        self._record("delivery", key, args, {**result, "routed": routed, **note, "reply": result})
         return result
 
     def status(self, args: dict) -> dict:
         row = self.db.one("SELECT idem_key, result, created_at FROM op_operations WHERE kind='session_start' ORDER BY rowid DESC LIMIT 1")
         engaged, reason = self._kill()
-        stopped = self.db.one("SELECT COUNT(*) FROM op_operations WHERE kind='session_stop'")[0]
-        received = self.db.one("SELECT COUNT(*) FROM op_operations WHERE kind='delivery'")[0]
+        run = self._run()
+        stopped = self.db.one("SELECT COUNT(*) FROM op_operations WHERE kind='session_stop' AND idem_key LIKE ?", (f"session_stop:{run}:%",))[0]
+        received = self.db.one("SELECT COUNT(*) FROM op_operations WHERE kind='delivery' AND idem_key LIKE ?", (f"delivery:{run}:%",))[0]
         queued = self.db.one("SELECT COUNT(*) FROM op_events WHERE status='queued'")[0]
         run_id = json.loads(row[1])["run_id"] if row else None
         state = "idle" if row is None else ("stopped" if engaged and reason.startswith(STOP_REASON_PREFIX) else "active")
@@ -136,7 +145,7 @@ class MarketSession:
 
     def stop(self, args: dict) -> dict:
         stop_id = _need(args, "stop_id", str); reason = _need(args, "reason", str); _need(args, "virtual_now", str)
-        key = f"session_stop:{stop_id}"
+        key = f"session_stop:{self._run()}:{stop_id}"
         self.door.close()                                          # cease all world writes on stop, before anything else (also on a repeat)
         first = self._first(key)
         if first is not None:
