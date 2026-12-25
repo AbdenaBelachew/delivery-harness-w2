@@ -26,6 +26,10 @@ def envelope(run_id="run-1", **kw):
     return e
 
 
+def routed(s, event_id):
+    return json.loads(s.db.one("SELECT result FROM op_operations WHERE idem_key=?", (f"delivery:{event_id}",))[0])["routed"]
+
+
 def rows(s, kind):
     return s.db.one("SELECT COUNT(*) FROM op_operations WHERE kind=?", (kind,))[0]
 
@@ -76,7 +80,7 @@ def test_a_new_session_clears_an_earlier_sim_hours_stop_but_never_the_owners_kil
 def test_deliver_queues_a_known_event_kind_once_and_a_repeat_changes_nothing(ms):
     s, m = ms
     a = m.deliver({"event_id": "e1", "kind": "price_change", "payload": {"note": "x"}, "virtual_now": "t"})
-    assert a["accepted"] is True and a["routed"] is True
+    assert a == {"accepted": True, "event_id": "e1"} and routed(s, "e1") is True
     assert s.db.one("SELECT status FROM op_events WHERE event_id='market:e1'")[0] == "queued"
     b = m.deliver({"event_id": "e1", "kind": "price_change", "payload": {"note": "x"}, "virtual_now": "t"})
     assert b == a and s.db.one("SELECT COUNT(*) FROM op_events WHERE event_id='market:e1'")[0] == 1 and rows(s, "delivery") == 1
@@ -85,7 +89,7 @@ def test_deliver_queues_a_known_event_kind_once_and_a_repeat_changes_nothing(ms)
 def test_an_unknown_event_kind_is_recorded_and_honestly_reported_as_not_routed(ms):
     s, m = ms
     out = m.deliver({"event_id": "e2", "kind": "market.something_new", "payload": {"a": 1}, "virtual_now": "t"})
-    assert out["accepted"] is True and out["routed"] is False
+    assert out == {"accepted": True, "event_id": "e2"} and routed(s, "e2") is False
     assert rows(s, "delivery") == 1 and s.db.one("SELECT COUNT(*) FROM op_events")[0] == 0
 
 
@@ -135,7 +139,7 @@ def test_the_session_and_its_idempotency_survive_a_restart(tmp_path):
     s.db.conn.close()
     s2 = build(OpDb(path), market=DictMarket({"p1": PROFILE})); m2 = MarketSession(s2)
     assert m2.status({})["status"] == "active" and m2.status({})["events_received"] == 1
-    assert m2.start_session(envelope())["accepted"] is True and rows(s2, "session_start") == 1 and rows(s2, "delivery") == 1 and m2.deliver({"event_id": "e1", "kind": "heartbeat", "payload": {}, "virtual_now": "t"})["routed"] is True
+    assert m2.start_session(envelope())["accepted"] is True and rows(s2, "session_start") == 1 and rows(s2, "delivery") == 1 and m2.deliver({"event_id": "e1", "kind": "heartbeat", "payload": {}, "virtual_now": "t"})["accepted"] is True
 
 
 # ============================================================ through the relay
@@ -167,7 +171,7 @@ def test_the_relay_routes_each_tool_to_its_handler_and_reports_bad_input_and_fai
     for _ in range(len(items)):
         r.poll_once()
     out = c.replies()
-    assert out["m1"]["output"]["accepted"] is True and out["m2"]["output"]["routed"] is True and out["m3"]["output"]["status"] in ("active", "idle") and out["m4"]["output"]["stopped"] is True
+    assert out["m1"]["output"]["accepted"] is True and out["m2"]["output"]["accepted"] is True and out["m3"]["output"]["status"] in ("active", "idle") and out["m4"]["output"]["stopped"] is True
     assert out["m5"]["error"]["code"] == "invalid_input" and out["m6"]["error"]["code"] == "internal_error" and KEY not in json.dumps(out["m6"]) and out["m7"]["error"]["code"] == "unsupported"
     assert "tools" in r.status() and KEY not in json.dumps(r.status())
 
