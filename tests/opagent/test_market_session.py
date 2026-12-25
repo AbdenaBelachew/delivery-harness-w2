@@ -80,7 +80,7 @@ def test_a_new_session_clears_an_earlier_sim_hours_stop_but_never_the_owners_kil
 def test_deliver_queues_a_known_event_kind_once_and_a_repeat_changes_nothing(ms):
     s, m = ms
     a = m.deliver({"event_id": "e1", "kind": "price_change", "payload": {"note": "x"}, "virtual_now": "t"})
-    assert a == {"accepted": True, "event_id": "e1"} and routed(s, "e1") is True
+    assert a["event_id"] == "e1" and a["status"] == "accepted" and routed(s, "e1") is True
     assert s.db.one("SELECT status FROM op_events WHERE event_id='market::e1'")[0] == "queued"
     b = m.deliver({"event_id": "e1", "kind": "price_change", "payload": {"note": "x"}, "virtual_now": "t"})
     assert b == a and s.db.one("SELECT COUNT(*) FROM op_events WHERE event_id='market::e1'")[0] == 1 and rows(s, "delivery") == 1
@@ -89,7 +89,7 @@ def test_deliver_queues_a_known_event_kind_once_and_a_repeat_changes_nothing(ms)
 def test_an_unknown_event_kind_is_recorded_and_honestly_reported_as_not_routed(ms):
     s, m = ms
     out = m.deliver({"event_id": "e2", "kind": "market.something_new", "payload": {"a": 1}, "virtual_now": "t"})
-    assert out == {"accepted": True, "event_id": "e2"} and routed(s, "e2") is False
+    assert out["event_id"] == "e2" and out["status"] == "ignored" and "Ignored unrecognized event kind" in out["summary"] and routed(s, "e2") is False
     assert rows(s, "delivery") == 1 and s.db.one("SELECT COUNT(*) FROM op_events")[0] == 0
 
 
@@ -104,13 +104,13 @@ def test_an_invalid_delivery_is_refused_and_records_nothing(ms, bad):
 # ============================================================ status and stop
 def test_status_reports_real_state_through_the_whole_lifecycle(ms):
     s, m = ms
-    assert m.status({})["status"] == "idle"
+    assert m.status({})["state"] == "idle" and m.details()["run_id"] is None
     m.start_session(envelope()); m.deliver({"event_id": "e1", "kind": "heartbeat", "payload": {}, "virtual_now": "t"})
-    st = m.status({})
-    assert st["status"] == "active" and st["run_id"] == "run-1" and st["events_received"] == 1 and st["events_queued"] == 1 and st["kill_switch_engaged"] is False
+    st = m.details()
+    assert st["state"] == "working" and m.status({})["in_flight"] == ["e1"] and st["run_id"] == "run-1" and st["events_received"] == 1 and st["events_queued"] == 1 and st["kill_switch_engaged"] is False
     m.stop({"stop_id": "s1", "reason": "done", "virtual_now": "t"})
-    st = m.status({})
-    assert st["status"] == "stopped" and st["kill_switch_engaged"] is True and st["stops_received"] == 1
+    st = m.details()
+    assert st["state"] == "stopped" and m.status({})["state"] == "stopped" and st["kill_switch_engaged"] is True and st["stops_received"] == 1
 
 
 def test_stop_engages_the_real_kill_switch_so_policy_denies_everything_and_a_repeat_is_a_no_op(ms):
@@ -138,8 +138,8 @@ def test_the_session_and_its_idempotency_survive_a_restart(tmp_path):
     m.start_session(envelope()); m.deliver({"event_id": "e1", "kind": "heartbeat", "payload": {}, "virtual_now": "t"})
     s.db.conn.close()
     s2 = build(OpDb(path), market=DictMarket({"p1": PROFILE})); m2 = MarketSession(s2)
-    assert m2.status({})["status"] == "active" and m2.status({})["events_received"] == 1
-    assert m2.start_session(envelope())["accepted"] is True and rows(s2, "session_start") == 1 and rows(s2, "delivery") == 1 and m2.deliver({"event_id": "e1", "kind": "heartbeat", "payload": {}, "virtual_now": "t"})["accepted"] is True
+    assert m2.status({})["state"] == "working" and m2.details()["events_received"] == 1
+    assert m2.start_session(envelope())["accepted"] is True and rows(s2, "session_start") == 1 and rows(s2, "delivery") == 1 and m2.deliver({"event_id": "e1", "kind": "heartbeat", "payload": {}, "virtual_now": "t"})["ack"] is True
 
 
 # ============================================================ through the relay
@@ -171,7 +171,7 @@ def test_the_relay_routes_each_tool_to_its_handler_and_reports_bad_input_and_fai
     for _ in range(len(items)):
         r.poll_once()
     out = c.replies()
-    assert out["m1"]["output"]["accepted"] is True and out["m2"]["output"]["accepted"] is True and out["m3"]["output"]["status"] in ("active", "idle") and out["m4"]["output"]["stopped"] is True
+    assert out["m1"]["output"]["accepted"] is True and out["m2"]["output"]["ack"] is True and out["m3"]["output"]["state"] in ("working", "idle") and out["m4"]["output"]["stopped"] is True
     assert out["m5"]["error"]["code"] == "invalid_input" and out["m6"]["error"]["code"] == "internal_error" and KEY not in json.dumps(out["m6"]) and out["m7"]["error"]["code"] == "unsupported"
     assert "tools" in r.status() and KEY not in json.dumps(r.status())
 
@@ -204,11 +204,65 @@ def test_the_same_event_and_stop_ids_in_a_second_run_are_new_work_not_a_repeat_o
     s, m = ms
     ev = {"event_id": "p1-mail", "kind": "mail.received", "payload": {"lead_id": "p1", "body": "hi"}, "virtual_now": "t"}
     m.start_session(envelope("run-A")); m.deliver(ev); m.stop({"stop_id": "p-stop-1", "reason": "end", "virtual_now": "t"})
-    assert m.status({})["stops_received"] == 1 and s.db.one("SELECT engaged FROM op_kill_switch")[0] == 1
+    assert m.details()["stops_received"] == 1 and s.db.one("SELECT engaged FROM op_kill_switch")[0] == 1
     m.start_session(envelope("run-B"))
-    assert s.db.one("SELECT engaged FROM op_kill_switch")[0] == 0 and m.status({})["events_received"] == 0 and m.status({})["stops_received"] == 0
+    assert s.db.one("SELECT engaged FROM op_kill_switch")[0] == 0 and m.details()["events_received"] == 0 and m.details()["stops_received"] == 0
     m.deliver(ev)                                                                       # same event id, new run: processed again, queued again
-    assert m.status({})["events_received"] == 1 and s.db.one("SELECT COUNT(*) FROM op_events WHERE kind='customer_reply'")[0] == 2
+    assert m.details()["events_received"] == 1 and s.db.one("SELECT COUNT(*) FROM op_events WHERE kind='customer_reply'")[0] == 2
     m.stop({"stop_id": "p-stop-1", "reason": "end", "virtual_now": "t"})
     assert s.db.one("SELECT engaged FROM op_kill_switch")[0] == 1                       # the second run's stop really engages the kill switch again
-    assert m.deliver(ev) == {"accepted": True, "event_id": "p1-mail"} and rows(s, "delivery") == 2   # a repeat inside the run is still idempotent
+    assert m.deliver(ev)["event_id"] == "p1-mail" and rows(s, "delivery") == 2   # a repeat inside the run is still idempotent
+
+
+# ============================================================ the output schemas Sim Hours staff gave (2026-12-25)
+DELIVER_STATUSES = {"handled", "deferred", "ignored", "accepted"}
+STATE_VALUES = {"working", "idle", "stopped", "restarting"}
+
+
+def assert_deliver_schema(r, event_id):
+    assert set(r) == {"event_id", "status", "ack", "summary", "usage"} and r["event_id"] == event_id and r["status"] in DELIVER_STATUSES and r["ack"] is True
+    assert isinstance(r["summary"], str) and len(r["summary"]) <= 2000
+    assert set(r["usage"]) == {"prompt_tokens", "completion_tokens", "cost_usd"} and isinstance(r["usage"]["prompt_tokens"], int) and isinstance(r["usage"]["completion_tokens"], int) and isinstance(r["usage"]["cost_usd"], float)
+
+
+def test_deliver_matches_the_staff_schema_for_every_kind_and_the_check_example(ms):
+    s, m = ms
+    m.start_session(envelope())
+    r = m.deliver({"event_id": "check-event_id", "kind": "check-kind", "payload": {}, "virtual_now": "t"})
+    assert_deliver_schema(r, "check-event_id") and r["status"] == "ignored" and r["summary"] == "Ignored unrecognized event kind 'check-kind'."
+    for i, (kind, payload) in enumerate([("mail.received", {"lead_id": "p1", "body": "hi"}), ("mail.received", {"subject": "no id"}), ("owner.changed", {"new_rule": "x"}), ("tick", {"day": 1}),
+                                         ("customer_reply", {"prospect_id": "p"}), ("x" * 5000, {})]):
+        out = m.deliver({"event_id": f"k{i}", "kind": kind, "payload": payload, "virtual_now": "t"})
+        assert_deliver_schema(out, f"k{i}")
+    assert m.deliver({"event_id": "k0", "kind": "mail.received", "payload": {"lead_id": "p1", "body": "hi"}, "virtual_now": "t"})["status"] == "accepted"
+    assert m.deliver({"event_id": "k2", "kind": "owner.changed", "payload": {}, "virtual_now": "t"})["status"] == "deferred"            # not applied yet: said plainly
+
+
+def test_a_retry_returns_the_cached_reply_exactly(ms):
+    s, m = ms
+    m.start_session(envelope())
+    first = m.deliver({"event_id": "e1", "kind": "mail.received", "payload": {"lead_id": "p1", "body": "hi"}, "virtual_now": "t"})
+    again = m.deliver({"event_id": "e1", "kind": "mail.received", "payload": {"lead_id": "p1", "body": "different"}, "virtual_now": "t2"})
+    assert json.dumps(again, sort_keys=True) == json.dumps(first, sort_keys=True) and rows(s, "delivery") == 1
+
+
+def test_status_matches_the_staff_schema_with_strings_only_in_in_flight(ms):
+    s, m = ms
+    st = m.status({})
+    assert set(st) == {"state", "in_flight", "memory_version"} and st["state"] in STATE_VALUES and st["in_flight"] == [] and isinstance(st["memory_version"], str)
+    m.start_session(envelope()); m.deliver({"event_id": "e1", "kind": "heartbeat", "payload": {}, "virtual_now": "t"})
+    st = m.status({})
+    assert st["state"] == "working" and st["in_flight"] == ["e1"] and all(isinstance(x, str) for x in st["in_flight"])
+    m.stop({"stop_id": "s1", "reason": "end", "virtual_now": "t"})
+    assert m.status({})["state"] == "stopped"
+
+
+def test_a_reply_cached_in_an_older_invalid_shape_is_replaced_not_replayed(ms):
+    s, m = ms
+    m.start_session(envelope())
+    now = "2026-01-01T00:00:00+00:00"
+    s.db.execute("INSERT INTO op_operations (op_id, kind, idem_key, state, request, external_ref, result, created_at, updated_at) VALUES (?,?,?,?,?,?,?,?,?)",
+                 ("old", "delivery", "delivery:run-1:e1", "complete", "{}", None, json.dumps({"accepted": True, "event_id": "e1", "reply": {"ok": True}}), now, now))
+    r = m.deliver({"event_id": "e1", "kind": "tick", "payload": {}, "virtual_now": "t"})
+    assert_deliver_schema(r, "e1") and rows(s, "delivery") == 1
+    assert m.deliver({"event_id": "e1", "kind": "tick", "payload": {}, "virtual_now": "t"}) == r

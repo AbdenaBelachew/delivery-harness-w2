@@ -79,7 +79,7 @@ def test_start_session_captures_in_the_background_path_and_status_reports_it():
     s = new_system(); d, made = make(); m = MarketSession(s, d, background_discovery=False)
     assert summary(s.db) == {"state": "none"}
     m.start_session(start())
-    st = m.status({})["world_discovery"]
+    st = m.details()["world_discovery"]
     assert st == {"state": "captured", "reason": "session_start", "tools": 2, "owner_brief": True, "pages": 2, "errors": 0}
 
 

@@ -111,10 +111,10 @@ def record(s, event_id):
 def test_start_opens_the_door_without_storing_the_token_and_stop_closes_it():
     s = new_system(); d, made = door(); m = MarketSession(s, d)
     m.start_session(start())
-    assert d.is_open and m.status({})["world_door"] == "open"
+    assert d.is_open and m.details()["world_door"] == "open"
     assert TOKEN not in json.dumps(s.db.all("SELECT request, result FROM op_operations")) and TOKEN not in json.dumps(s.db.all("SELECT detail FROM op_audit"))
     m.stop({"stop_id": "s1", "reason": "end", "virtual_now": "t"})
-    assert made[0].closed and m.status({})["world_door"] == "closed"
+    assert made[0].closed and m.details()["world_door"] == "closed"
     m.stop({"stop_id": "s1", "reason": "end", "virtual_now": "t"})                       # a repeat is still safe
     with pytest.raises(DoorError):
         d.call("teamchat_post", {})

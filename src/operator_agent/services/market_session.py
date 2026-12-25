@@ -116,9 +116,11 @@ class MarketSession:
         run = self._run()
         key = f"delivery:{run}:{event_id}"
         first = self._first(key)
-        if first is not None:
-            return first["reply"] if "reply" in first else {"accepted": first["accepted"], "event_id": first["event_id"]}
-        routed, note = False, {}
+        if first is not None and isinstance(first.get("reply"), dict) and first["reply"].get("ack") is True:
+            return first["reply"]                                   # a retry gets the cached reply, byte for byte
+        if first is not None:                                       # a reply stored in an older, schema-invalid shape is never replayed: it is dropped and the event is answered again
+            self.db.execute("DELETE FROM op_operations WHERE idem_key=? AND kind='delivery'", (key,))
+        routed, note, status, summary_text = False, {}, "ignored", f"Ignored unrecognized event kind {kind[:80]!r}."
         if kind in MARKET_KINDS:                                  # the brief's four kinds: translated to an Operator kind, or reported untranslated with the reason
             tr = translate(kind, payload, event_id)
             note = {"market_kind": kind, "operator_kind": tr.operator_kind, "untranslated_reason": tr.reason or None, "owner_refresh_pending": tr.needs_owner_refresh}
@@ -126,22 +128,41 @@ class MarketSession:
                 self._discover(self.door.run_id or "", f"owner_changed:{event_id}")
             if tr.operator_kind:
                 routed = self.s.bus.publish(tr.operator_kind, tr.payload, f"market:{run}:{event_id}")
+            if not tr.operator_kind:
+                status, summary_text = "ignored", f"Recorded {kind} but queued no work: {tr.reason}"
+            elif tr.needs_owner_refresh:
+                status, summary_text = "deferred", "Owner change recorded and the brief re-read; applying it to Operator policy is not implemented yet."
+            elif tr.operator_kind == "heartbeat":
+                status, summary_text = "handled", "Tick noted; the pipeline heartbeat runs on the worker's schedule."
+            else:
+                status, summary_text = "accepted", f"Queued {kind} as {tr.operator_kind} for the worker."
         elif kind in KINDS:
             routed = self.s.bus.publish(kind, dict(payload or {}), f"market:{run}:{event_id}")
-        result = {"accepted": True, "event_id": event_id}                                   # minimal: the exact output schema is UNVERIFIED
-        self._record("delivery", key, args, {**result, "routed": routed, **note, "reply": result})
-        return result
+            status, summary_text = "accepted", f"Queued {kind} for the worker."
+        # deliver output schema (given by Sim Hours staff, 2026-12-25): event_id (echo), status handled|deferred|ignored|accepted, ack, summary <= 2000 chars, usage {prompt_tokens, completion_tokens, cost_usd}
+        reply = {"event_id": event_id, "status": status, "ack": True, "summary": summary_text[:2000], "usage": {"prompt_tokens": 0, "completion_tokens": 0, "cost_usd": 0.0}}   # no model runs inside deliver: the usage is truly zero
+        self._record("delivery", key, args, {"accepted": True, "event_id": event_id, "routed": routed, **note, "reply": reply})
+        return reply
 
-    def status(self, args: dict) -> dict:
+    def details(self) -> dict:
+        """The rich internal view (used by tests, logs and the admin side). status() returns only what the contract asks for."""
         row = self.db.one("SELECT idem_key, result, created_at FROM op_operations WHERE kind='session_start' ORDER BY rowid DESC LIMIT 1")
         engaged, reason = self._kill()
         run = self._run()
         stopped = self.db.one("SELECT COUNT(*) FROM op_operations WHERE kind='session_stop' AND idem_key LIKE ?", (f"session_stop:{run}:%",))[0]
         received = self.db.one("SELECT COUNT(*) FROM op_operations WHERE kind='delivery' AND idem_key LIKE ?", (f"delivery:{run}:%",))[0]
-        queued = self.db.one("SELECT COUNT(*) FROM op_events WHERE status='queued'")[0]
+        in_flight = [r[0].split(":", 2)[2] for r in self.db.all("SELECT event_id FROM op_events WHERE event_id LIKE ? AND status IN ('queued','processing') ORDER BY event_id", (f"market:{run}:%",))]
         run_id = json.loads(row[1])["run_id"] if row else None
-        state = "idle" if row is None else ("stopped" if engaged and reason.startswith(STOP_REASON_PREFIX) else "active")
-        return {"status": state, "state": state, "run_id": run_id, "kill_switch_engaged": engaged, "events_received": received, "events_queued": queued, "stops_received": stopped, "world_door": "open" if self.door.is_open else "closed", "world_discovery": summary(self.db)}
+        is_stopped = row is not None and engaged and reason.startswith(STOP_REASON_PREFIX)
+        state = "stopped" if is_stopped else ("working" if in_flight else "idle")
+        return {"state": state, "in_flight": in_flight, "run_id": run_id, "kill_switch_engaged": engaged, "events_received": received, "events_queued": len(in_flight), "stops_received": stopped,
+                "world_door": "open" if self.door.is_open else "closed", "world_discovery": summary(self.db)}
+
+    def status(self, args: dict) -> dict:
+        """status output schema (given by Sim Hours staff, 2026-12-25): state working|idle|stopped|restarting, in_flight [str], memory_version str."""
+        d = self.details()
+        n = self.db.one("SELECT COUNT(*) FROM op_memory")[0]
+        return {"state": d["state"], "in_flight": d["in_flight"], "memory_version": f"v{n}"}
 
     def stop(self, args: dict) -> dict:
         stop_id = _need(args, "stop_id", str); reason = _need(args, "reason", str); _need(args, "virtual_now", str)
