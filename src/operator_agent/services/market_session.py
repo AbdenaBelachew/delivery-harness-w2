@@ -13,7 +13,9 @@ import json
 import re
 from datetime import datetime, timezone
 
+from operator_agent.integrations.market_door import MarketDoor
 from operator_agent.scheduler.events import KINDS
+from operator_agent.services.market_events import MARKET_KINDS, translate
 
 SECRET_KEY = re.compile(r"token|secret|key|authorization|password|credential", re.I)
 STOP_REASON_PREFIX = "sim hours stop: "
@@ -40,8 +42,9 @@ def redact(v):
 
 
 class MarketSession:
-    def __init__(self, system):
+    def __init__(self, system, door: MarketDoor | None = None):
         self.s, self.db = system, system.db
+        self.door = door if door is not None else MarketDoor()      # in memory only: the world token is never stored, so a restart closes it
 
     def handlers(self) -> dict:
         return {"start_session": self.start_session, "deliver": self.deliver, "status": self.status, "stop": self.stop}
@@ -79,7 +82,8 @@ class MarketSession:
             cleared = True
         result = {"accepted": True, "run_id": run_id, "kill_switch_engaged": self._kill()[0]}
         self._record("session_start", key, args, result)
-        self.db.audit("session_started", None, f"run_id={run_id} goal_measure={str(goal.get('measure'))[:60]} cleared_earlier_stop={cleared}")
+        door_open = self.door.open(run_id, world)
+        self.db.audit("session_started", None, f"run_id={run_id} goal_measure={str(goal.get('measure'))[:60]} cleared_earlier_stop={cleared} world_door={'open' if door_open else 'closed'}")
         return result
 
     def deliver(self, args: dict) -> dict:
@@ -91,11 +95,16 @@ class MarketSession:
         first = self._first(key)
         if first is not None:
             return {"accepted": first["accepted"], "event_id": first["event_id"]}
-        routed = False
-        if kind in KINDS:
+        routed, note = False, {}
+        if kind in MARKET_KINDS:                                  # the brief's four kinds: translated to an Operator kind, or reported untranslated with the reason
+            tr = translate(kind, payload, event_id)
+            note = {"market_kind": kind, "operator_kind": tr.operator_kind, "untranslated_reason": tr.reason or None, "owner_refresh_pending": tr.needs_owner_refresh}
+            if tr.operator_kind:
+                routed = self.s.bus.publish(tr.operator_kind, tr.payload, f"market:{event_id}")
+        elif kind in KINDS:
             routed = self.s.bus.publish(kind, dict(payload or {}), f"market:{event_id}")
         result = {"accepted": True, "event_id": event_id}                                   # minimal: the exact output schema is UNVERIFIED
-        self._record("delivery", key, args, {**result, "routed": routed})
+        self._record("delivery", key, args, {**result, "routed": routed, **note})
         return result
 
     def status(self, args: dict) -> dict:
@@ -106,11 +115,12 @@ class MarketSession:
         queued = self.db.one("SELECT COUNT(*) FROM op_events WHERE status='queued'")[0]
         run_id = json.loads(row[1])["run_id"] if row else None
         state = "idle" if row is None else ("stopped" if engaged and reason.startswith(STOP_REASON_PREFIX) else "active")
-        return {"status": state, "state": state, "run_id": run_id, "kill_switch_engaged": engaged, "events_received": received, "events_queued": queued, "stops_received": stopped}
+        return {"status": state, "state": state, "run_id": run_id, "kill_switch_engaged": engaged, "events_received": received, "events_queued": queued, "stops_received": stopped, "world_door": "open" if self.door.is_open else "closed"}
 
     def stop(self, args: dict) -> dict:
         stop_id = _need(args, "stop_id", str); reason = _need(args, "reason", str); _need(args, "virtual_now", str)
         key = f"session_stop:{stop_id}"
+        self.door.close()                                          # cease all world writes on stop, before anything else (also on a repeat)
         first = self._first(key)
         if first is not None:
             return first
