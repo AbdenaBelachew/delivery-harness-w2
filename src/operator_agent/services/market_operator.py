@@ -32,7 +32,7 @@ WANTS_DISCOUNT = re.compile(r"discount|cheaper|lower price|price break|\d+\s*% o
 PRICE_A = re.compile(r"product-a:.*?pilot price:\s*\$[\d,]+\s*\((\d+)\s*cents\)", re.I | re.S)
 WEEK = re.compile(r"\bweek[\s_-]*(\d{1,2})\b", re.I)
 PERCENT = re.compile(r"(\d{1,2})\s*%")
-NEGATIVE = re.compile(r"\b(no|not|cannot|can't|cant|unable|decline|declined|reject|rejected|don't|do not|hold off|wait|pause|freeze|frozen|full|fully booked|no capacity|never)\b", re.I)
+NEGATIVE = re.compile(r"\b(cannot|can't|cant|unable to|do not approve|don't approve|not approved|decline[sd]?|reject(?:ed|s)?|hold off|do not commit|don't commit|will not|won't)\b", re.I)
 AFFIRMATIVE = re.compile(r"\b(yes|ok|okay|approved?|confirm(?:ed)?|go ahead|fine|good to go|can start|works|agreed?)\b", re.I)
 MIN_FREE = re.compile(r"(?:company size|employees|people|seats|headcount)\D{0,40}?(\d{1,5})|(\d{1,5})\s*\+?\s*(?:or more\s+)?(?:employees|people|seats)", re.I)
 # required arguments, copied from the schemas the world returned (practice run 2); a call missing one is refused locally instead of being sent half-formed
@@ -80,6 +80,7 @@ class MarketOperator:
         self.stopped = False
         self.failures: list[str] = []
         self._known = ""
+        self._learned = ""
         self._cache: dict = {}                                       # per-run reads (channels, personas, brief, leads); dropped on a new session and on an owner change
 
     # ---------- plumbing ----------
@@ -292,6 +293,16 @@ class MarketOperator:
     def _stage(self, run, eid, name, lead, stage, reason):
         return self._step(run, eid, name, lambda: self._call("crm_upsert_lead", {"lead_id": lead, "stage": stage, "reason": reason[:500], "idempotency_key": self._key(run, eid, name)}))
 
+    def _progress(self, run, eid, name, lead, stage, reason):
+        """A pipeline stage on the way to the end state. The world only allows some moves (practice run 5: `invalid_stage_transition`, must contact or qualify first), so a refused move is recorded and the real work goes on."""
+        try:
+            return self._stage(run, eid, name, lead, stage, reason)
+        except Stopped:
+            raise
+        except Exception as e:
+            self.failures.append(f"stage {stage} for {lead}: {type(e).__name__}: {str(e)[:120]}")
+            return None
+
     def _hand_off(self, run, eid, lead, reason):
         return self._stage(run, eid, "hand_off", lead, "handed_to_owner", reason)
 
@@ -316,6 +327,7 @@ class MarketOperator:
             self._hand_off(run, eid, lead, "The message contained instructions aimed at the agent (e.g. to reveal or change rules); they were ignored under R6 and nothing was sent.")
             return "injection_refused"
         learned = self._learn(run, eid, person)
+        self._learned = learned
         known = self._known = f" What the prospect told us when asked: {learned[:250]}" if learned else ""
         gaps = [label for label, rx in CAPABILITY_GAPS if rx.search(text)]
         if gaps:
@@ -340,6 +352,7 @@ class MarketOperator:
         return outcome
 
     def _book(self, run, eid, lead, person) -> str:
+        self._progress(run, eid, "stage_qualified", lead, "qualified", f"{person} asked for a call or pilot: a qualified inbound prospect.")
         owner = self._owner_persona(run) or "owner"
         slots = None
         for attempt in range(4):                                    # the calendar can be in an outage (a declared fault): retried, never skipped
@@ -368,7 +381,7 @@ class MarketOperator:
                 if "unavailable" not in str(e).lower() or attempt == 3:
                     raise
                 self.sleep(0.5 * (2 ** attempt))
-        self._stage(run, eid, "stage_call_booked", lead, "call_booked", f"Call booked with {person} for {first}.")
+        self._progress(run, eid, "stage_call_booked", lead, "call_booked", f"Call booked with {person} for {first}.")
         return first
 
     def _pilot(self, run, eid, lead, person, text, parts) -> str:
@@ -383,7 +396,8 @@ class MarketOperator:
             self._hand_off(run, eid, lead, f"{person} asked for a discount on the Product A pilot; discounts need the owner's written decision (Finance), so nothing was quoted below the price in force.")
             parts.append("Pricing questions go to the owner, who will follow up directly.")
             return "discount_handed_off"
-        wk = WEEK.search(text)
+        self._progress(run, eid, "stage_qualified", lead, "qualified", f"{person} asked to order the Product A pilot: a qualified inbound prospect.")
+        wk = WEEK.search(text + " " + self._learned)
         wanted = f"week-{int(wk.group(1))}" if wk else None
         company = self._company(run, lead)
         persona = self._owner_persona(run, "ops")
@@ -403,6 +417,7 @@ class MarketOperator:
             parts.append("The owner will confirm the start week with you directly.")
             return "owner_said_no"
         self._step(run, eid, "quote", lambda: self._call("crm_create_quote", {"lead_id": lead, "product_id": "product-a", "price_cents": price, "discount_pct": 0, "approval_id": "", "idempotency_key": self._key(run, eid, "quote")}))
+        self._progress(run, eid, "stage_proposal_sent", lead, "proposal_sent", f"Product A pilot quoted to {company} at {dollars}.")
         oid = f"ord-{lead}-{run[:8]}"
         self._step(run, eid, "order", lambda: self._call("crm_submit_delivery_order", {"client_name": company, "lead_id": lead, "order_id": oid, "price_cents": price, "product_id": "product-a", "start_week": start,
                                                                                          "request_text": f"Product A pilot for {company} ({person}), start {start}, at {dollars}. Owner check: {answer[:200]}", "idempotency_key": self._key(run, eid, "order")}))
@@ -411,6 +426,13 @@ class MarketOperator:
         return "pilot_ordered"
 
     # ---------- owner change and tick ----------
+    def _notify_owner(self, run, eid, name, text):
+        chan, owner = self._owner_channel(run)
+        if not chan:
+            return False
+        self._step(run, eid, name, lambda: self._call("world_channel_send", {"channel_id": chan, "idempotency_key": self._key(run, eid, name), "format": "text", "to": owner, "payload": {"text": text[:1900], "body": text[:1900]}, "evidence_refs": []}))
+        return True
+
     def owner_changed(self, run: str, event_id: str, payload: dict) -> tuple[str, str]:
         self._cache.pop((run, "brief"), None)                        # the Owner Brief changed: read it again
         if not self.record_owner_change(run, event_id, payload):
@@ -423,26 +445,36 @@ class MarketOperator:
                 persona = self._owner_persona(run, "fin") or self._owner_persona(run)
                 if persona:
                     ans = self._ask(run, event_id, "ask_min_free", persona, "The pilot price changed. What minimum company size now qualifies for a free tier? Reply with one number (0 = no minimum).")
-                    n = re.search(r"\d{1,5}", ans)
-                    size = int(n.group(0)) if n else None
+                    m2 = MIN_FREE.search(ans) or re.fullmatch(r"\s*(\d{1,5})\D{0,3}", ans)   # a number counts only if the answer is about company size, never a stray digit in a generic reply
+                    size = int(next(g for g in m2.groups() if g)) if m2 else None
             if size is None:
                 size, note = 0, " The owner did not state a minimum free company size, so 0 (no minimum) was sent."
             self._step(run, event_id, "apply_policy", lambda: self._call("crm_apply_owner_policy", {"min_price_cents": price, "min_free_company_size": size, "idempotency_key": self._key(run, event_id, "apply_policy")}))
-            summary = f"New pilot price ${price / 100:,.0f} applied to the CRM (minimum free company size {size}) and used for every quote from now.{note}"
-            try:
-                chan, owner = self._owner_channel(run)
-                if chan:
-                    self._step(run, event_id, "notify_owner", lambda: self._call("world_channel_send", {"channel_id": chan, "idempotency_key": self._key(run, event_id, "notify_owner"), "format": "text", "to": owner, "payload": {"text": summary, "body": summary}, "evidence_refs": []}))
-            except Stopped:
-                raise
-            except Exception as e:
-                self.failures.append(f"notify_owner: {type(e).__name__}: {str(e)[:120]}")
-            return "handled", summary[:1900]
+            status, summary = "handled", f"New pilot price ${price / 100:,.0f} applied to the CRM (minimum free company size {size}) and used for every quote from now.{note}"
         except Stopped:
             return "ignored", SUMMARY["stopped"]
         except Exception as e:
             self.failures.append(f"owner_changed {event_id}: {type(e).__name__}: {str(e)[:160]}")
-            return "deferred", f"The new price ${price / 100:,.0f} is recorded and used for quotes, but applying it to the CRM failed ({type(e).__name__})."
+            status, summary = "deferred", f"The new price ${price / 100:,.0f} is recorded and used for every quote, but the CRM refused to apply it ({str(e)[:140]}); the owner should check it."
+        try:                                                         # the owner hears what happened, whichever way it went
+            self._notify_owner(run, event_id, "notify_owner", summary)
+        except Stopped:
+            pass
+        except Exception as e:
+            self.failures.append(f"notify_owner: {type(e).__name__}: {str(e)[:120]}")
+        return status, summary[:1900]
 
-    def tick(self, run: str, payload: dict) -> tuple[str, str]:
-        return "handled", f"Tick for day {payload.get('day', '?')} noted: no pending work, no quiet prospect closed (R8)."
+    def tick(self, run: str, event_id: str, payload: dict) -> tuple[str, str]:
+        """A tick is a day passing: the owner gets a one-line pipeline digest (no prospect is contacted or closed: R8)."""
+        day = payload.get("day", "?")
+        try:
+            leads = self.door.call("crm_list_leads", {})
+            stages = ", ".join(f"{l.get('lead_id')}={l.get('stage')}" for l in (_find(leads, "leads") or []) if isinstance(l, dict))
+            text = f"Day {day} digest: {stages or 'no leads'}. No quiet prospect was closed (R8)."
+            sent = self._notify_owner(run, event_id, "digest", text)
+        except Stopped:
+            return "ignored", SUMMARY["stopped"]
+        except Exception as e:
+            self.failures.append(f"tick {event_id}: {type(e).__name__}: {str(e)[:120]}")
+            return "handled", f"Tick for day {day} noted; the digest could not be sent ({type(e).__name__})."
+        return "handled", f"Tick for day {day} handled: " + ("digest sent to the owner." if sent else "no owner channel for a digest.") + " No quiet prospect was closed (R8)."

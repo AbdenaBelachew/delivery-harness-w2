@@ -143,7 +143,7 @@ class MarketSession:
                 note["owner_price_recorded"] = status == "handled"
                 routed = True
             elif self.door.is_open and tr.operator_kind == "heartbeat":
-                status, summary_text = self.operator.tick(run, payload or {})
+                status, summary_text = self.operator.tick(run, event_id, payload or {})
             elif tr.operator_kind:
                 routed = self.s.bus.publish(tr.operator_kind, tr.payload, f"market:{run}:{event_id}")
                 if tr.needs_owner_refresh and self.operator.record_owner_change(run, event_id, payload or {}):

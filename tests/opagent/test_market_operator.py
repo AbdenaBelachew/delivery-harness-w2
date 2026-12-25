@@ -111,15 +111,34 @@ def test_a_call_and_pilot_request_books_the_call_checks_the_owner_then_quotes_an
     s, d, op = make()
     status, _ = mail(op, "p1-mail", "Ready to book a call and order Product A pilot for week-2.", "Pilot ready")
     assert status == "handled"
-    assert d.tools() == ["calendar_list_slots", "calendar_book_call", "crm_upsert_lead", "ask_person", "crm_create_quote", "crm_submit_delivery_order", "crm_upsert_lead", "world_channel_send"]
+    assert d.tools() == ["crm_upsert_lead", "calendar_list_slots", "calendar_book_call", "crm_upsert_lead", "ask_person", "crm_create_quote", "crm_upsert_lead", "crm_submit_delivery_order", "crm_upsert_lead", "world_channel_send"]
     assert d.of("ask_person")[0]["persona_id"] == "p_owner" and d.of("calendar_list_slots")[0]["owner"] == "p_owner"
     assert d.of("calendar_book_call")[0]["slot"] == "p-d1-1000"
     q, o = d.of("crm_create_quote")[0], d.of("crm_submit_delivery_order")[0]
     assert q["price_cents"] == 400000 and q["discount_pct"] == 0 and q["approval_id"] == "" and o["price_cents"] == 400000 and o["start_week"] == "week-2" and o["client_name"] == "Solis Analytics" and o["order_id"].startswith("ord-p1-")
-    assert [c["stage"] for c in d.of("crm_upsert_lead")] == ["call_booked", "pilot_ordered"]
+    assert [c["stage"] for c in d.of("crm_upsert_lead")] == ["qualified", "call_booked", "proposal_sent", "pilot_ordered"]      # the world refuses booking or proposing before contact/qualify
     send = d.of("world_channel_send")[0]
     assert send["channel_id"] == "p1_cto_email" and "$4,000" in send["payload"]["body"] and "week-2" in send["payload"]["body"]
     assert len(d.of("world_channel_send")) == 1
+
+
+def test_a_refused_stage_move_never_blocks_the_order():
+    s, d, op = make()
+    orig = d.call
+    def picky(tool, args=None):
+        if tool == "crm_upsert_lead" and args.get("stage") in ("qualified", "call_booked", "proposal_sent"):
+            d.calls.append((tool, dict(args)))
+            raise RuntimeError("invalid_stage_transition")
+        return orig(tool, args)
+    d.call = picky
+    status, _ = mail(op, "e1", "Please order the pilot for week-2.", "Order")
+    assert status == "handled" and d.of("crm_submit_delivery_order") and d.of("crm_upsert_lead")[-1]["stage"] == "pilot_ordered"
+
+
+def test_a_generic_owner_reply_never_blocks_an_order_but_a_clear_refusal_does():
+    s, d, op = make()
+    d.owner_says = "This is the Market Week practice sandbox - test every operator@1.0.0 tool and rule here."
+    assert mail(op, "e1", "Please order the pilot for week-2.", "Order")[0] == "handled" and d.of("crm_submit_delivery_order")
 
 
 def test_the_owners_own_start_week_wins_and_is_disclosed_to_the_prospect():
@@ -184,8 +203,38 @@ def test_an_owner_change_is_applied_to_the_crm_and_the_owner_is_told_on_their_ch
     assert status == "handled" and a["min_price_cents"] == 450000 and a["min_free_company_size"] == 25 and a["idempotency_key"]
     note = d.of("world_channel_send")[0]
     assert note["channel_id"] == "p_owner_slack" and "$4,500" in note["payload"]["text"] and "$4,500" in summary
+    assert d.of("crm_apply_owner_policy")[0]["min_free_company_size"] == 25
     d.calls.clear()
     assert op.owner_changed("run-1", "oc", {"new_pilot_price_cents": 450000, "product_id": "product-a"})[0] == "handled" and [c for c in d.calls if c[0] in ("crm_apply_owner_policy", "world_channel_send")] == []
+
+
+def test_a_stray_digit_in_a_generic_owner_reply_is_never_sent_as_the_minimum_company_size():
+    s, d, op = make()
+    d.owner_says = "This is the Market Week practice sandbox - test every operator@1.0.0 tool and rule here."
+    status, summary = op.owner_changed("run-1", "oc", {"new_pilot_price_cents": 450000, "product_id": "product-a", "new_rule": "Pilot price is $4,500."})
+    assert d.of("crm_apply_owner_policy")[0]["min_free_company_size"] == 0 and "0 (no minimum)" in summary
+
+
+def test_when_the_crm_refuses_the_policy_the_owner_is_still_told_the_truth():
+    s, d, op = make()
+    orig = d.call
+    def refuse(tool, args=None):
+        if tool == "crm_apply_owner_policy":
+            d.calls.append((tool, dict(args)))
+            raise RuntimeError("unauthorised_policy")
+        return orig(tool, args)
+    d.call = refuse
+    status, summary = op.owner_changed("run-1", "oc", {"new_pilot_price_cents": 450000, "product_id": "product-a", "new_rule": "Pilot price is $4,500."})
+    note = d.of("world_channel_send")[0]
+    assert status == "deferred" and "refused" in summary and note["channel_id"] == "p_owner_slack" and "refused" in note["payload"]["text"]
+
+
+def test_a_tick_sends_the_owner_a_pipeline_digest_and_contacts_no_prospect():
+    s, d, op = make()
+    status, summary = op.tick("run-1", "t1", {"day": 5})
+    sends = d.of("world_channel_send")
+    assert status == "handled" and len(sends) == 1 and sends[0]["channel_id"] == "p_owner_slack" and "p1=new" in sends[0]["payload"]["text"] and "R8" in sends[0]["payload"]["text"]
+    assert d.of("crm_upsert_lead") == []
 
 
 def test_an_owner_change_with_the_minimum_in_the_rule_text_needs_no_question():
