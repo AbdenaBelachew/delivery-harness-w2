@@ -144,7 +144,9 @@ def create_app(settings: Settings | None = None, db=None, model_transport=None) 
                         "model": {x: state["checks"].get("model", {}).get(x) for x in ("provider", "model", "language_model")}, "loop": dict(worker.status)}
             from operator_agent.relay import OperatorRelay
             from operator_agent.services.market_session import MarketSession
-            relay = OperatorRelay(s.relay_url, s.relay_key, relay_health, handlers=MarketSession(system).handlers())
+            market = MarketSession(system)
+            app.state.market = market
+            relay = OperatorRelay(s.relay_url, s.relay_key, relay_health, handlers=market.handlers())
             relay.start()
         app.state.relay = relay
         state["ready"] = True
@@ -197,6 +199,11 @@ def create_app(settings: Settings | None = None, db=None, model_transport=None) 
         return {"status": "ready", "mode": s.mode, "model": model, "checks": state["checks"],
                 "loop": dict(app.state.worker.status, interval_s=s.loop_interval_s, pending_owner_changes=app.state.worker.pending_count()),
                 "relay": app.state.relay.status() if app.state.relay is not None else {"enabled": False}}
+
+    @app.get("/admin/world-discovery", dependencies=[Depends(admin)])
+    def world_discovery():
+        from operator_agent.services.world_discovery import latest
+        return latest(app.state.db) or {"state": "none"}                   # tool names/schemas and the Owner Brief as the world returned them (credential keys removed)
 
     @app.get("/admin/kill-switch", dependencies=[Depends(admin)])
     def get_kill():

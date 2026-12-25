@@ -98,5 +98,13 @@ class MarketDoor:
         self.calls += 1
         return c.call_tool(tool, args, idempotent=not write)
 
+    def list_tools(self) -> list[dict]:
+        """tools/list on the open door (read-only): the real tool names and input schemas this token can call."""
+        with self._lock:
+            c = self._client
+        if c is None:
+            raise DoorError("the world door is closed (no session, no token, or stopped)")
+        return c.list_tools()
+
     def status(self) -> dict:
         return {"open": self.is_open, "run_id": self.run_id, "opened": self.opened, "calls": self.calls}
