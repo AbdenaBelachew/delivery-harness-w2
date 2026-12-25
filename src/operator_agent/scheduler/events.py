@@ -254,6 +254,8 @@ class Scheduler:
         traced as an operational event, audited, logged and surfaced as a risk; the next heartbeat tries again."""
         try:
             self.memsync.run()
+            from operator_agent.services import meeting_commitments
+            meeting_commitments.reconcile(self.db, self.memsync.mem)           # a booking whose commitment was not written (crash, failure) is repaired here
         except Exception as e:
             msg = f"{type(e).__name__}: {e}"[:300]
             risks.append(f"memory sync failed: {msg}")

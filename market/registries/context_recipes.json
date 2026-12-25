@@ -33,6 +33,7 @@
    {"name":"authoritative_terms","source":"pricing","max_tokens":300,"pinned":true},
    {"name":"pilot_terms","source":"pilot_terms","max_tokens":300,"pinned":true},
    {"name":"agreement","source":"agreement","max_tokens":500,"pinned":true},
+   {"name":"commitments","source":"commitments_detail","max_tokens":500,"pinned":true},
    {"name":"order_state","source":"order_state","max_tokens":400,"pinned":true},
    {"name":"required_order_fields","source":"order_fields","max_tokens":200,"pinned":true}]},
  "lead": {"max_tokens": 3500, "excluded": ["raw conversations", "prospect message bodies", "owner secrets"],

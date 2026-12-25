@@ -98,6 +98,19 @@ class ContextBuilder:
     def src_commitments(self, p):
         return [r["content"] for r in self.mem.read("prospect", p["prospect_id"], ["commitment"])]
 
+    def src_commitments_detail(self, p):
+        """This prospect's commitments from every agent, with where each came from, when it was recorded, which version it is and its status. A commitment already shown in the
+        `agreement` item (the acceptance that starts the pilot) is not repeated. Only the one prospect in `p`."""
+        shown = {r["content"].get("acceptance_ref") for r in self.mem.read("prospect", p["prospect_id"], ["agreement"])}
+        out = []
+        for r in self.mem.read("prospect", p["prospect_id"], ["commitment"]):
+            if r["memory_id"] in shown:
+                continue
+            c = r["content"]
+            out.append({"commitment": c, "status": (c.get("status") if isinstance(c, dict) else None) or "in_force", "source": r["source"], "provenance": r["provenance"],
+                        "recorded_at": r["created_at"], "version": r["version"], "earlier_versions_superseded": r["version"] - 1, "memory_id": r["memory_id"]})
+        return out
+
     def src_message_history(self, p):
         msgs = self.mem.read("prospect", p["prospect_id"], ["message"])
         sums = self.mem.read("prospect", p["prospect_id"], ["summary"])

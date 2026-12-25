@@ -21,6 +21,7 @@ from operator_agent.integrations.calendar import CalendarSandbox
 from operator_agent.integrations.mail import MailSandbox
 from operator_agent.integrations.factory import SimulatedWorldCredentials
 from operator_agent.scheduler.events import EventBus, Scheduler
+from operator_agent.services import meeting_commitments
 from operator_agent.services.exactly_once import ExactlyOnce
 from operator_agent.services.messenger import Messenger
 from operator_agent.services.pilots import PilotService
@@ -64,6 +65,7 @@ def build(db: OpDb | None = None, provider=None, market=None, factory=None, eo_h
     traces = TraceManager(db)
     bus = EventBus(db, now)
     mail, cal, eo = MailSandbox(db, now), CalendarSandbox(db, now), ExactlyOnce(db, eo_hook)
+    cal.on_change = lambda meeting_id: meeting_commitments.record(db, mem, meeting_id)      # a booking or cancellation becomes a commitment in the prospect's memory
     messenger = Messenger(mail, eo, mem, policy)
     pilots = PilotService(db, mem, factory, eo, bus, messenger, SimulatedWorldCredentials(), products) if factory else None
     tools = integration_tools(db, mem, products, bus, mail, cal, messenger, pilots, default_tools(db, mem, agents, products))

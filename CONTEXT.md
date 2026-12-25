@@ -19,7 +19,7 @@ Rules common to all agents
 | **Outreach** `agent-outreach` | 2500 | contact_rules (pinned 300); authoritative_offer (pinned 700); commitments (pinned 400); prospect_profile 500; message_history (untrusted, compactable, 800) |
 | **Conversation** `agent-conversation` | 4000 | authoritative_product (pinned 900); authoritative_pricing (pinned 300); owner_rules (pinned 300); commitments (pinned 500); prospect_profile 500; conversation (untrusted, compactable, 1500) |
 | **Sales and Scheduling** `agent-sales` | 3500 | authoritative_product (pinned 900); authoritative_pricing (pinned 300); owner_rules (pinned 300); commitments (pinned 500); prospect_profile 600; conversation (untrusted, compactable, 1000) |
-| **Pilot** `agent-pilot` | 2500 | authoritative_terms (pinned 300); pilot_terms (pinned 300); agreement (pinned 500); order_state (pinned 400); required_order_fields (pinned 200) |
+| **Pilot** `agent-pilot` | 2500 | authoritative_terms (pinned 300); pilot_terms (pinned 300); agreement (pinned 500); commitments (pinned 500; every agent's commitments for this prospect with source, time, version and status, minus the acceptance already shown as the agreement); order_state (pinned 400); required_order_fields (pinned 200) |
 
 Excluded per agent: Lead - raw conversations, prospect message bodies, owner secrets. Research - other prospects, pricing history, owner secrets, approval queue. Outreach - other prospects, internal scores of other prospects, owner secrets. Conversation - other prospects, owner secrets, internal margins. Sales - other prospects, owner secrets, internal margins, raw market data. Pilot - other prospects, conversation transcripts, owner secrets.
 

@@ -20,6 +20,15 @@ class BookingRefused(Exception):
 class CalendarSandbox:
     def __init__(self, db: OpDb, now: Callable[[], datetime] = lambda: datetime.now(timezone.utc), hours=HOURS, horizon_days: int = 14):
         self.db, self.now, self.hours, self.horizon = db, now, hours, horizon_days
+        self.on_change = None            # callable(meeting_id), set by assemble: records the booking or cancellation as a commitment in the prospect's memory
+
+    def _changed(self, meeting_id: str) -> None:
+        if self.on_change is None:
+            return
+        try:
+            self.on_change(meeting_id)
+        except Exception as e:      # the booking itself is already stored: never undo or hide it; the heartbeat re-derives the commitment from the calendar
+            self.db.audit("meeting_commitment_failed", meeting_id, f"{type(e).__name__}: {str(e)[:150]}")
 
     def _slots(self):
         d = self.now().replace(minute=0, second=0, microsecond=0)
@@ -66,12 +75,16 @@ class CalendarSandbox:
             raise BookingRefused("slot already booked (conflict)")
         self.db.execute("UPDATE op_meetings SET status='cancelled', cancelled_by='superseded', updated_at=? WHERE prospect_id=? AND status='proposed'", (utcnow(), prospect_id))
         self.db.audit("meeting_booked", prospect_id, slot_start)
+        self._changed(prop[0])
         return {"meeting_id": prop[0], "slot_start": slot_start, "status": "booked"}
 
     def cancel(self, meeting_id: str, by: str) -> bool:
         if by not in ("owner", "customer"):
             raise BookingRefused("only owner or customer may cancel")
-        return self.db.execute("UPDATE op_meetings SET status='cancelled', cancelled_by=?, updated_at=? WHERE meeting_id=? AND status='booked'", (by, utcnow(), meeting_id)).rowcount == 1
+        done = self.db.execute("UPDATE op_meetings SET status='cancelled', cancelled_by=?, updated_at=? WHERE meeting_id=? AND status='booked'", (by, utcnow(), meeting_id)).rowcount == 1
+        if done:
+            self._changed(meeting_id)
+        return done
 
     def booked(self) -> list[dict]:
         return [dict(meeting_id=r[0], prospect_id=r[1], slot_start=r[2]) for r in self.db.all("SELECT meeting_id, prospect_id, slot_start FROM op_meetings WHERE status='booked' ORDER BY slot_start")]
