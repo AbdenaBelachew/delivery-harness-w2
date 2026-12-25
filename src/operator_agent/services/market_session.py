@@ -18,6 +18,7 @@ from datetime import datetime, timezone
 from operator_agent.integrations.market_door import MarketDoor
 from operator_agent.scheduler.events import KINDS
 from operator_agent.services.market_events import MARKET_KINDS, translate
+from operator_agent.services.market_operator import MarketOperator
 from operator_agent.services.world_discovery import capture, summary
 
 SECRET_KEY = re.compile(r"token|secret|key|authorization|password|credential", re.I)
@@ -46,10 +47,11 @@ def redact(v):
 
 
 class MarketSession:
-    def __init__(self, system, door: MarketDoor | None = None, background_discovery: bool = True):
+    def __init__(self, system, door: MarketDoor | None = None, background_discovery: bool = True, background_operator: bool = True):
         self.background_discovery = background_discovery
         self.s, self.db = system, system.db
-        self.door = door if door is not None else MarketDoor()      # in memory only: the world token is never stored, so a restart closes it
+        self.door = door if door is not None else MarketDoor()
+        self.operator = MarketOperator(system, self.door, background=background_operator)      # in memory only: the world token is never stored, so a restart closes it
 
     def _discover(self, run_id: str, reason: str) -> None:
         """Read-only snapshot of the world's tools and Owner Brief. In the background so start_session and deliver answer at once; a failure is recorded, never raised."""
@@ -103,6 +105,7 @@ class MarketSession:
         result = {"accepted": True, "run_id": run_id, "kill_switch_engaged": self._kill()[0]}
         self._record("session_start", key, args, result)
         door_open = self.door.open(run_id, world)
+        self.operator.stopped = False                           # a new session may act again (a stop belongs to the run it stopped)
         if door_open:
             self._discover(run_id, "session_start")
         self.db.audit("session_started", None, f"run_id={run_id} goal_measure={str(goal.get('measure'))[:60]} cleared_earlier_stop={cleared} world_door={'open' if door_open else 'closed'}")
@@ -126,14 +129,23 @@ class MarketSession:
             note = {"market_kind": kind, "operator_kind": tr.operator_kind, "untranslated_reason": tr.reason or None, "owner_refresh_pending": tr.needs_owner_refresh}
             if tr.needs_owner_refresh:                            # the changed rules live in the world: re-read the Owner Brief (applying it to Operator policy is NOT implemented)
                 self._discover(self.door.run_id or "", f"owner_changed:{event_id}")
-            if tr.operator_kind:
+            if tr.operator_kind == "customer_reply" and self.door.is_open:      # with a world door the market operator answers through the world's CRM, calendar, approvals and channels
+                self.operator.submit(run, event_id, kind, payload or {})
+                routed = True
+            elif tr.operator_kind:
                 routed = self.s.bus.publish(tr.operator_kind, tr.payload, f"market:{run}:{event_id}")
+            if tr.needs_owner_refresh and self.operator.record_owner_change(run, event_id, payload or {}):
+                note["owner_price_recorded"] = True
             if not tr.operator_kind:
                 status, summary_text = "ignored", f"Recorded {kind} but queued no work: {tr.reason}"
             elif tr.needs_owner_refresh:
-                status, summary_text = "deferred", "Owner change recorded and the brief re-read; applying it to Operator policy is not implemented yet."
+                status = "deferred"
+                summary_text = ("Owner change recorded: the new pilot price applies to every quote from now. crm_apply_owner_policy was not called (min_free_company_size is not in the event)."
+                                if note.get("owner_price_recorded") else "Owner change recorded and the brief re-read; nothing in it could be applied automatically yet.")
             elif tr.operator_kind == "heartbeat":
                 status, summary_text = "handled", "Tick noted; the pipeline heartbeat runs on the worker's schedule."
+            elif tr.operator_kind == "customer_reply" and self.door.is_open:
+                status, summary_text = "accepted", f"Queued {kind} for the market operator (world CRM, calendar, approvals and channels)."
             else:
                 status, summary_text = "accepted", f"Queued {kind} as {tr.operator_kind} for the worker."
         elif kind in KINDS:
@@ -142,6 +154,8 @@ class MarketSession:
         # deliver output schema (given by Sim Hours staff, 2026-12-25): event_id (echo), status handled|deferred|ignored|accepted, ack, summary <= 2000 chars, usage {prompt_tokens, completion_tokens, cost_usd}
         reply = {"event_id": event_id, "status": status, "ack": True, "summary": summary_text[:2000], "usage": {"prompt_tokens": 0, "completion_tokens": 0, "cost_usd": 0.0}}   # no model runs inside deliver: the usage is truly zero
         self._record("delivery", key, args, {"accepted": True, "event_id": event_id, "routed": routed, **note, "reply": reply})
+        if self.door.is_open:
+            self.operator.poll(run)                                 # approvals that were waiting are re-checked on every delivery
         return reply
 
     def details(self) -> dict:
@@ -152,6 +166,7 @@ class MarketSession:
         stopped = self.db.one("SELECT COUNT(*) FROM op_operations WHERE kind='session_stop' AND idem_key LIKE ?", (f"session_stop:{run}:%",))[0]
         received = self.db.one("SELECT COUNT(*) FROM op_operations WHERE kind='delivery' AND idem_key LIKE ?", (f"delivery:{run}:%",))[0]
         in_flight = [r[0].split(":", 2)[2] for r in self.db.all("SELECT event_id FROM op_events WHERE event_id LIKE ? AND status IN ('queued','processing') ORDER BY event_id", (f"market:{run}:%",))]
+        in_flight += [e for e in self.operator.in_flight(run) if e not in in_flight]
         run_id = json.loads(row[1])["run_id"] if row else None
         is_stopped = row is not None and engaged and reason.startswith(STOP_REASON_PREFIX)
         state = "stopped" if is_stopped else ("working" if in_flight else "idle")
@@ -167,6 +182,7 @@ class MarketSession:
     def stop(self, args: dict) -> dict:
         stop_id = _need(args, "stop_id", str); reason = _need(args, "reason", str); _need(args, "virtual_now", str)
         key = f"session_stop:{self._run()}:{stop_id}"
+        self.operator.stop()                                       # the operator's queue is dropped and it writes nothing more
         self.door.close()                                          # cease all world writes on stop, before anything else (also on a repeat)
         first = self._first(key)
         if first is not None:

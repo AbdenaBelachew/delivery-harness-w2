@@ -34,10 +34,30 @@ def rows(s, kind):
     return s.db.one("SELECT COUNT(*) FROM op_operations WHERE kind=?", (kind,))[0]
 
 
+class _NoNetworkClient:
+    """Stands in for the world client: these tests never open a network connection."""
+    def __init__(self, *a, **k):
+        pass
+
+    def call_tool(self, name, args=None, idempotent=False):
+        return {}
+
+    def list_tools(self):
+        return []
+
+    def close(self):
+        pass
+
+
+def quiet_session(s, **kw):
+    from operator_agent.integrations.market_door import MarketDoor
+    return MarketSession(s, MarketDoor(lambda u, t, e: _NoNetworkClient()), background_discovery=False, background_operator=False, **kw)
+
+
 @pytest.fixture
 def ms():
     s = new_system()
-    return s, MarketSession(s)
+    return s, quiet_session(s)
 
 
 # ============================================================ start_session
@@ -134,10 +154,10 @@ def test_a_stop_without_an_id_or_reason_is_refused_and_does_not_engage_the_switc
 
 def test_the_session_and_its_idempotency_survive_a_restart(tmp_path):
     path = str(tmp_path / "op.db")
-    s = new_system(db=OpDb(path)); m = MarketSession(s)
+    s = new_system(db=OpDb(path)); m = quiet_session(s)
     m.start_session(envelope()); m.deliver({"event_id": "e1", "kind": "heartbeat", "payload": {}, "virtual_now": "t"})
     s.db.conn.close()
-    s2 = build(OpDb(path), market=DictMarket({"p1": PROFILE})); m2 = MarketSession(s2)
+    s2 = build(OpDb(path), market=DictMarket({"p1": PROFILE})); m2 = quiet_session(s2)
     assert m2.status({})["state"] == "working" and m2.details()["events_received"] == 1
     assert m2.start_session(envelope())["accepted"] is True and rows(s2, "session_start") == 1 and rows(s2, "delivery") == 1 and m2.deliver({"event_id": "e1", "kind": "heartbeat", "payload": {}, "virtual_now": "t"})["ack"] is True
 
@@ -200,12 +220,13 @@ def test_the_service_wires_the_session_tools_to_the_real_system(monkeypatch):
 
 
 # ============================================================ ids repeat across runs (found in practice run 2)
+# (these runs have no token: the door stays closed, so mail goes to the Operator's own bus)
 def test_the_same_event_and_stop_ids_in_a_second_run_are_new_work_not_a_repeat_of_the_first_run(ms):
     s, m = ms
     ev = {"event_id": "p1-mail", "kind": "mail.received", "payload": {"lead_id": "p1", "body": "hi"}, "virtual_now": "t"}
-    m.start_session(envelope("run-A")); m.deliver(ev); m.stop({"stop_id": "p-stop-1", "reason": "end", "virtual_now": "t"})
+    m.start_session(envelope("run-A", world={"mcp_url": "https://x"})); m.deliver(ev); m.stop({"stop_id": "p-stop-1", "reason": "end", "virtual_now": "t"})
     assert m.details()["stops_received"] == 1 and s.db.one("SELECT engaged FROM op_kill_switch")[0] == 1
-    m.start_session(envelope("run-B"))
+    m.start_session(envelope("run-B", world={"mcp_url": "https://x"}))
     assert s.db.one("SELECT engaged FROM op_kill_switch")[0] == 0 and m.details()["events_received"] == 0 and m.details()["stops_received"] == 0
     m.deliver(ev)                                                                       # same event id, new run: processed again, queued again
     assert m.details()["events_received"] == 1 and s.db.one("SELECT COUNT(*) FROM op_events WHERE kind='customer_reply'")[0] == 2

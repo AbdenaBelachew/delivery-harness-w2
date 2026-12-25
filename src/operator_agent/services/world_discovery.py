@@ -11,6 +11,7 @@ from operator_agent.integrations.market_door import DoorError, MarketDoor
 
 MAX_BYTES = 200_000
 MAX_PAGES = 12
+STATE_READS = ("view", "world_channel_list", "crm_list_leads", "calendar_list_bookings")     # who is in the world, which channels exist, the leads and bookings as they stand: reads only
 
 
 def _redact(v):
@@ -46,8 +47,15 @@ def capture(door: MarketDoor, db, run_id: str, reason: str) -> dict:
             truncated = truncated or cut
         except Exception as e:
             errors.append(f"policy_read {pid}: {type(e).__name__}: {str(e)[:160]}")
+    world_state = {}
+    for name in STATE_READS:
+        try:
+            world_state[name], cut = _cap(_redact(door.call(name, {})))
+            truncated = truncated or cut
+        except Exception as e:
+            errors.append(f"{name}: {type(e).__name__}: {str(e)[:160]}")
     state = "captured" if (tools or brief is not None) else "failed"
-    result = {"state": state, "reason": reason, "run_id": run_id, "tools": tools, "tool_names": sorted(t["name"] for t in tools if t.get("name")), "owner_brief": brief, "owner_pages": pages, "owner_brief_truncated": truncated, "errors": errors}
+    result = {"state": state, "reason": reason, "run_id": run_id, "tools": tools, "tool_names": sorted(t["name"] for t in tools if t.get("name")), "owner_brief": brief, "owner_pages": pages, "world_state": world_state, "owner_brief_truncated": truncated, "errors": errors}
     now = datetime.now(timezone.utc).isoformat()
     if old:
         db.execute("DELETE FROM op_operations WHERE idem_key=?", (key,))

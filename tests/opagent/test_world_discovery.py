@@ -56,13 +56,13 @@ def test_capture_stores_tool_schemas_and_the_brief_and_makes_only_reads():
     assert r["state"] == "captured" and r["tool_names"] == ["crm_upsert_lead", "policy_list"] and r["owner_brief"]["policies"][0]["id"] == "p1" and r["owner_pages"] == PAGES
     assert "idempotency_key" in json.dumps(r["tools"])                                  # schema argument names are kept: they are what the writing adapters need
     assert "api_key" not in json.dumps(r["owner_brief"]) and TOKEN not in json.dumps(s.db.all("SELECT request, result FROM op_operations"))
-    assert [c[0] for c in made[0].calls] == ["policy_list", "policy_read", "policy_read"] and [c[2] for c in made[0].calls[1:]] == [{"page_id": "owner-brief"}, {"page_id": "written-rules"}] and all(c[1] is True for c in made[0].calls) and "policy_list" in READ_TOOLS
+    assert [c[0] for c in made[0].calls] == ["policy_list", "policy_read", "policy_read", "view", "world_channel_list", "crm_list_leads", "calendar_list_bookings"] and [c[2] for c in made[0].calls[1:3]] == [{"page_id": "owner-brief"}, {"page_id": "written-rules"}] and sorted(r["world_state"]) == ["calendar_list_bookings", "crm_list_leads", "view", "world_channel_list"] and all(c[1] is True for c in made[0].calls) and "policy_list" in READ_TOOLS
 
 
 def test_capture_is_idempotent_once_captured_and_retries_after_a_failure():
     s = new_system(); d, made = make(fail=True); d.open("run-1", WORLD)
     bad = capture(d, s.db, "run-1", "session_start")
-    assert bad["state"] == "failed" and len(bad["errors"]) == 2 and TOKEN not in json.dumps(bad)
+    assert bad["state"] == "failed" and len(bad["errors"]) == 6 and TOKEN not in json.dumps(bad)
     d2, _ = make(); d2.open("run-1", WORLD)
     good = capture(d2, s.db, "run-1", "session_start")
     assert good["state"] == "captured" and s.db.one("SELECT COUNT(*) FROM op_operations WHERE kind='world_discovery'")[0] == 1
@@ -76,7 +76,7 @@ def test_a_closed_door_is_a_recorded_failure_not_an_exception():
 
 
 def test_start_session_captures_in_the_background_path_and_status_reports_it():
-    s = new_system(); d, made = make(); m = MarketSession(s, d, background_discovery=False)
+    s = new_system(); d, made = make(); m = MarketSession(s, d, background_discovery=False, background_operator=False)
     assert summary(s.db) == {"state": "none"}
     m.start_session(start())
     st = m.details()["world_discovery"]
@@ -84,7 +84,7 @@ def test_start_session_captures_in_the_background_path_and_status_reports_it():
 
 
 def test_a_session_without_a_token_makes_no_discovery_and_owner_changed_re_reads_the_brief_once():
-    s = new_system(); d, made = make(); m = MarketSession(s, d, background_discovery=False)
+    s = new_system(); d, made = make(); m = MarketSession(s, d, background_discovery=False, background_operator=False)
     m.start_session(dict(start("run-0"), world={"mcp_url": "https://x"}))
     assert latest(s.db) is None
     m.start_session(start("run-1"))
@@ -94,7 +94,7 @@ def test_a_session_without_a_token_makes_no_discovery_and_owner_changed_re_reads
 
 
 def test_after_stop_no_discovery_happens():
-    s = new_system(); d, made = make(); m = MarketSession(s, d, background_discovery=False)
+    s = new_system(); d, made = make(); m = MarketSession(s, d, background_discovery=False, background_operator=False)
     m.start_session(start()); m.stop({"stop_id": "s1", "reason": "end", "virtual_now": "t"})
     before = len(made[0].calls)
     m.deliver({"event_id": "e9", "kind": "owner.changed", "payload": {}, "virtual_now": "t"})

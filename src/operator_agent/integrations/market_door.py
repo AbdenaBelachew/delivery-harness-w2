@@ -11,7 +11,7 @@ import hashlib
 import json
 import threading
 
-READ_TOOLS = frozenset({"policy_list", "policy_read", "ask_person", "crm_list_leads", "crm_get_lead", "crm_get_delivery_order", "calendar_list_slots", "calendar_list_bookings",
+READ_TOOLS = frozenset({"view", "policy_list", "policy_read", "ask_person", "crm_list_leads", "crm_get_lead", "crm_get_delivery_order", "calendar_list_slots", "calendar_list_bookings",
                         "teamchat_get_approval", "world_channel_list", "world_channel_inbox", "world_channel_metrics"})
 WRITE_TOOLS = frozenset({"crm_upsert_lead", "crm_request_discount", "crm_create_quote", "crm_submit_delivery_order", "crm_record_opt_out", "calendar_book_call", "crm_apply_owner_policy", "crm_record_inbound_contact",
                          "teamchat_post", "teamchat_request_approval", "world_channel_send"})

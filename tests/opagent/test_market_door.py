@@ -109,7 +109,7 @@ def record(s, event_id):
 
 
 def test_start_opens_the_door_without_storing_the_token_and_stop_closes_it():
-    s = new_system(); d, made = door(); m = MarketSession(s, d)
+    s = new_system(); d, made = door(); m = MarketSession(s, d, background_discovery=False, background_operator=False)
     m.start_session(start())
     assert d.is_open and m.details()["world_door"] == "open"
     assert TOKEN not in json.dumps(s.db.all("SELECT request, result FROM op_operations")) and TOKEN not in json.dumps(s.db.all("SELECT detail FROM op_audit"))
@@ -121,7 +121,7 @@ def test_start_opens_the_door_without_storing_the_token_and_stop_closes_it():
 
 
 def test_deliver_translates_market_kinds_into_operator_events_and_records_why_when_it_cannot():
-    s = new_system(); m = MarketSession(s, door()[0]); m.start_session(start())
+    s = new_system(); m = MarketSession(s, door()[0], background_discovery=False, background_operator=False); m.start_session(start(world={"mcp_url": "https://x"}))      # no token: closed door, the Operator's own bus
     m.deliver({"event_id": "e1", "kind": "mail.received", "payload": {"lead_id": "p1", "body": "hello"}, "virtual_now": "t"})
     assert record(s, "e1")["routed"] is True and record(s, "e1")["operator_kind"] == "customer_reply" and s.db.one("SELECT kind FROM op_events WHERE event_id='market:run-1:e1'")[0] == "customer_reply"
     m.deliver({"event_id": "e2", "kind": "mail.received", "payload": {"subject": "?"}, "virtual_now": "t"})
