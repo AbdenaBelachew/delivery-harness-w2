@@ -176,9 +176,12 @@ class MarketOperator:
             return "deferred", f"Could not finish automatically ({outcome[6:]}); {'the lead was handed to the owner' if handed_off else 'the lead was NOT handed to the owner'}."
         return STATUS.get(outcome, "deferred"), SUMMARY.get(outcome, outcome).format(person=person or "the prospect")
 
-    def poll(self, run: str) -> None:
-        """Re-check every approval that is still waiting; an approved one places the quote and the order, a rejected one goes to the owner."""
-        with self._lock:
+    def poll(self, run: str, wait: bool = True) -> None:
+        """Re-check every approval that is still waiting; an approved one places the quote and the order, a rejected one goes to the owner.
+        With wait=False the check is skipped when the operator is busy, so a finished delivery is not held back; the approval poller asks again."""
+        if not self._lock.acquire(blocking=wait):
+            return
+        try:
             if self.stopped:
                 return
             for key, res in self.db.all("SELECT idem_key, result FROM op_operations WHERE kind='market_event' AND state='executed' AND idem_key LIKE ?", (f"market_event:{run}:%",)):
@@ -203,6 +206,8 @@ class MarketOperator:
                     if self.db.one("SELECT 1 FROM op_operations WHERE idem_key=?", (f"market_step:{run}:{eid}:order",)) is None and "invalid" not in str(e).lower():
                         continue                                      # a transient failure: asked again on the next poll
                     self._record_event(run, eid, "failed", {"outcome": f"error:{type(e).__name__}"})
+        finally:
+            self._lock.release()
 
     def _tell_not_ordered(self, run, eid, w, why):
         """The prospect was told their pilot was waiting for approval, so they are told when it will not happen."""

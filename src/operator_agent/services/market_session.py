@@ -247,7 +247,7 @@ class MarketSession:
         reply = {"event_id": event_id, "status": status, "ack": True, "summary": summary_text[:2000], "usage": {"prompt_tokens": 0, "completion_tokens": 0, "cost_usd": 0.0}}   # no model runs inside deliver: the usage is truly zero
         self._record("delivery", key, args, {"accepted": True, "event_id": event_id, "routed": routed, **note, "reply": reply})
         if self.door.is_open:
-            self.operator.poll(run)                                 # approvals that were waiting are re-checked on every delivery
+            self.operator.poll(run, wait=False)                     # waiting approvals are re-checked on every delivery, but never at the cost of holding back its reply
         return reply
 
     def details(self) -> dict:

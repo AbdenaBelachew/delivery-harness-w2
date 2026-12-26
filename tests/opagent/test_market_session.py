@@ -267,6 +267,42 @@ def test_a_retry_returns_the_cached_reply_exactly(ms):
     assert json.dumps(again, sort_keys=True) == json.dumps(first, sort_keys=True) and rows(s, "delivery") == 1
 
 
+def test_a_busy_operator_does_not_hold_back_a_reply_and_the_waiting_approval_is_finished_later():
+    import threading
+    from operator_agent.integrations.market_door import MarketDoor
+    from tests.opagent.test_market_operator import NEEDS, FakeDoor
+    s = new_system(); d = FakeDoor(); d.owner_says = NEEDS
+    m = MarketSession(s, MarketDoor(lambda u, t, e: d), background_discovery=False)
+    m.start_session(envelope(world={"mcp_url": "https://x", "operator_token": "T"}))
+    m.deliver({"event_id": "p1-mail", "kind": "mail.received", "payload": {"lead_id": "p1", "from_person": "p1_cto", "subject": "Pilot", "body": "Please order the pilot for week-2."}, "virtual_now": "t"})
+    assert m.operator.in_flight("run-1") == ["p1-mail"]                      # waiting for the owner's approval
+    d.approval = "approved"
+
+    held, release = threading.Event(), threading.Event()
+
+    def busy():                                                              # stands for the session-start owner round, which holds the lock while it asks
+        with m.operator._lock:
+            held.set()
+            release.wait(10)
+
+    replies = []
+    holder = threading.Thread(target=busy, daemon=True)
+    delivery = threading.Thread(target=lambda: replies.append(m.deliver({"event_id": "e2", "kind": "something.else", "virtual_now": "t"})), daemon=True)     # needs no lock for its own work
+    holder.start()
+    assert held.wait(5)
+    try:
+        delivery.start()
+        delivery.join(3)
+        assert not delivery.is_alive() and replies[0]["event_id"] == "e2"    # answered while the lock is still held
+        assert "crm_submit_delivery_order" not in d.tools()                  # the approval check was skipped, not run alongside the holder
+    finally:
+        release.set()
+        holder.join(5)
+        delivery.join(5)
+    m.operator.poll("run-1")                                                 # the next check (the 4 s poller) finishes it
+    assert d.of("crm_submit_delivery_order")[0]["approval_id"] == "apr-1" and m.operator.in_flight("run-1") == []
+
+
 def test_status_matches_the_staff_schema_with_strings_only_in_in_flight(ms):
     s, m = ms
     st = m.status({})
