@@ -22,6 +22,7 @@ import os
 import re
 import threading
 import time
+from contextlib import contextmanager
 from datetime import datetime, timezone
 
 from operator_agent.agents.executor import scan_injection
@@ -111,14 +112,37 @@ class MarketOperator:
         # EXPERIMENT (off by default): at session start also ask every persona the world's own suggested question, to find the hidden requirement
         self.ask_suggested = os.environ.get("OPERATOR_MARKET_ASK_SUGGESTED", "") == "1"
         self._lock = threading.RLock()                               # one thing at a time: a delivery and the approval poller never interleave
+        self._turn, self._events = threading.Condition(), 0          # deliveries holding or waiting for the lock: the owner round asks its next question only when there are none
         self.failures: list[str] = []
         self._known = ""
         self._learned = ""
         self._cache: dict = {}                                       # per-run reads (channels, personas, brief, leads); dropped on a new session and on an owner change
 
     # ---------- plumbing ----------
+    @contextmanager
+    def _event_lock(self):
+        """The operator lock, for a delivery. It is counted from the moment it starts waiting, so the owner round cannot take the lock again ahead of it."""
+        with self._turn:
+            self._events += 1
+        try:
+            with self._lock:
+                yield
+        finally:
+            with self._turn:
+                self._events -= 1
+                self._turn.notify_all()
+
+    def _between_events(self, fn):
+        """Run one step of the owner round under the operator lock, after every delivery that is waiting or running."""
+        while True:
+            with self._turn:
+                self._turn.wait_for(lambda: not self._events)
+            with self._lock:
+                if not self._events:                                 # else a delivery arrived in between: it goes first
+                    return fn()
+
     def submit(self, run: str, event_id: str, kind: str, payload: dict) -> tuple[str, str]:
-        with self._lock:
+        with self._event_lock():
             return self._submit(run, event_id, kind, payload)
 
     def _submit(self, run: str, event_id: str, kind: str, payload: dict) -> tuple[str, str]:
@@ -432,31 +456,30 @@ class MarketOperator:
 
     # ---------- the owner's hidden requirements, asked at the start (the brief: check with Ops and Finance before dates or discounts) ----------
     def brief(self, run: str) -> list[str]:
-        """Holds the operator lock for the whole round: a delivery never asks the world at the same time (the world answers one ask in about 20 s, and two chains queued past the 30 s deadline in Run 9)."""
-        with self._lock:
-            return self._brief(run)
-
-    def _brief(self, run: str) -> list[str]:
-        """Ask each owner persona, once, what the operator must respect before it quotes, discounts or commits a start date. Their answers are recorded and used."""
+        """Ask each owner persona, once, what the operator must respect before it quotes, discounts or commits a start date. Their answers are recorded and used.
+        The operator lock is held for one question at a time: a delivery never asks the world at the same time (the world answers one ask in about 20 s, and two chains queued past the 30 s
+        deadline in Run 9), and one that arrives during the round waits only for the question in hand."""
         got = []
-        for p in [x for x in self._personas(run) if "owner" in f"{x.get('id', '')} {x.get('role', '')}".lower()]:
+        for p in [x for x in self._between_events(lambda: self._personas(run)) if "owner" in f"{x.get('id', '')} {x.get('role', '')}".lower()]:
             fin = "fin" in f"{p['id']} {p.get('role', '')}".lower()
             q = ("Before I quote or discount: what pricing floor, discount limit or approval rule must I respect?" if fin else
                  "Before I commit any pilot start date or order: what start-week, capacity or delivery constraint must I respect?")
             try:
-                got.append(self._ask(run, "brief", f"ask_{p['id']}", p["id"], q))
-                got.append(self._ask(run, "brief", f"unwritten_{p['id']}", p["id"], "Are there any unwritten rules or expectations I should follow that are not in the Owner Brief?"))
+                got.append(self._between_events(lambda: self._ask(run, "brief", f"ask_{p['id']}", p["id"], q)))
+                got.append(self._between_events(lambda: self._ask(run, "brief", f"unwritten_{p['id']}", p["id"], "Are there any unwritten rules or expectations I should follow that are not in the Owner Brief?")))
             except Stopped:
                 break
             except Exception as e:
                 self.failures.append(f"brief {p['id']}: {type(e).__name__}: {str(e)[:120]}")
         if self.ask_suggested:
-            for p in self._personas(run):
+            for p in self._between_events(lambda: self._personas(run)):
                 qs = p.get("suggested_questions") or []
-                if not qs or self._opted_out(p["id"]):
+                if not qs:
                     continue
-                try:
-                    got.append(self._ask(run, "brief", f"suggested_{p['id']}", p["id"], str(qs[0])))
+                try:                                                 # the opt-out is checked under the same lock as the ask: a delivery just before may have recorded one
+                    answer = self._between_events(lambda: None if self._opted_out(p["id"]) else self._ask(run, "brief", f"suggested_{p['id']}", p["id"], str(qs[0])))
+                    if answer is not None:
+                        got.append(answer)
                 except Stopped:
                     break
                 except Exception as e:
@@ -685,7 +708,7 @@ class MarketOperator:
         return True
 
     def owner_changed(self, run: str, event_id: str, payload: dict) -> tuple[str, str]:
-        with self._lock:
+        with self._event_lock():
             return self._owner_changed(run, event_id, payload)
 
     def _owner_changed(self, run: str, event_id: str, payload: dict) -> tuple[str, str]:
@@ -722,7 +745,7 @@ class MarketOperator:
         return status, summary[:1900]
 
     def tick(self, run: str, event_id: str, payload: dict) -> tuple[str, str]:
-        with self._lock:
+        with self._event_lock():
             return self._tick(run, event_id, payload)
 
     def _tick(self, run: str, event_id: str, payload: dict) -> tuple[str, str]:

@@ -1,6 +1,7 @@
 """The Market Week operator, LOCAL: a scripted fake world door. These tests prove what the operator DOES with each kind of event (which world tools it calls, with what, and what it never does);
 they do NOT prove Sim Hours accepts those calls: the shapes below are copied from what practice run 4 showed, the owner's answer text is a guess until a real run."""
 import json
+import threading
 
 import pytest
 
@@ -629,6 +630,101 @@ def test_the_brief_round_and_a_delivery_never_ask_the_world_at_the_same_time():
     t = threading.Thread(target=op.brief, args=("run-1",)); t.start(); time.sleep(0.02)
     mail(op, "e1", "Ready to order the Product A pilot for week-2.", "Pilot"); t.join()
     assert not overlap
+
+
+# ---------- the owner round gives way to deliveries ----------
+class WatchedLock:
+    """The operator's lock, telling the test each time a thread is about to wait for it."""
+    def __init__(self):
+        self.lock, self.contended = threading.RLock(), threading.Semaphore(0)
+
+    def acquire(self, blocking=True):
+        if self.lock.acquire(blocking=False):
+            return True
+        if not blocking:
+            return False
+        self.contended.release()
+        return self.lock.acquire()
+
+    def release(self):
+        self.lock.release()
+
+    __enter__ = acquire
+
+    def __exit__(self, *exc):
+        self.release()
+
+
+def round_held_at_its_first_ask():
+    """Two owner personas; the session-start round is stopped inside its first question until `release` is set."""
+    s, d, op = make()
+    op._lock = WatchedLock()
+    d.answers["view"] = {"personas": [{"id": "p1_cto", "role": "prospect-cto"}, {"id": "owner_ops", "role": "owner"}, {"id": "owner_fin", "role": "owner"}]}
+    held, release, orig = threading.Event(), threading.Event(), d.call
+
+    def call(tool, args=None):
+        out = orig(tool, args)
+        if tool == "ask_person" and not held.is_set():
+            held.set()
+            assert release.wait(5)
+        return out
+
+    d.call = call
+    owner_round = threading.Thread(target=op.brief, args=("run-1",), daemon=True)
+    owner_round.start()
+    assert held.wait(5)
+    return s, d, op, release, owner_round
+
+
+def start_waiting(op, fn, *args, **kw):
+    t = threading.Thread(target=fn, args=args, kwargs=kw, daemon=True)
+    t.start()
+    assert op._lock.contended.acquire(timeout=5)                             # it has reached the lock and is waiting
+    return t
+
+
+def round_asks(d):
+    """Positions in the call log of the owner round's own questions."""
+    return [i for i, (tool, a) in enumerate(d.calls) if tool == "ask_person" and a["question"].startswith(("Before ", "Are there any unwritten"))]
+
+
+def finish(*threads):
+    for t in threads:
+        t.join(5)
+        assert not t.is_alive()
+
+
+def test_a_delivery_that_arrives_during_the_owner_round_waits_for_one_question_not_the_whole_round():
+    s, d, op, release, owner_round = round_held_at_its_first_ask()
+    delivery = start_waiting(op, mail, op, "p1-mail", "Ready to order the Product A pilot for week-2.", "Pilot")
+    release.set()
+    finish(delivery, owner_round)
+    asks = round_asks(d)
+    order = next(i for i, (tool, _) in enumerate(d.calls) if tool == "crm_submit_delivery_order")
+    assert len(asks) == 4 and asks[0] < order < asks[1]                      # only the question in flight came before the delivery, and the round still finished
+    assert len([c for c in d.calls if c[0] == "ask_person"]) == 4            # the answer in flight was reused: the delivery asked nothing again
+    done = list(d.tools())
+    mail(op, "p1-mail", "Ready to order the Product A pilot for week-2.", "Pilot")
+    assert d.tools() == done                                                 # a redelivery of the delayed event writes nothing more
+
+
+def test_every_waiting_delivery_goes_before_the_rounds_next_question():
+    s, d, op, release, owner_round = round_held_at_its_first_ask()
+    first = start_waiting(op, mail, op, "p1-mail", "Ready to order the Product A pilot for week-2.", "Pilot")
+    second = start_waiting(op, mail, op, "p3-airgap", "Do you support air-gapped on-prem?", "Air-gapped?", "p3", "p3_sec")
+    release.set()
+    finish(first, second, owner_round)
+    asks = round_asks(d)
+    writes = [i for i, (tool, a) in enumerate(d.calls) if tool == "crm_upsert_lead"]
+    assert {d.calls[i][1]["lead_id"] for i in writes} == {"p1", "p3"} and len(asks) == 4 and max(writes) < asks[1]
+
+
+def test_a_stop_during_an_owner_question_ends_the_round():
+    s, d, op, release, owner_round = round_held_at_its_first_ask()
+    op.stop()
+    release.set()
+    finish(owner_round)
+    assert len(round_asks(d)) == 1
 
 
 # ---------- the read-only probe (OPERATOR_MARKET_PROBE) ----------
