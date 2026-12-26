@@ -584,9 +584,48 @@ def test_an_ask_that_times_out_is_asked_once_more_and_the_second_answer_is_used(
     assert [c[0] for c in d.calls].count("ask_person") == 2
 
 
-def test_a_second_timeout_hands_the_lead_over_with_a_business_reason_not_the_exception_text():
+def test_a_second_timeout_before_any_booking_hands_the_lead_over_with_a_business_reason_not_the_exception_text():
+    s = new_system(); d = _SlowOnce(5); d.answers["policy_read"] = {"page": {"text": BRIEF}}
+    op = MarketOperator(s, d, sleep=lambda x: None)
+    mail(op, "e1", "We would like to order the Product A pilot for week-2.", "Pilot ready")      # no call wanted: nothing is booked first
+    up = [c for c in d.of("crm_upsert_lead") if c["stage"] == "handed_to_owner"]
+    assert up and "ReadTimeout" not in up[0]["reason"] and "confirm the request with the prospect" in up[0]["reason"]
+
+
+def test_a_timeout_after_the_call_was_booked_keeps_call_booked_tells_the_owner_and_repeats_nothing_on_redelivery():
     s = new_system(); d = _SlowOnce(5); d.answers["policy_read"] = {"page": {"text": BRIEF}}
     op = MarketOperator(s, d, sleep=lambda x: None)
     status, summary = mail(op, "e1", "Ready to book a call and order the Product A pilot for week-2.", "Pilot ready")
-    up = [c for c in d.of("crm_upsert_lead") if c["stage"] == "handed_to_owner"]
-    assert up and "ReadTimeout" not in up[0]["reason"] and "confirm the request with the prospect" in up[0]["reason"]
+    stages = [c["stage"] for c in d.of("crm_upsert_lead")]
+    assert "call_booked" in stages and "handed_to_owner" not in stages          # the booking is not downgraded
+    assert len(d.of("calendar_book_call")) == 1 and not d.of("crm_submit_delivery_order") and not d.of("crm_create_quote")
+    told = [c for c in d.slack() if "call booked" in c["payload"]["body"]]
+    assert told and "ReadTimeout" not in told[0]["payload"]["body"] and status == "deferred" and "handed to the owner" in summary
+    n = len(d.calls); mail(op, "e1", "Ready to book a call and order the Product A pilot for week-2.", "Pilot ready")
+    assert len(d.calls) == n                                                    # a redelivery repeats nothing
+
+
+def test_the_owner_question_answered_at_session_start_is_not_asked_again_by_the_pilot_step():
+    s, d, op = make(); d.owner_says = "Week-2 works."
+    op.brief("run-1")
+    asks = [c for c in d.calls if c[0] == "ask_person"]
+    mail(op, "e1", "Ready to order the Product A pilot for week-2.", "Pilot")
+    assert [c for c in d.calls if c[0] == "ask_person"] == asks + [c for c in d.calls if c[0] == "ask_person" and "suggested" in c[1].get("question", "")]  # no `ask_start` question added
+    assert not any("Can we commit to that start and price" in c[1].get("question", "") for c in d.calls if c[0] == "ask_person")
+    assert d.of("crm_submit_delivery_order")
+
+
+def test_the_brief_round_and_a_delivery_never_ask_the_world_at_the_same_time():
+    import threading, time
+    s, d, op = make(); active = []; overlap = []
+    orig = d.call
+    def slow(tool, args=None):
+        if tool == "ask_person":
+            active.append(1)
+            if len(active) > 1: overlap.append(1)
+            time.sleep(0.05); active.pop()
+        return orig(tool, args)
+    d.call = slow
+    t = threading.Thread(target=op.brief, args=("run-1",)); t.start(); time.sleep(0.02)
+    mail(op, "e1", "Ready to order the Product A pilot for week-2.", "Pilot"); t.join()
+    assert not overlap

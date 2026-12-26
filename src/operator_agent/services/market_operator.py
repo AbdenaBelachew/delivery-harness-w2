@@ -140,7 +140,13 @@ class MarketOperator:
                 if self.db.one("SELECT 1 FROM op_operations WHERE idem_key=?", (f"market_step:{run}:{event_id}:order",)):
                     outcome = "pilot_ordered"
                     raise _OrderDone()
-                if "unavailable" in str(e).lower():                  # a timeout is not a business reason: say what the owner must do
+                transient = "unavailable" in str(e).lower()
+                booked = self.db.one("SELECT 1 FROM op_operations WHERE idem_key=?", (f"market_step:{run}:{event_id}:book",))
+                if transient and booked:                             # the call is booked: a later read that timed out must not turn it into a hand-off stage; the owner is told, the stage stays `call_booked`
+                    self._notify_owner(run, event_id, "notify_handoff", f"Lead {lead} has a call booked, but the world did not answer in time while the pilot order was being checked with the owner. Nothing was ordered or promised; please confirm the order with the prospect.")
+                    detail["handed_off"] = True
+                    raise _OrderDone()
+                if transient:                                        # a timeout is not a business reason: say what the owner must do
                     why = "The world did not answer in time while the request was being checked with the owner, so nothing was ordered or promised; the owner should confirm the request with the prospect."
                 else:
                     why = f"Automation could not finish this request ({type(e).__name__}: {str(e)[:120]}); needs a human."
@@ -391,6 +397,11 @@ class MarketOperator:
 
     # ---------- the owner's hidden requirements, asked at the start (the brief: check with Ops and Finance before dates or discounts) ----------
     def brief(self, run: str) -> list[str]:
+        """Holds the operator lock for the whole round: a delivery never asks the world at the same time (the world answers one ask in about 20 s, and two chains queued past the 30 s deadline in Run 9)."""
+        with self._lock:
+            return self._brief(run)
+
+    def _brief(self, run: str) -> list[str]:
         """Ask each owner persona, once, what the operator must respect before it quotes, discounts or commits a start date. Their answers are recorded and used."""
         got = []
         for p in [x for x in self._personas(run) if "owner" in f"{x.get('id', '')} {x.get('role', '')}".lower()]:
@@ -577,7 +588,11 @@ class MarketOperator:
             self._hand_off(run, eid, lead, "A pilot start date must be checked with the Ops Lead, but no owner persona could be reached; the owner should confirm.")
             return "handed_off"
         dollars = f"${price / 100:,.0f}"
-        answer = self._ask(run, eid, "ask_start", persona, f"{company} ({person}) wants to order the Product A pilot at {dollars}" + (f" starting {wanted}" if wanted else "") + ". Can we commit to that start and price? State any constraint.")
+        briefed = self.db.one("SELECT result FROM op_operations WHERE idem_key=?", (f"market_step:{run}:brief:ask_{persona}",))
+        if briefed:                                                  # the same owner question was already put and answered at session start: not asked twice
+            answer = str(_find(json.loads(briefed[0]), "answer", "text", "reply", "response", "message") or "")[:600]
+        else:
+            answer = self._ask(run, eid, "ask_start", persona, f"{company} ({person}) wants to order the Product A pilot at {dollars}" + (f" starting {wanted}" if wanted else "") + ". Can we commit to that start and price? State any constraint.")
         said_week = WEEK.search(answer)
         if not said_week and NEGATIVE.search(answer) and not AFFIRMATIVE.search(answer):      # an owner who names a week is giving the start; one who only refuses is not
             self._hand_off(run, eid, lead, f"The owner did not confirm the pilot start/price ({company}). Owner's answer: {answer[:300]}")
