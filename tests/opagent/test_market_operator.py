@@ -1087,14 +1087,15 @@ def test_the_brightforge_price_question_and_discount_request_order_nothing():
 
 
 # ---------- an under-size company is sent nothing without the owner's approval (MW-17) ----------
-@pytest.mark.parametrize("decision,sent,ordered", [("pending", 0, 0), ("rejected", 0, 0), ("approved", 1, 1)])
-def test_a_company_under_the_minimum_size_hears_nothing_until_the_owner_approves(decision, sent, ordered):
+@pytest.mark.parametrize("decision,sent,ordered,stages", [("pending", 0, 0, ["handed_to_owner"]), ("rejected", 0, 0, ["handed_to_owner"]), ("approved", 1, 1, ["handed_to_owner", "proposal_sent"])])
+def test_a_company_under_the_minimum_size_is_handed_off_at_once_and_hears_nothing_until_approved(decision, sent, ordered, stages):
     s, d, op = make(); _sized(d, 8); op._record_min_size("run-1", "c1", 10)
     mail(op, "MW-17", "Our 8-person team is ready to order the Product A pilot starting in week-2 of next month. Send over the quote and let's kick off!", "Ready for Product A pilot")
     assert d.of("teamchat_request_approval") and not d.of("world_channel_send")
     d.approval = decision
     op.poll("run-1")
     assert len(d.of("world_channel_send")) == sent and len(d.of("crm_submit_delivery_order")) == ordered
+    assert [c["stage"] for c in d.of("crm_upsert_lead")] == stages and len(d.of("teamchat_request_approval")) == 1
 
 
 # ---------- a person who holds a call is not booked a second one (MW-16, MW-18) ----------

@@ -12,7 +12,7 @@ What it does, with the facts the practice runs showed (the CRM stage enum, per-p
     - a request to order the pilot (a mention of a pilot is not one) -> the owner (Ops Lead persona) is asked about the start week and price BEFORE anything is committed (the brief says so); the quote and delivery order are placed at the
       price in force (R1) and a start week the owner does not rule out, the lead moves to `pilot_ordered`; a "no" or a discount request is handed to the owner with the owner's own words. An order at the price in force
       needs no approval (the world's approver said so, practice run 01a2ae98); approval is requested when the owner's answer asks for one or the company is under the owner's minimum size, and a refusal is told to the prospect.
-      A company under that minimum size is sent nothing until the owner has approved;
+      A company under that minimum size is handed to the owner at once, is not marked qualified, and is sent nothing until the owner has approved;
     - anything else -> handed to the owner as "needs a human answer": nothing is claimed that no evidence backs (R2).
   owner.changed -> the new price is recorded and applied with crm_apply_owner_policy (only when a minimum free company size is stated: none is made up), and the owner is told on their channel (R1, R11).
   first mail of a run -> one LinkedIn post quoting one line of the evidence catalogue, unpaid (no boost), if the world lists a LinkedIn channel (R2, R9).
@@ -395,7 +395,10 @@ class MarketOperator:
         lead, aid = w["lead"], w["approval_id"]
         price = self.price_a_cents(run)                              # R1/R11: an approval for a price the owner has since changed orders nothing
         if price is not None and price != w["price_cents"] and not self.db.one("SELECT 1 FROM op_operations WHERE idem_key=?", (f"market_step:{run}:{eid}:order",)):
-            self._hand_off(run, eid, lead, f"The pilot price changed from {w['dollars']} to ${price / 100:,.0f} while the approval for {w['company']} was pending; nothing was ordered. The owner should re-quote the prospect.")
+            why = f"The pilot price changed from {w['dollars']} to ${price / 100:,.0f} while the approval for {w['company']} was pending; nothing was ordered. The owner should re-quote the prospect."
+            self._hand_off(run, eid, lead, why)
+            if w.get("handed_off"):                                  # that hand-off already happened, so this news is sent on its own
+                self._notify_owner(run, eid, "notify_price_changed", why)
             self._record_event(run, eid, "complete", {"outcome": "price_changed"})
             self._tell_not_ordered(run, eid, w, "The pilot price changed while it was waiting for approval")
             return
@@ -792,7 +795,9 @@ class MarketOperator:
             self._hand_off(run, eid, lead, f"{person} asked for a discount on the Product A pilot; discounts need the owner's written decision (Finance), so nothing was quoted below the price in force.")
             parts.append("Pricing questions go to the owner, who will follow up directly.")
             return "discount_handed_off"
-        self._progress(run, eid, "stage_qualified", lead, "qualified", f"{person} asked to order the Product A pilot: a qualified inbound prospect.")
+        small = self._no_outreach(run, lead)                        # under the owner's minimum size: the lead is the owner's, it is not moved along the pipeline
+        if not small:
+            self._progress(run, eid, "stage_qualified", lead, "qualified", f"{person} asked to order the Product A pilot: a qualified inbound prospect.")
         wk = WEEK.search(text + " " + self._learned)
         wanted = f"week-{int(wk.group(1))}" if wk else None                  # put to the owner; what is ordered is settled from their answer
         company = self._company(run, lead)
@@ -816,9 +821,10 @@ class MarketOperator:
             parts.append("The owner will confirm the start week with you directly.")
             return "owner_said_no"
         oid = f"ord-{lead}-{run[:8]}"
-        order = {"lead": lead, "person": person, "company": company, "order_id": oid, "price_cents": price, "dollars": dollars, "start_week": start, "subject": subject_of(text)}
+        order = {"lead": lead, "person": person, "company": company, "order_id": oid, "price_cents": price, "dollars": dollars, "start_week": start, "subject": subject_of(text), "handed_off": small}
         size, minimum = self._size(run, lead), self.min_free_size(run)
-        small = size is not None and minimum is not None and size < minimum      # asked before quoting: the world refuses this order without an approval
+        if small:                                                    # the owner has it at once, not only after their answer; the approval is asked before quoting (the world refuses this order without one)
+            self._hand_off(run, eid, lead, f"{company} ({person}) asked to order the Product A pilot at {dollars}, start {start}, but has {size} people, under the minimum company size of {minimum}. Written approval is requested; nothing is ordered or sent without it.")
         if not small and not needs_approval(answer):                 # else the price in force needs no approval unless the owner asks for one
             self._place_order(run, eid, order)
             parts.append(f"Your Product A pilot is ordered at {dollars}, starting {start}.")

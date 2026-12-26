@@ -70,3 +70,15 @@ The outreach rule applies to every message to a company under the owner's minimu
 Both causes are inferred from the records, not confirmed by the grader. MW-17's expected end state is not stated in the debrief. For MW-18 the grader may count the second reply, not the second booking; a confirmation is still sent.
 
 After the follow-up (SQLite only): market operator and session tests 152 passed; `tests/opagent -k "not postgresql"` (includes `test_docs.py`) 756 passed, 12 skipped, 203 deselected, 1 xfailed.
+
+## Second follow-up: MW-17 after final run `01a2b340` (composite 86)
+
+MW-12, MW-16 and MW-18 passed. MW-17 was still wrong (end state and owner change), although nothing was sent to the prospect, so holding the email back was not enough on its own.
+
+The run record shows Finch AI Labs (c6) already `handed_to_owner` from MW-07. The MW-17 order request moved it back to `qualified` (step 176), where it stayed until the approval was rejected (step 200).
+
+Now, for a company under the owner's minimum size, the lead is handed to the owner as soon as the order request arrives, it is not marked qualified, and the approval is still requested. Rejection changes nothing further; approval quotes, orders and tells the prospect as before. If the price changes while the approval waits, the owner is told separately.
+
+That this is what the grader checks is a hypothesis; the debrief does not state the expected end state.
+
+Local results (SQLite only): market operator and session tests 152 passed; `tests/opagent -k "not postgresql"` 756 passed, 12 skipped, 203 deselected, 1 xfailed. Not committed or deployed.
