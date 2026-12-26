@@ -6,7 +6,7 @@ import threading
 import pytest
 
 from operator_agent.evals.cases import new_system
-from operator_agent.integrations.market_door import DoorError, MarketDoor
+from operator_agent.integrations.market_door import SLOW_READ_TIMEOUT_S, DoorError, MarketDoor
 from operator_agent.services.market_operator import MarketOperator, Stopped
 from operator_agent.services.market_session import MarketSession, PollSchedule
 
@@ -16,6 +16,7 @@ BRIEF = "PRODUCTS:\n  - product-a: Verified Change Delivery. Pilot price: $4,000
 class FakeDoor:
     def __init__(self):
         self.calls, self.open_, self.approval = [], True, "pending"
+        self.waits = []                      # the read timeout asked for on each ask_person (None: the door's own default)
         self.owner_says = "Yes, week-2 works."
         chans = [{"id": f"{p}_email", "kind": "comms/email", "owner": f"person:{p}"} for p in ("p1_cto", "p2_ops", "p2_other", "p3_sec")] + [{"id": "p_owner_slack", "kind": "comms/slack", "owner": "person:p_owner", "handle": "#practice-approvals"}]
         self.answers = {"calendar_list_slots": {"owner": "p_owner", "slots": ["p-d1-1000", "p-d3-1000"]}, "world_channel_list": {"channels": chans, "count": len(chans)},
@@ -29,11 +30,12 @@ class FakeDoor:
 
     run_id = "run-1"
 
-    def call(self, tool, args=None):
+    def call(self, tool, args=None, read_timeout=None):
         if not self.open_:
             raise DoorError("closed")
         self.calls.append((tool, dict(args or {})))
         if tool == "ask_person":
+            self.waits.append(read_timeout)
             return {"answer": self.owner_says}
         if tool == "teamchat_get_approval":
             return {"status": self.approval}
@@ -655,18 +657,22 @@ class WatchedLock:
         self.release()
 
 
-def round_held_at_its_first_ask():
-    """Two owner personas; the session-start round is stopped inside its first question until `release` is set."""
+def round_held_at_its_first_ask(hang=False):
+    """Two owner personas; the session-start round is stopped inside its first question until `release` is set. With hang=True that question then times out, every time it is put."""
     s, d, op = make()
     op._lock = WatchedLock()
     d.answers["view"] = {"personas": [{"id": "p1_cto", "role": "prospect-cto"}, {"id": "owner_ops", "role": "owner"}, {"id": "owner_fin", "role": "owner"}]}
     held, release, orig = threading.Event(), threading.Event(), d.call
 
-    def call(tool, args=None):
-        out = orig(tool, args)
-        if tool == "ask_person" and not held.is_set():
-            held.set()
-            assert release.wait(5)
+    def call(tool, args=None, **kw):
+        out = orig(tool, args, **kw)
+        if tool == "ask_person":
+            if not held.is_set():
+                d.first_question = args["question"], args["persona_id"]
+                held.set()
+                assert release.wait(5)
+            if hang and (args["question"], args["persona_id"]) == d.first_question:
+                raise RuntimeError("world unavailable: ReadTimeout")      # what the world client raises when the answer never comes
         return out
 
     d.call = call
@@ -703,6 +709,7 @@ def test_a_delivery_that_arrives_during_the_owner_round_waits_for_one_question_n
     order = next(i for i, (tool, _) in enumerate(d.calls) if tool == "crm_submit_delivery_order")
     assert len(asks) == 4 and asks[0] < order < asks[1]                      # only the question in flight came before the delivery, and the round still finished
     assert len([c for c in d.calls if c[0] == "ask_person"]) == 4            # the answer in flight was reused: the delivery asked nothing again
+    assert d.waits == [45.0] * 4                                             # every round question carries the round's own bound
     done = list(d.tools())
     mail(op, "p1-mail", "Ready to order the Product A pilot for week-2.", "Pilot")
     assert d.tools() == done                                                 # a redelivery of the delayed event writes nothing more
@@ -725,6 +732,68 @@ def test_a_stop_during_an_owner_question_ends_the_round():
     release.set()
     finish(owner_round)
     assert len(round_asks(d)) == 1
+
+
+# ---------- a hung owner question in the round ----------
+DELIVERY_BUDGET_S, DELIVERY_OWN_WORK_S = 118, 58                             # Run 13: about 119 s offered; p1's own work, both its questions included, took 58 s
+
+
+def waited_on_the_first_question(d):
+    """Virtual seconds: each attempt at the hung question costs the read timeout it was given (the door's default for ask_person is 90 s)."""
+    asked = [a["question"] for tool, a in d.calls if tool == "ask_person"]
+    return [w or SLOW_READ_TIMEOUT_S["ask_person"] for q, w in zip(asked, d.waits) if q == d.first_question[0]]
+
+
+def test_a_hung_round_question_is_tried_once_within_the_deliverys_budget_and_the_delivery_goes_next():
+    s, d, op, release, owner_round = round_held_at_its_first_ask(hang=True)
+    delivery = start_waiting(op, mail, op, "p1-mail", "Ready to order the Product A pilot for week-2.", "Pilot")
+    release.set()                                                            # the bound expires
+    finish(delivery, owner_round)
+    attempts = waited_on_the_first_question(d)
+    assert len(attempts) == 1 and sum(attempts) + DELIVERY_OWN_WORK_S < DELIVERY_BUDGET_S
+    asks = round_asks(d)
+    order = next(i for i, (tool, _) in enumerate(d.calls) if tool == "crm_submit_delivery_order")
+    assert asks[0] < order < asks[1]                                         # the round did not take the lock again ahead of the delivery
+    assert d.waits.count(None) == 1                                          # with no round answer to reuse, the delivery asked for itself, on the usual timeout
+
+
+def test_a_failed_round_question_records_nothing_and_can_be_asked_again():
+    s, d, op, release, owner_round = round_held_at_its_first_ask(hang=True)
+    release.set()
+    finish(owner_round)
+    recorded = lambda: {r[0].rsplit(":", 1)[1] for r in s.db.all("SELECT idem_key FROM op_operations WHERE idem_key LIKE 'market_step:run-1:brief:%'")}
+    assert recorded() == {"ask_owner_fin", "unwritten_owner_fin"} and any(f.startswith("brief owner_ops") for f in op.failures)
+    d.first_question = None, None                                            # the world answers again
+    op.brief("run-1")
+    assert recorded() == {"ask_owner_ops", "unwritten_owner_ops", "ask_owner_fin", "unwritten_owner_fin"}
+
+
+def test_a_stop_during_a_hung_round_question_ends_the_round():
+    s, d, op, release, owner_round = round_held_at_its_first_ask(hang=True)
+    op.stop()
+    release.set()
+    finish(owner_round)
+    assert len(round_asks(d)) == 1 and len(waited_on_the_first_question(d)) == 1
+
+
+@pytest.mark.parametrize("ask_for", ["pilot", "owner_change"])
+def test_a_deliverys_own_question_is_still_repeated_once_on_the_usual_timeout(ask_for):
+    s, d, op = make()
+    orig, failed = d.call, []
+
+    def flaky(tool, args=None, **kw):
+        out = orig(tool, args, **kw)
+        if tool == "ask_person" and not failed:
+            failed.append(1)
+            raise RuntimeError("world unavailable: ReadTimeout")
+        return out
+
+    d.call = flaky
+    if ask_for == "pilot":
+        mail(op, "e1", "Ready to order the Product A pilot for week-2.", "Pilot")
+    else:
+        op.owner_changed("run-1", "e1", {"new_pilot_price_cents": 450000, "product_id": "product-a", "new_rule": "Pilot is $4,500."})
+    assert d.waits == [None, None]
 
 
 # ---------- the read-only probe (OPERATOR_MARKET_PROBE) ----------

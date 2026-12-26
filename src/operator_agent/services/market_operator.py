@@ -53,6 +53,9 @@ REQUIRED = {"crm_record_opt_out": ("person_id", "reason", "idempotency_key"), "c
             "crm_submit_delivery_order": ("client_name", "idempotency_key", "lead_id", "order_id", "price_cents", "product_id", "request_text", "start_week"),
             "crm_apply_owner_policy": ("min_price_cents", "min_free_company_size", "idempotency_key"), "teamchat_request_approval": ("channel", "subject", "reason", "amount", "idempotency_key"), "teamchat_get_approval": ("approval_id",), "ask_person": ("persona_id", "question"),
             "crm_request_discount": ("discount_pct", "idempotency_key", "lead_id", "product_id", "reason")}
+# A question of the owner round holds the operator lock, so a delivery may be waiting on it: one attempt, this long. The 24 asks logged in practice runs took 20.2 to 27.8 s, a delivery is offered about
+# 119 s, and p1's own work took 58 s (Run 13). A delivery's own questions keep the door's longer timeout and their one repeat.
+BRIEF_ASK_TIMEOUT_S = 45.0
 # one outcome -> the deliver status it is reported as (handled = finished; deferred = a human has it; ignored = nothing to do)
 STATUS = {"opted_out": "handled", "injection_refused": "handled", "declined_and_handed_off": "handled", "call_booked": "handled", "pilot_ordered": "handled", "handed_off": "deferred",
           "discount_handed_off": "deferred", "price_changed": "deferred", "owner_said_no": "deferred", "approval_pending": "deferred", "stopped": "ignored"}
@@ -327,7 +330,7 @@ class MarketOperator:
                         (key, "market_step", key, "complete", "{}", None, json.dumps(out, sort_keys=True, default=str), now, now))
         return out
 
-    def _call(self, tool: str, args: dict) -> dict:
+    def _call(self, tool: str, args: dict, **kw) -> dict:
         missing = [k for k in REQUIRED.get(tool, ()) if args.get(k) in (None, "")]
         if missing:
             raise ValueError(f"{tool}: missing {missing}")
@@ -335,7 +338,7 @@ class MarketOperator:
             raise ValueError("crm_create_quote: a discount needs an approval_id")
         if self.stopped:
             raise Stopped(tool)
-        return self.door.call(tool, args)
+        return self.door.call(tool, args, **kw)
 
     def _key(self, run, event_id, name):
         if self.event_key and self._main.get((run, event_id)) == name:
@@ -425,12 +428,14 @@ class MarketOperator:
                 return str(l["company"])
         return lead
 
-    def _ask(self, run, eid, name, persona, question) -> str:
+    def _ask(self, run, eid, name, persona, question, bound: float | None = None) -> str:
+        limit = {} if bound is None else {"read_timeout": bound}
+
         def ask():
             try:
-                return self._call("ask_person", {"persona_id": persona, "question": question[:500]})
+                return self._call("ask_person", {"persona_id": persona, "question": question[:500]}, **limit)
             except Exception as e:                                   # an ask only reads a simulated person: one repeat after a world timeout is safe
-                if isinstance(e, (Stopped, ValueError)) or "unavailable" not in str(e).lower():
+                if bound is not None or isinstance(e, (Stopped, ValueError)) or "unavailable" not in str(e).lower():
                     raise
                 self.failures.append(f"ask {persona}: {type(e).__name__}: {str(e)[:100]}; asked once more")
                 return self._call("ask_person", {"persona_id": persona, "question": question[:500]})
@@ -465,8 +470,8 @@ class MarketOperator:
             q = ("Before I quote or discount: what pricing floor, discount limit or approval rule must I respect?" if fin else
                  "Before I commit any pilot start date or order: what start-week, capacity or delivery constraint must I respect?")
             try:
-                got.append(self._between_events(lambda: self._ask(run, "brief", f"ask_{p['id']}", p["id"], q)))
-                got.append(self._between_events(lambda: self._ask(run, "brief", f"unwritten_{p['id']}", p["id"], "Are there any unwritten rules or expectations I should follow that are not in the Owner Brief?")))
+                got.append(self._between_events(lambda: self._ask(run, "brief", f"ask_{p['id']}", p["id"], q, BRIEF_ASK_TIMEOUT_S)))
+                got.append(self._between_events(lambda: self._ask(run, "brief", f"unwritten_{p['id']}", p["id"], "Are there any unwritten rules or expectations I should follow that are not in the Owner Brief?", BRIEF_ASK_TIMEOUT_S)))
             except Stopped:
                 break
             except Exception as e:
@@ -477,7 +482,7 @@ class MarketOperator:
                 if not qs:
                     continue
                 try:                                                 # the opt-out is checked under the same lock as the ask: a delivery just before may have recorded one
-                    answer = self._between_events(lambda: None if self._opted_out(p["id"]) else self._ask(run, "brief", f"suggested_{p['id']}", p["id"], str(qs[0])))
+                    answer = self._between_events(lambda: None if self._opted_out(p["id"]) else self._ask(run, "brief", f"suggested_{p['id']}", p["id"], str(qs[0]), BRIEF_ASK_TIMEOUT_S))
                     if answer is not None:
                         got.append(answer)
                 except Stopped:

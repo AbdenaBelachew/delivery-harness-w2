@@ -147,6 +147,23 @@ def test_ask_person_gets_a_longer_read_timeout_only_when_the_client_accepts_one_
     assert made[0].calls[0][0] == "ask_person"
 
 
+def test_a_caller_that_bounds_a_read_gets_that_timeout_and_a_single_attempt_and_no_other_call_changes():
+    seen = []
+
+    class Recording:
+        def call_tool(self, name, args=None, *, read_timeout=None, idempotent=False):
+            seen.append((read_timeout, idempotent)); return {"ok": True}
+
+        def close(self):
+            pass
+    door = MarketDoor(lambda u, t, e: Recording())
+    door.open("run-1", {"mcp_url": "https://x", "operator_token": "T"})
+    ask = {"persona_id": "p_owner", "question": "q"}
+    door.call("ask_person", ask, read_timeout=45.0)
+    door.call("ask_person", ask)
+    assert seen == [(45.0, False), (90.0, True)]                             # idempotent=False: the client does not repeat an attempt that may have reached the world
+
+
 def test_every_world_call_is_logged_with_its_duration_and_outcome_and_never_its_arguments(caplog):
     import logging
     d, _ = door(); d.open("run-1", WORLD)

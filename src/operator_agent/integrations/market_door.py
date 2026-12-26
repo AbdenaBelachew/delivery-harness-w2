@@ -98,7 +98,8 @@ class MarketDoor:
             except Exception:                              # closing must never block a stop
                 pass
 
-    def call(self, tool: str, args: dict | None = None) -> dict:
+    def call(self, tool: str, args: dict | None = None, *, read_timeout: float | None = None) -> dict:
+        """`read_timeout` bounds this one call: it replaces the usual timeout, and an attempt that may have reached the world is not repeated."""
         if tool not in TOOLS:
             raise DoorError(f"{tool} is not a world tool named in the brief")
         args = dict(args or {})
@@ -110,9 +111,10 @@ class MarketDoor:
         if write and not args.get("idempotency_key"):
             args["idempotency_key"] = idempotency_key(run_id or "", tool, args)
         self.calls += 1
-        kw: dict = {"idempotent": not write}
-        if tool in SLOW_READ_TIMEOUT_S and _takes_read_timeout(c):
-            kw["read_timeout"] = SLOW_READ_TIMEOUT_S[tool]
+        kw: dict = {"idempotent": not write and read_timeout is None}
+        limit = read_timeout or SLOW_READ_TIMEOUT_S.get(tool)
+        if limit and _takes_read_timeout(c):
+            kw["read_timeout"] = limit
         t0 = time.monotonic()
         try:
             out = c.call_tool(tool, args, **kw)
