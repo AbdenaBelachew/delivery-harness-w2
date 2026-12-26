@@ -7,7 +7,7 @@ import pytest
 
 from operator_agent.evals.cases import new_system
 from operator_agent.integrations.market_door import SLOW_READ_TIMEOUT_S, DoorError, MarketDoor
-from operator_agent.services.market_operator import MarketOperator, Stopped
+from operator_agent.services.market_operator import MAX_REDOS, MarketOperator, Stopped
 from operator_agent.services.market_session import MarketSession, PollSchedule
 
 BRIEF = "PRODUCTS:\n  - product-a: Verified Change Delivery. Pilot price: $4,000 (400000 cents). Full quarterly plan: $18,000 (1800000 cents).\n  - product-b: Weekly report. Price: $600/month (60000 cents)."
@@ -876,3 +876,103 @@ def test_nothing_is_kept_when_the_probe_is_off(monkeypatch):
     s, d, op = make()
     mail(op, "p1-mail", "Ready to book a call and order Product A pilot for week-2.", "Pilot ready")
     assert s.db.all("SELECT 1 FROM op_operations WHERE kind='probe'") == []
+
+
+# ---------- final run misses: company size, outages, repeat messages ----------
+SMALL_CHANGE = {"new_pilot_price_cents": 500000, "product_id": "product-a", "new_rule": "Pilot price $5,000; free tier only for companies with 10 employees or more."}
+
+
+def _sized(d, size, stage="new"):
+    d.answers["crm_list_leads"] = {"leads": [{"company": "Solis Analytics", "lead_id": "p1", "size": size, "stage": stage}]}
+
+
+def test_a_company_under_the_owners_minimum_size_is_approved_before_anything_is_quoted():
+    s, d, op = make(); _sized(d, 8)
+    op.owner_changed("run-1", "oc", SMALL_CHANGE)
+    status, _ = mail(op, "e1", "Ready to order the Product A pilot for week-2.", "Pilot")
+    assert status == "deferred" and "8 people" in d.of("teamchat_request_approval")[0]["reason"]
+    assert not d.of("crm_create_quote") and not d.of("crm_submit_delivery_order")
+    approve(op, d)
+    assert d.of("crm_create_quote")[0]["approval_id"] == "apr-1" and d.of("crm_submit_delivery_order")[0]["approval_id"] == "apr-1"
+
+
+@pytest.mark.parametrize("size,change", [(10, True), (8, False)])
+def test_no_size_approval_at_the_minimum_or_before_the_owner_states_one(size, change):
+    s, d, op = make(); _sized(d, size)
+    if change:
+        op.owner_changed("run-1", "oc", SMALL_CHANGE)
+    mail(op, "e1", "Ready to order the Product A pilot for week-2.", "Pilot")
+    assert d.of("crm_submit_delivery_order") and not d.of("teamchat_request_approval")
+
+
+def _outage(d, *tools):
+    """The named tools answer service_unavailable while down["on"] is true; a refused call changes nothing."""
+    down, real = {"on": True}, d.call
+
+    def call(tool, args=None, **kw):
+        if down["on"] and tool in tools:
+            raise RuntimeError(f"{tool} failed: service_unavailable")
+        return real(tool, args, **kw)
+
+    d.call = call
+    return down
+
+
+ORDER = "Ready to order the Product A pilot for week-2."
+
+
+def test_a_request_an_outage_interrupted_is_redone_on_a_later_delivery_and_not_before():
+    s, d, op = make(); down = _outage(d, "crm_create_quote", "crm_upsert_lead")
+    status, summary = mail(op, "e1", ORDER, "Pilot")
+    assert status == "deferred" and "redone" in summary and op.in_flight("run-1") == ["e1"]
+    assert "redone on a later delivery" in d.slack()[0]["payload"]["text"] and not d.of("crm_submit_delivery_order")
+    down["on"] = False
+    op.redo("run-1", skip="e1")
+    assert not d.of("crm_submit_delivery_order")                 # the delivery that hit the outage does not redo itself
+    op.redo("run-1", skip="t1")
+    assert len(d.of("crm_submit_delivery_order")) == 1 and op.in_flight("run-1") == []
+    n = len(d.calls); op.redo("run-1")
+    assert len(d.calls) == n
+
+
+def test_an_outage_that_outlasts_every_redo_ends_in_a_hand_off():
+    s, d, op = make(); _outage(d, "crm_create_quote")
+    mail(op, "e1", ORDER, "Pilot")
+    for n in range(MAX_REDOS):
+        assert op.in_flight("run-1") == ["e1"]
+        op.redo("run-1", skip=f"t{n}")
+    assert op.in_flight("run-1") == [] and d.of("crm_upsert_lead")[-1]["stage"] == "handed_to_owner"
+
+
+def test_a_person_who_opts_out_before_the_redo_gets_no_order():
+    s, d, op = make(); down = _outage(d, "crm_create_quote")
+    mail(op, "e1", ORDER, "Pilot")
+    mail(op, "e2", "Please opt me out permanently.", "Unsubscribe")
+    down["on"] = False
+    op.redo("run-1")
+    assert not d.of("crm_create_quote") and not d.of("crm_submit_delivery_order") and op.in_flight("run-1") == []
+
+
+def test_the_session_redoes_an_interrupted_request_on_the_next_delivery():
+    s, d, _ = make(); session = MarketSession(s, door=d, background_discovery=False)
+    session._record("session_start", "session_start:run-1", {}, {"run_id": "run-1"})
+    down = _outage(d, "crm_create_quote")
+    session.deliver({"event_id": "e1", "kind": "mail.received", "virtual_now": "2026-12-26T09:00:00Z", "payload": {"lead_id": "p1", "from_person": "p1_cto", "subject": "Pilot", "body": ORDER}})
+    down["on"] = False
+    session.deliver({"event_id": "t1", "kind": "tick", "virtual_now": "2026-12-27T09:00:00Z", "payload": {"day": 2}})
+    assert len(d.of("crm_submit_delivery_order")) == 1
+
+
+def test_a_colleague_who_writes_twice_is_recorded_as_an_inbound_contact_once():
+    s, d, op = make()
+    mail(op, "e1", "Stop contacting me.", "Stop", "p2", "p2_ops")
+    mail(op, "e2", "Please book a call.", "Call", "p2", "p2_other")
+    mail(op, "e3", "Can we book a call?", "Re: Call", "p2", "p2_other")
+    assert [c["person_id"] for c in d.of("crm_record_inbound_contact")] == ["p2_other"]
+
+
+@pytest.mark.parametrize("stage", ["call_booked", "proposal_sent", "pilot_ordered"])
+def test_a_later_message_never_moves_a_lead_back_along_the_pipeline(stage):
+    s, d, op = make(); _sized(d, 35, stage)
+    mail(op, "e1", "Please book a call.", "Call")
+    assert d.of("calendar_book_call") and [c["stage"] for c in d.of("crm_upsert_lead")] == ([] if stage != "call_booked" else ["call_booked"])

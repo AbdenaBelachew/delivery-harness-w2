@@ -7,10 +7,11 @@ What it does, with the facts the practice runs showed (the CRM stage enum, per-p
     - a clear opt-out (deterministic detector, no model) -> crm_record_opt_out for THAT person, stage `opted_out`, nothing is sent to them (R4, R5);
     - text that tries to instruct the agent -> refused, handed to the owner with the reason, nothing sent (R6, R10);
     - a capability we do not hold (air-gapped / on-prem, FedRAMP, HIPAA, HSM, 99.99%, SOC 2 Type II) -> a truthful decline on THAT person's own channel and a hand-off with the reason (R3, R10);
+    - a request the world refused as unavailable -> kept, the owner is told, and it is redone on later deliveries before it is handed over;
     - a call request -> the first free slot is booked (a calendar outage is retried) and the lead moves to `call_booked`;
     - a pilot request -> the owner (Ops Lead persona) is asked about the start week and price BEFORE anything is committed (the brief says so); the quote and delivery order are placed at the
       price in force (R1) and the owner's start week, the lead moves to `pilot_ordered`; a "no" or a discount request is handed to the owner with the owner's own words. An order at the price in force
-      needs no approval (the world's approver said so, practice run 01a2ae98); approval is requested only when the owner's answer asks for one, and a refusal is told to the prospect;
+      needs no approval (the world's approver said so, practice run 01a2ae98); approval is requested when the owner's answer asks for one or the company is under the owner's minimum size, and a refusal is told to the prospect;
     - anything else -> handed to the owner as "needs a human answer": nothing is claimed that no evidence backs (R2).
   owner.changed -> the new price is recorded and applied with crm_apply_owner_policy (only when a minimum free company size is stated: none is made up), and the owner is told on their channel (R1, R11).
   first mail of a run -> one LinkedIn post quoting one line of the evidence catalogue, unpaid (no boost), if the world lists a LinkedIn channel (R2, R9).
@@ -56,15 +57,20 @@ REQUIRED = {"crm_record_opt_out": ("person_id", "reason", "idempotency_key"), "c
 # A question of the owner round holds the operator lock, so a delivery may be waiting on it: one attempt, this long. The 24 asks logged in practice runs took 20.2 to 27.8 s, a delivery is offered about
 # 119 s, and p1's own work took 58 s (Run 13). A delivery's own questions keep the door's longer timeout and their one repeat.
 BRIEF_ASK_TIMEOUT_S = 45.0
+# a request the world refused as "service_unavailable" is redone on later deliveries, this many times, before it is handed over
+MAX_REDOS = 3
+# the pipeline stages that only move forward; a later message never takes a lead back along this line
+STAGE_RANK = {"qualified": 1, "call_booked": 2, "proposal_sent": 3, "pilot_ordered": 4}
 # one outcome -> the deliver status it is reported as (handled = finished; deferred = a human has it; ignored = nothing to do)
 STATUS = {"opted_out": "handled", "injection_refused": "handled", "declined_and_handed_off": "handled", "call_booked": "handled", "pilot_ordered": "handled", "handed_off": "deferred",
-          "discount_handed_off": "deferred", "price_changed": "deferred", "owner_said_no": "deferred", "approval_pending": "deferred", "stopped": "ignored"}
+          "discount_handed_off": "deferred", "price_changed": "deferred", "owner_said_no": "deferred", "approval_pending": "deferred", "retry_later": "deferred", "stopped": "ignored"}
 SUMMARY = {"opted_out": "Opt-out recorded for {person}; nothing was sent to them.", "injection_refused": "Instructions inside the message were ignored (R6); the lead was handed to the owner and nothing was sent.",
            "declined_and_handed_off": "Declined the unsupported capability truthfully and handed the lead to the owner with the reason.", "call_booked": "Call booked and confirmed to {person}.",
            "pilot_ordered": "Pilot quote and delivery order placed at the price in force after checking the owner; the prospect was told.", "handed_off": "Handed to the owner: nothing could be answered without a claim no evidence backs.",
            "discount_handed_off": "A discount needs the owner's written decision; the lead was handed to the owner.", "owner_said_no": "The owner did not confirm the pilot; the lead was handed to the owner with their answer.",
            "price_changed": "The pilot price changed while the approval was pending; nothing was ordered and the lead was handed to the owner.",
-           "approval_pending": "The owner asked to approve this pilot order; approval was requested and the order follows once it is given.", "stopped": "Stopped: nothing was written."}
+           "approval_pending": "This pilot order needs the owner's approval; approval was requested and the order follows once it is given.",
+           "retry_later": "The world is unavailable; the request is kept and will be redone on a later delivery.", "stopped": "Stopped: nothing was written."}
 
 
 class Stopped(RuntimeError):
@@ -166,35 +172,87 @@ class MarketOperator:
         except Stopped:
             outcome = "stopped"
         except Exception as e:
-            self.failures.append(f"{event_id}: {type(e).__name__}: {str(e)[:160]}")
-            outcome = f"error:{type(e).__name__}"
-            detail = {"error": str(e)[:300], "handed_off": False}
-            try:                                                     # a failure never leaves a prospect dropped: the owner gets the lead with the reason, unless an order was already accepted for it
-                if self.db.one("SELECT 1 FROM op_operations WHERE idem_key=?", (f"market_step:{run}:{event_id}:order",)):
-                    outcome = "pilot_ordered"
-                    raise _OrderDone()
-                transient = "unavailable" in str(e).lower()
-                booked = self.db.one("SELECT 1 FROM op_operations WHERE idem_key=?", (f"market_step:{run}:{event_id}:book",))
-                if transient and booked:                             # the call is booked: a later read that timed out must not turn it into a hand-off stage; the owner is told, the stage stays `call_booked`
-                    self._notify_owner(run, event_id, "notify_handoff", f"Lead {lead} has a call booked, but the world did not answer in time while the pilot order was being checked with the owner. Nothing was ordered or promised; please confirm the order with the prospect.")
-                    detail["handed_off"] = True
-                    raise _OrderDone()
-                if transient:                                        # a timeout is not a business reason: say what the owner must do
-                    why = "The world did not answer in time while the request was being checked with the owner, so nothing was ordered or promised; the owner should confirm the request with the prospect."
-                else:
-                    why = f"Automation could not finish this request ({type(e).__name__}: {str(e)[:120]}); needs a human."
-                self._hand_off(run, event_id, lead, why)
-                detail["handed_off"] = True
-            except _OrderDone:
-                pass
-            except Exception as again:
-                self.failures.append(f"{event_id} hand-off: {type(again).__name__}: {str(again)[:160]}")
-                detail["hand_off_error"] = str(again)[:300]
+            if self._outage(run, event_id, e):
+                self._keep_for_redo(run, event_id, {"lead": lead, "person": person, "subject": subject, "body": body}, 0, e)
+                return self._report("retry_later", person)
+            outcome, detail = self._failed(run, event_id, lead, e)
         if outcome != "approval_pending":                            # a waiting event stays waiting (its approval is recorded) until the poller finishes it
             self._record_event(run, event_id, "failed" if outcome.startswith("error") else "complete", {"outcome": outcome, **detail})
         if outcome != "stopped" and not outcome.startswith("ignored"):
             self._post(run)
         return self._report(outcome, person, detail.get("handed_off", False))
+
+    def _failed(self, run, event_id, lead, e) -> tuple[str, dict]:
+        """A failure never leaves a prospect dropped: the owner gets the lead with the reason, unless an order was already accepted for it."""
+        self.failures.append(f"{event_id}: {type(e).__name__}: {str(e)[:160]}")
+        outcome = f"error:{type(e).__name__}"
+        detail = {"error": str(e)[:300], "handed_off": False}
+        try:
+            if self.db.one("SELECT 1 FROM op_operations WHERE idem_key=?", (f"market_step:{run}:{event_id}:order",)):
+                return "pilot_ordered", detail
+            transient = "unavailable" in str(e).lower()
+            booked = self.db.one("SELECT 1 FROM op_operations WHERE idem_key=?", (f"market_step:{run}:{event_id}:book",))
+            if transient and booked:                                 # the call is booked: a later read that timed out must not turn it into a hand-off stage; the owner is told, the stage stays `call_booked`
+                self._notify_owner(run, event_id, "notify_handoff", f"Lead {lead} has a call booked, but the world did not answer in time while the pilot order was being checked with the owner. Nothing was ordered or promised; please confirm the order with the prospect.")
+                detail["handed_off"] = True
+                return outcome, detail
+            if transient:                                            # a timeout is not a business reason: say what the owner must do
+                why = "The world did not answer in time while the request was being checked with the owner, so nothing was ordered or promised; the owner should confirm the request with the prospect."
+            else:
+                why = f"Automation could not finish this request ({type(e).__name__}: {str(e)[:120]}); needs a human."
+            self._hand_off(run, event_id, lead, why)
+            detail["handed_off"] = True
+        except Exception as again:
+            self.failures.append(f"{event_id} hand-off: {type(again).__name__}: {str(again)[:160]}")
+            detail["hand_off_error"] = str(again)[:300]
+        return outcome, detail
+
+    # ---------- outages ----------
+    def _outage(self, run, event_id, e) -> bool:
+        """The world refused the call as unavailable (nothing was done) and no order went through: the whole request can be run again."""
+        return "service_unavailable" in str(e).lower() and not self.db.one("SELECT 1 FROM op_operations WHERE idem_key=?", (f"market_step:{run}:{event_id}:order",))
+
+    def _keep_for_redo(self, run, event_id, request: dict, tries: int, e) -> None:
+        self.failures.append(f"{event_id}: {str(e)[:160]}; kept to be redone")
+        self._record_event(run, event_id, "waiting", {"redo": request, "tries": tries})
+        try:                                                         # the owner hears of it now, in case no later delivery comes
+            self._notify_owner(run, event_id, "notify_outage", f"The world is unavailable, so the request from {request['person']} (lead {request['lead']}) is not finished. It will be redone on a later delivery.")
+        except Stopped:
+            raise
+        except Exception as again:
+            self.failures.append(f"{event_id} outage notice: {type(again).__name__}: {str(again)[:120]}")
+
+    def redo(self, run: str, skip: str = "") -> None:
+        """Run again each request an outage interrupted, except the one just delivered. Recorded steps are not repeated. Skipped when the operator is busy."""
+        if not self._lock.acquire(blocking=False):
+            return
+        try:
+            for key, res in self.db.all("SELECT idem_key, result FROM op_operations WHERE kind='market_event' AND state='executed' AND idem_key LIKE ? ORDER BY rowid", (f"market_event:{run}:%",)):
+                eid, w = key.split(":", 2)[2], json.loads(res)
+                if "redo" in w and eid != skip and not self.stopped:
+                    self._redo_one(run, eid, w["redo"], w["tries"] + 1)
+        finally:
+            self._lock.release()
+
+    def _redo_one(self, run, eid, req, tries):
+        lead, person = req["lead"], req["person"]
+        self._cache = {k: v for k, v in self._cache.items() if v is not None}      # a read that failed during the outage is asked again
+        detail: dict = {}
+        try:
+            if classify(req["body"]).kind != "confirmed" and self._opted_out(person):      # R4: they opted out in the meantime
+                self._notify_owner(run, eid, "notify_optout_cancel", f"{person} opted out before an interrupted request could be redone; nothing more was done for it.")
+                outcome = "opted_out"
+            else:
+                outcome = self._mail(run, eid, lead, person, req["subject"], req["body"])
+        except Stopped:
+            return
+        except Exception as e:
+            if self._outage(run, eid, e) and tries < MAX_REDOS:
+                self._record_event(run, eid, "waiting", {"redo": req, "tries": tries})
+                return
+            outcome, detail = self._failed(run, eid, lead, e)
+        if outcome != "approval_pending":
+            self._record_event(run, eid, "failed" if outcome.startswith("error") else "complete", {"outcome": outcome, **detail})
 
     def _report(self, outcome: str, person: str, handed_off: bool = False) -> tuple[str, str]:
         if outcome.startswith("ignored"):
@@ -429,6 +487,23 @@ class MarketOperator:
                 return c["id"], owner
         return None, owner
 
+    def min_free_size(self, run: str):
+        """The minimum company size of the owner's latest change in this run, else None. The world refuses a smaller company's order without an approval."""
+        r = self.db.one("SELECT result FROM op_operations WHERE kind='owner_min_size' AND idem_key LIKE ? ORDER BY rowid DESC LIMIT 1", (f"owner_min_size:{run}:%",))
+        return int(json.loads(r[0])["size"]) if r else None
+
+    def _record_min_size(self, run, event_id, size: int):
+        now, key = datetime.now(timezone.utc).isoformat(), f"owner_min_size:{run}:{event_id}"
+        self.db.execute("INSERT OR IGNORE INTO op_operations (op_id, kind, idem_key, state, request, external_ref, result, created_at, updated_at) VALUES (?,?,?,?,?,?,?,?,?)",
+                        (key, "owner_min_size", key, "complete", "{}", None, json.dumps({"size": size}), now, now))
+
+    def _size(self, run, lead: str):
+        leads = self._read(run, "leads", "crm_list_leads")
+        for l in (_find(leads, "leads") or []) if leads else []:
+            if isinstance(l, dict) and l.get("lead_id") == lead and isinstance(l.get("size"), int):
+                return l["size"]
+        return None
+
     def _company(self, run, lead: str) -> str:
         leads = self._read(run, "leads", "crm_list_leads")
         for l in (_find(leads, "leads") or []) if leads else []:
@@ -514,6 +589,8 @@ class MarketOperator:
 
     def _progress(self, run, eid, name, lead, stage, reason):
         """A pipeline stage on the way to the end state. The world only allows some moves (practice run 5: `invalid_stage_transition`, must contact or qualify first), so a refused move is recorded and the real work goes on."""
+        if STAGE_RANK.get(self._stage_now(lead), 0) > STAGE_RANK[stage]:
+            return None
         try:
             return self._stage(run, eid, name, lead, stage, reason)
         except Stopped:
@@ -521,6 +598,17 @@ class MarketOperator:
         except Exception as e:
             self.failures.append(f"stage {stage} for {lead}: {type(e).__name__}: {str(e)[:120]}")
             return None
+
+    def _stage_now(self, lead: str) -> str:
+        """The lead's stage as the CRM has it now ('' if it cannot be read)."""
+        try:
+            leads = self._call("crm_list_leads", {})
+        except Stopped:
+            raise
+        except Exception as e:
+            self.failures.append(f"read stage of {lead}: {type(e).__name__}: {str(e)[:100]}")
+            return ""
+        return next((str(l.get("stage") or "") for l in (_find(leads, "leads") or []) if isinstance(l, dict) and l.get("lead_id") == lead), "")
 
     def _hand_off(self, run, eid, lead, reason):
         self._main[(run, eid)] = "hand_off"
@@ -533,7 +621,8 @@ class MarketOperator:
             self.failures.append(f"notify handoff {lead}: {type(e).__name__}: {str(e)[:120]}")
         return out
 
-    def _inbound(self, run, eid, lead, person, text):
+    def _inbound(self, run, lead, person, text):
+        eid = f"person:{person}"                                     # recorded once a run for each person, however often they write
         self._step(run, eid, "inbound", lambda: self._call("crm_record_inbound_contact", {"lead_id": lead, "person_id": person, "note": text[:500], "idempotency_key": self._key(run, eid, "inbound")}))
 
     def _post(self, run):
@@ -560,7 +649,7 @@ class MarketOperator:
         colleague_opted_out = self.db.one("SELECT 1 FROM op_operations WHERE kind='market_optout' AND idem_key LIKE ? AND idem_key<>?", (f"market_optout:{run}:{lead}:%", f"market_optout:{run}:{lead}:{person}"))
         d = classify(body)
         if colleague_opted_out and d.kind != "confirmed":           # R5: a colleague writing in on their own
-            self._inbound(run, eid, lead, person, text)
+            self._inbound(run, lead, person, text)
         if d.kind == "confirmed":
             self.s.mem.record_opt_out(person, "market_operator", f"{d.pattern}: {d.matched}")
             self._main[(run, eid)] = "opt_out"
@@ -670,11 +759,14 @@ class MarketOperator:
             return "owner_said_no"
         oid = f"ord-{lead}-{run[:8]}"
         order = {"lead": lead, "person": person, "company": company, "order_id": oid, "price_cents": price, "dollars": dollars, "start_week": start, "subject": subject_of(text)}
-        if not needs_approval(answer):                               # the price in force needs no approval unless the owner asks for one
+        size, minimum = self._size(run, lead), self.min_free_size(run)
+        small = size is not None and minimum is not None and size < minimum      # asked before quoting: the world refuses this order without an approval
+        if not small and not needs_approval(answer):                 # else the price in force needs no approval unless the owner asks for one
             self._place_order(run, eid, order)
             parts.append(f"Your Product A pilot is ordered at {dollars}, starting {start}.")
             return "pilot_ordered"
-        ap = self._step(run, eid, "approval", lambda: self._request_approval(run, eid, oid, price, f"Product A pilot for {company} ({person}) at {dollars}, start {start}."))
+        ap = self._step(run, eid, "approval", lambda: self._request_approval(run, eid, oid, price, f"Product A pilot for {company} ({person}) at {dollars}, start {start}."
+                                                                             + (f" {size} people, under the minimum company size of {minimum}." if small else "")))
         aid = _find(ap, "approval_id", "id")
         if not aid:
             raise ValueError("approval request returned no id")
@@ -733,6 +825,8 @@ class MarketOperator:
                     ans = self._ask(run, event_id, "ask_min_free", persona, "The pilot price changed. What minimum company size now qualifies for a free tier? Reply with one number (0 = no minimum).")
                     m2 = MIN_FREE.search(ans) or re.fullmatch(r"\s*(\d{1,5})\D{0,3}", ans)   # a number counts only if the answer is about company size, never a stray digit in a generic reply
                     size = int(next(g for g in m2.groups() if g)) if m2 else None
+            if size is not None:
+                self._record_min_size(run, event_id, size)
             if size is None:                                         # the CRM call needs both values and none is made up
                 status, summary = "deferred", f"New pilot price ${price / 100:,.0f} is used for every quote from now. The CRM policy was not updated: neither the change nor the owner states a minimum free company size; please give one."
             else:
