@@ -152,6 +152,10 @@ class OperatorRelay:
                 return {"message_id": mid, "error": {"code": "internal_error", "message": f"{type(e).__name__} while running {tool}"}}
         else:
             self.stats["unsupported"] += 1
+            if kind == "webhook":
+                body = it.get("body") if isinstance(it.get("body"), dict) else {}
+                data = body.get("data") if isinstance(body.get("data"), dict) else {}
+                log.info("relay.webhook type=%s %s", str(body.get("type"))[:60], " ".join(f"{k}={str(data.get(k))[:60]}" for k in ("lead_id", "order_id", "stage", "start_week", "status") if k in data))   # business ids and a stage name only, never a secret
             # `error` must be an object with a `code` (relay docs); a string is discarded by the relay and the item times out instead
             return {"message_id": mid, "error": {"code": "unsupported", "message": f"item kind {kind!r} tool {tool!r} is not implemented: this relay answers only describe (health) and probe; no tool or agent was run"}}
         return {"message_id": mid, "output": out}

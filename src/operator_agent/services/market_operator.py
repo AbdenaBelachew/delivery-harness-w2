@@ -102,6 +102,9 @@ class MarketOperator:
         # EXPERIMENT (off by default): one write per delivery, the one recording its outcome, takes the event_id as its idempotency_key, to test whether the grader matches world calls to cases that way
         self.event_key = os.environ.get("OPERATOR_MARKET_EVENT_KEY", "") == "1"
         self._main: dict = {}                                        # (run, event) -> the step whose write stands for the event
+        # PROBE (off by default, read-only): after the pilot order and again on the tick, read the order, the channel inbox and the channel metrics, so a practice run's debrief shows what the world records
+        self.probe = os.environ.get("OPERATOR_MARKET_PROBE", "") == "1"
+        self._orders: dict = {}                                      # run -> the id of the last pilot order this process submitted (for the probe)
         # EXPERIMENT (off by default): at session start also ask every persona the world's own suggested question, to find the hidden requirement
         self.ask_suggested = os.environ.get("OPERATOR_MARKET_ASK_SUGGESTED", "") == "1"
         self._lock = threading.RLock()                               # one thing at a time: a delivery and the approval poller never interleave
@@ -218,6 +221,21 @@ class MarketOperator:
         self._step(run, eid, "order", lambda: self._call("crm_submit_delivery_order", {"client_name": w["company"], "lead_id": lead, "order_id": w["order_id"], "price_cents": w["price_cents"], "product_id": "product-a",
                                                                                          "start_week": w["start_week"], "approval_id": approval_id, "request_text": f"Product A pilot for {w['company']} ({w['person']}), start {w['start_week']}, at {w['dollars']}.{note}"[:1900],
                                                                                          "idempotency_key": self._key(run, eid, "order")}))
+        self._orders[run] = w["order_id"]
+        self._probe(run, f"order:{eid}", w["order_id"])
+
+    def _probe(self, run, tag, order_id=None):
+        """Read-only diagnostics (OPERATOR_MARKET_PROBE=1): the order record, the channel inbox and the channel metrics. Nothing is written, nothing is cached, and a failure here never changes an outcome."""
+        if not self.probe or self.stopped:
+            return
+        reads = ([("crm_get_delivery_order", {"order_id": order_id})] if order_id else []) + [("world_channel_inbox", {}), ("world_channel_metrics", {})]
+        for tool, args in reads:
+            if self.stopped:
+                return
+            try:
+                self.door.call(tool, args)
+            except Exception as e:                                   # the result is read from the run's debrief; here only the fact that it failed is kept
+                self.failures.append(f"probe {tag} {tool}: {type(e).__name__}: {str(e)[:100]}")
 
     def _finish_order(self, run, eid, w):
         """The approval the owner asked for is in: quote and order with its approval_id, then tell the prospect."""
@@ -699,6 +717,8 @@ class MarketOperator:
             stages = ", ".join(f"{l.get('lead_id')}={l.get('stage')}" for l in (_find(leads, "leads") or []) if isinstance(l, dict))
             text = f"Day {day} digest: {stages or 'no leads'}. No quiet prospect was closed (R8)."
             sent = self._notify_owner(run, event_id, "digest", text)
+            oid = self.db.one("SELECT result FROM op_operations WHERE kind='market_step' AND idem_key LIKE ? AND idem_key LIKE '%:order' ORDER BY rowid DESC LIMIT 1", (f"market_step:{run}:%",))
+            self._probe(run, f"tick:{event_id}", self._orders.get(run) or (json.loads(oid[0]).get("order_id") if oid else None))
         except Stopped:
             return "ignored", SUMMARY["stopped"]
         except Exception as e:

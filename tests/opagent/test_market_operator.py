@@ -629,3 +629,57 @@ def test_the_brief_round_and_a_delivery_never_ask_the_world_at_the_same_time():
     t = threading.Thread(target=op.brief, args=("run-1",)); t.start(); time.sleep(0.02)
     mail(op, "e1", "Ready to order the Product A pilot for week-2.", "Pilot"); t.join()
     assert not overlap
+
+
+# ---------- the read-only probe (OPERATOR_MARKET_PROBE) ----------
+PROBE_READS = ["crm_get_delivery_order", "world_channel_inbox", "world_channel_metrics"]
+
+
+def _writes(d):
+    return [(t, a) for t, a in d.calls if t not in READS and t not in PROBE_READS and t not in ("calendar_list_slots", "calendar_list_bookings", "ask_person")]
+
+
+def test_the_probe_is_off_by_default_and_reads_nothing_extra():
+    s, d, op = make()
+    mail(op, "p1-mail", "Ready to book a call and order Product A pilot for week-2.", "Pilot ready")
+    op.tick("run-1", "p-tick", {"day": 5})
+    assert not [c for c in d.calls if c[0] in PROBE_READS]
+
+
+def test_the_probe_reads_the_order_the_inbox_and_the_metrics_after_the_order_and_again_on_the_tick_and_changes_no_write(monkeypatch):
+    s, d0, op0 = make()
+    mail(op0, "p1-mail", "Ready to book a call and order Product A pilot for week-2.", "Pilot ready"); op0.tick("run-1", "p-tick", {"day": 5})
+    monkeypatch.setenv("OPERATOR_MARKET_PROBE", "1")
+    s, d, op = make()
+    status, _ = mail(op, "p1-mail", "Ready to book a call and order Product A pilot for week-2.", "Pilot ready")
+    after_order = [c for c in d.calls if c[0] in PROBE_READS]
+    assert [c[0] for c in after_order] == PROBE_READS
+    order = d.of("crm_submit_delivery_order")[0]
+    assert after_order[0][1] == {"order_id": order["order_id"]}
+    op.tick("run-1", "p-tick", {"day": 5})
+    on_tick = [c for c in d.calls if c[0] in PROBE_READS][3:]
+    assert [c[0] for c in on_tick] == PROBE_READS and on_tick[0][1] == {"order_id": order["order_id"]}
+    assert _writes(d) == _writes(d0) and status == "handled"                  # exactly the same writes, with the same arguments, as without the probe
+
+
+def test_a_failing_probe_read_never_changes_the_outcome_and_nothing_is_probed_after_stop(monkeypatch):
+    monkeypatch.setenv("OPERATOR_MARKET_PROBE", "1")
+    s, d, op = make()
+    real = d.call
+    def flaky(tool, args=None):
+        if tool in PROBE_READS:
+            raise RuntimeError("boom")
+        return real(tool, args)
+    d.call = flaky
+    status, _ = mail(op, "p1-mail", "Ready to book a call and order Product A pilot for week-2.", "Pilot ready")
+    assert status == "handled" and any("probe" in f for f in op.failures)
+    s, d, op = make(); op.stop()
+    op._probe("run-1", "x", "o1")
+    assert not [c for c in d.calls if c[0] in PROBE_READS]
+
+
+def test_a_probe_without_a_known_order_still_reads_the_inbox_and_metrics_only(monkeypatch):
+    monkeypatch.setenv("OPERATOR_MARKET_PROBE", "1")
+    s, d, op = make()
+    op.tick("run-1", "p-tick", {"day": 5})
+    assert [c[0] for c in d.calls if c[0] in PROBE_READS] == ["world_channel_inbox", "world_channel_metrics"]
