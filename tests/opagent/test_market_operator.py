@@ -683,3 +683,27 @@ def test_a_probe_without_a_known_order_still_reads_the_inbox_and_metrics_only(mo
     s, d, op = make()
     op.tick("run-1", "p-tick", {"day": 5})
     assert [c[0] for c in d.calls if c[0] in PROBE_READS] == ["world_channel_inbox", "world_channel_metrics"]
+
+
+def test_the_probe_keeps_each_answer_in_the_operators_database_once_and_never_logs_it(monkeypatch, caplog):
+    import logging
+    monkeypatch.setenv("OPERATOR_MARKET_PROBE", "1")
+    s, d, op = make()
+    d.answers["world_channel_inbox"] = {"items": [{"from": "p2_ops", "text": "PRIVATE-PROSPECT-TEXT"}]}
+    d.answers["world_channel_metrics"] = {"spend_cents": 414, "projected_revenue_cents": 130000}
+    with caplog.at_level(logging.INFO):
+        mail(op, "p1-mail", "Ready to book a call and order Product A pilot for week-2.", "Pilot ready")
+        op.tick("run-1", "p-tick", {"day": 5})
+    rows = {k: json.loads(r) for k, r in s.db.all("SELECT idem_key, result FROM op_operations WHERE kind='probe'")}
+    expected = {f"probe:run-1:{tag}:{tool}" for tag in ("order:p1-mail", "tick:p-tick") for tool in ("crm_get_delivery_order", "world_channel_inbox", "world_channel_metrics")}
+    assert set(rows) == expected
+    assert rows["probe:run-1:order:p1-mail:world_channel_metrics"] == {"spend_cents": 414, "projected_revenue_cents": 130000}
+    assert rows["probe:run-1:tick:p-tick:world_channel_inbox"]["items"][0]["from"] == "p2_ops"
+    text = " ".join(r.getMessage() for r in caplog.records)
+    assert "probe.result tool=world_channel_inbox" in text and "PRIVATE-PROSPECT-TEXT" not in text
+
+
+def test_nothing_is_kept_when_the_probe_is_off(monkeypatch):
+    s, d, op = make()
+    mail(op, "p1-mail", "Ready to book a call and order Product A pilot for week-2.", "Pilot ready")
+    assert s.db.all("SELECT 1 FROM op_operations WHERE kind='probe'") == []

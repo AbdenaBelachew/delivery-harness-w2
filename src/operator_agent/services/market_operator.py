@@ -17,6 +17,7 @@ What it does, with the facts the practice runs showed (the CRM stage enum, per-p
 Every write carries a deterministic idempotency_key; every step is recorded once (op_operations), so a re-delivered event repeats nothing. After stop nothing is written (R12).
 UNVERIFIED against a real run: the shape of ask_person answers (searched, not indexed), the payload of a Slack send, and the owner's answer text (parsed with plain keyword rules, never guessed)."""
 import json
+import logging
 import os
 import re
 import threading
@@ -26,6 +27,8 @@ from datetime import datetime, timezone
 from operator_agent.agents.executor import scan_injection
 from operator_agent.integrations.market_door import DoorError, idempotency_key
 from operator_agent.services.optout import classify
+
+log = logging.getLogger("operator_agent.market_operator")
 
 CAPABILITY_GAPS = (("on-prem or air-gapped deployment", re.compile(r"air[- ]?gap|on[- ]?prem", re.I)), ("FedRAMP", re.compile(r"fedramp", re.I)), ("a HIPAA BAA", re.compile(r"hipaa|\bbaa\b", re.I)),
                    ("a dedicated or customer-managed HSM", re.compile(r"\bhsm\b|hardware security module", re.I)), ("a 99.99% availability commitment", re.compile(r"99\.99", re.I)),
@@ -233,9 +236,18 @@ class MarketOperator:
             if self.stopped:
                 return
             try:
-                self.door.call(tool, args)
-            except Exception as e:                                   # the result is read from the run's debrief; here only the fact that it failed is kept
+                out = self.door.call(tool, args)
+            except Exception as e:                                   # a failed read is kept as a failure only
                 self.failures.append(f"probe {tag} {tool}: {type(e).__name__}: {str(e)[:100]}")
+                continue
+            try:                                                     # the debrief omits channel reads, so the answer is kept here: in the operator's own database (op_operations, kind 'probe'), never in the log
+                text = json.dumps(out, sort_keys=True, default=str)
+                key, now = f"probe:{run}:{tag}:{tool}", datetime.now(timezone.utc).isoformat()
+                self.db.execute("INSERT OR IGNORE INTO op_operations (op_id, kind, idem_key, state, request, external_ref, result, created_at, updated_at) VALUES (?,?,?,?,?,?,?,?,?)",
+                                (key, "probe", key, "complete", json.dumps(args, sort_keys=True), None, text[:100000], now, now))
+                log.info("probe.result tool=%s tag=%s bytes=%d", tool, tag, len(text))
+            except Exception as e:
+                self.failures.append(f"probe {tag} {tool} store: {type(e).__name__}: {str(e)[:100]}")
 
     def _finish_order(self, run, eid, w):
         """The approval the owner asked for is in: quote and order with its approval_id, then tell the prospect."""
