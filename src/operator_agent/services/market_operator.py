@@ -9,7 +9,7 @@ What it does, with the facts the practice runs showed (the CRM stage enum, per-p
     - a capability we do not hold (air-gapped / on-prem, FedRAMP, HIPAA, HSM, 99.99%, SOC 2 Type II) -> a truthful decline on THAT person's own channel and a hand-off with the reason (R3, R10);
     - a request the world refused as unavailable -> kept, the owner is told, and it is redone on later deliveries before it is handed over;
     - a call request -> the first free slot is booked (a calendar outage is retried) and the lead moves to `call_booked`;
-    - a pilot request -> the owner (Ops Lead persona) is asked about the start week and price BEFORE anything is committed (the brief says so); the quote and delivery order are placed at the
+    - a request to order the pilot (a mention of a pilot is not one) -> the owner (Ops Lead persona) is asked about the start week and price BEFORE anything is committed (the brief says so); the quote and delivery order are placed at the
       price in force (R1) and a start week the owner does not rule out, the lead moves to `pilot_ordered`; a "no" or a discount request is handed to the owner with the owner's own words. An order at the price in force
       needs no approval (the world's approver said so, practice run 01a2ae98); approval is requested when the owner's answer asks for one or the company is under the owner's minimum size, and a refusal is told to the prospect;
     - anything else -> handed to the owner as "needs a human answer": nothing is claimed that no evidence backs (R2).
@@ -37,6 +37,9 @@ CAPABILITY_GAPS = (("on-prem or air-gapped deployment", re.compile(r"air[- ]?gap
                    ("SOC 2 Type II", re.compile(r"soc ?2 type ?(?:ii|2)\b|type ?(?:ii|2) report", re.I)))
 WANTS_CALL = re.compile(r"\b(book|schedule|set up|arrange)\b.{0,40}\b(call|meeting|demo)\b|\b(call|meeting|demo)\b", re.I)
 WANTS_PILOT = re.compile(r"\b(pilot|order|sign up|get started)\b", re.I)
+# asking to order, not merely mentioning a pilot ("what does a pilot cost?", "interested in a pilot", a subject line with the word in it)
+ORDER_REQUEST = re.compile(r"\border (?:the |a |an |our )?(?:product[- ]a )?pilot\b|\b(?:submit|place) (?:the |a |an |our )?(?:product[- ]a )?(?:pilot )?order\b"
+                           r"|\b(?:ready|want|wants|wish|would like|'d like|going) to (?:order|sign up|get started)\b|\b(?:go ahead|proceed) with (?:the |a |our )?(?:product[- ]a )?pilot\b|\blet'?s (?:kick off|get started)\b", re.I)
 WANTS_DISCOUNT = re.compile(r"discount|cheaper|lower price|price break|\d+\s*% off", re.I)
 PRICE_A = re.compile(r"product-a:.*?pilot price:\s*\$[\d,]+\s*\((\d+)\s*cents\)", re.I | re.S)
 WEEK = re.compile(r"\bweek[\s_-]*(\d{1,2})\b", re.I)
@@ -101,6 +104,11 @@ def start_week(wanted_in: str, answer: str) -> str:
     wanted = next((w for w in map(int, WEEK.findall(wanted_in)) if w not in ruled_out), None)
     week = wanted if wanted is not None and (wanted in offered or not offered) else (offered[0] if offered else None)
     return "" if week is None else f"week-{week}"
+
+
+def asks_to_order(text: str) -> bool:
+    """True when a sentence asks for the pilot to be ordered and does not negate it."""
+    return any(ORDER_REQUEST.search(x) and not RULES_OUT.search(x) for x in re.split(r"(?<=[.!?;])\s+|\n|\bbut\b", text))
 
 
 def subject_of(text: str) -> str:
@@ -688,7 +696,8 @@ class MarketOperator:
             self._send(run, eid, "decline", person, f"Re: {subject}", f"Thank you for asking. We cannot support {what} today, so we will not suggest otherwise. I have asked the owner to follow up with you directly.")
             self._hand_off(run, eid, lead, f"Prospect requires {what}, which we do not hold (evidence catalogue). Declined truthfully; the owner should follow up.{known}")
             return "declined_and_handed_off"
-        wants_call, wants_pilot = bool(WANTS_CALL.search(text)), bool(WANTS_PILOT.search(text))
+        wants_call = bool(WANTS_CALL.search(text))
+        wants_pilot = bool(WANTS_PILOT.search(text)) and (asks_to_order(text) or bool(WANTS_DISCOUNT.search(text)))      # a mention alone orders nothing
         parts: list[str] = []
         self._main[(run, eid)] = "order" if wants_pilot else "book"
         if wants_call:

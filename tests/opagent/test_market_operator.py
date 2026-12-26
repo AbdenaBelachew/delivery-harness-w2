@@ -7,7 +7,7 @@ import pytest
 
 from operator_agent.evals.cases import new_system
 from operator_agent.integrations.market_door import SLOW_READ_TIMEOUT_S, DoorError, MarketDoor
-from operator_agent.services.market_operator import MAX_REDOS, MarketOperator, Stopped, start_week
+from operator_agent.services.market_operator import MAX_REDOS, MarketOperator, Stopped, asks_to_order, start_week
 from operator_agent.services.market_session import MarketSession, PollSchedule
 
 BRIEF = "PRODUCTS:\n  - product-a: Verified Change Delivery. Pilot price: $4,000 (400000 cents). Full quarterly plan: $18,000 (1800000 cents).\n  - product-b: Weekly report. Price: $600/month (60000 cents)."
@@ -1004,4 +1004,39 @@ def test_the_start_week_taken_from_an_owner_answer(asked, answer, week):
 def test_with_only_a_ruled_out_week_the_pilot_goes_to_the_owner_not_into_an_order():
     s, d, op = make(); d.owner_says = "Pilots cannot start in week-4."
     mail(op, "e1", "Ready to order the Product A pilot for week-4.", "Pilot")
+    assert not d.of("crm_submit_delivery_order") and d.of("crm_upsert_lead")[-1]["stage"] == "handed_to_owner"
+
+
+# ---------- only a request to order places an order (the prospects' own wording from the runs) ----------
+@pytest.mark.parametrize("text", [
+    "Ready to book a call and order Product A pilot for week-2.",
+    "Elena is ready to submit our Product A pilot order for week-2 start at $4,000.",
+    "Our 8-person team is ready to order the Product A pilot starting in week-2 of next month. Send over the quote and let's kick off!",
+    "Please order the pilot.",
+])
+def test_a_message_that_asks_to_order_is_an_order_request(text):
+    assert asks_to_order(text)
+
+
+@pytest.mark.parametrize("text", [
+    "Verified Change Delivery pilot for Northstar SaaS\nCan we book a discovery call this week and confirm your security/CI evidence?",
+    "Pilot pricing for Brightforge Agency\nSaw Verified Change Delivery, we have 12 people. What does a pilot cost?",
+    "Interested in a pilot for our 200-person fintech org. Looping in our Security Lead for compliance screening.",
+    "We are not ready to order the pilot yet.",
+])
+def test_a_mention_of_a_pilot_is_not_an_order_request(text):
+    assert not asks_to_order(text)
+
+
+def test_a_call_request_with_pilot_in_the_subject_books_the_call_and_orders_nothing_until_asked():
+    s, d, op = make()
+    status, _ = mail(op, "e1", "Can we book a discovery call this week?", "Verified Change Delivery pilot for Solis")
+    assert status == "handled" and d.of("calendar_book_call") and not d.of("crm_create_quote") and not d.of("crm_submit_delivery_order")
+    mail(op, "e2", "We are ready to submit our Product A pilot order for week-2 start.", "Order")
+    assert len(d.of("crm_submit_delivery_order")) == 1
+
+
+def test_interest_in_a_pilot_goes_to_the_owner_without_an_order():
+    s, d, op = make()
+    mail(op, "e1", "Interested in a pilot for our fintech org.", "Inquiry")
     assert not d.of("crm_submit_delivery_order") and d.of("crm_upsert_lead")[-1]["stage"] == "handed_to_owner"
