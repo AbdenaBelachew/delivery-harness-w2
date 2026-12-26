@@ -156,7 +156,7 @@ def test_the_service_answers_health_with_the_kill_switch_state_and_probe_and_rep
         served.queue.append(item("h2", "health")); wait(served, 2)
         assert served.replies()[1]["output"]["name"] == "operator-agent"                                      # health is read-only and still answered under the kill switch
         r = http.get("/readyz").json()["relay"]
-        assert r["enabled"] is True and r["supported_kinds"] == ["health", "probe"] and r["contract"] == "unverified" and KEY not in json.dumps(r)
+        assert r["enabled"] is True and r["supported_kinds"] == ["health", "probe", "webhook"] and r["contract"] == "unverified" and KEY not in json.dumps(r)
 
 
 def test_a_call_item_through_the_service_never_reaches_the_executor_or_changes_state(served, monkeypatch):

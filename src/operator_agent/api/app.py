@@ -146,7 +146,8 @@ def create_app(settings: Settings | None = None, db=None, model_transport=None) 
             from operator_agent.services.market_session import MarketSession
             market = MarketSession(system, approval_poller=True)
             app.state.market = market
-            relay = OperatorRelay(s.relay_url, s.relay_key, relay_health, handlers=market.handlers())
+            from operator_agent.services.webhook_inbox import accept_webhook
+            relay = OperatorRelay(s.relay_url, s.relay_key, relay_health, handlers=market.handlers(), webhook_store=lambda wid, record: accept_webhook(d, wid, record))
             relay.start()
         app.state.relay = relay
         state["ready"] = True
