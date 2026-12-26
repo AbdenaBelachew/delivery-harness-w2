@@ -1,3 +1,18 @@
+# Week 3 Operator Agent: reviewer guide
+
+All evidence in one file: [docs/week3/evidence/submission_evidence.pdf](docs/week3/evidence/submission_evidence.pdf).
+
+| Rubric row | Start here |
+|---|---|
+| Architecture | [ARCHITECTURE.md](ARCHITECTURE.md), `market/registries/` |
+| Context architecture | [CONTEXT.md](CONTEXT.md), `market/registries/context_recipes.json` |
+| Memory and persistence | `memory/`, `src/operator_agent/memory/manager.py`, `tests/opagent/test_memory_context.py` |
+| Validation and tests | [FAILURES.md](FAILURES.md), [RESULTS.md](RESULTS.md), `evals/`, `tests/opagent/` |
+| Control and truth | [AUTONOMY.md](AUTONOMY.md), [OFFER.md](OFFER.md), [RULES.md](RULES.md), `src/operator_agent/policy/engine.py`, `traces/` |
+| Cost and claims | [CLAIMS.md](CLAIMS.md), [RESULTS.md](RESULTS.md) |
+
+The Sim Hours Market Week runs used a separate rule-based component with no language model; read CLAIMS.md gaps M1-M8. The Week 2 harness is described below.
+
 # Verified Delivery Harness (TRP2 Week 2)
 Python harness for Sim Hours Factory contract v1. What is verified against Sim Hours, and what is only locally tested, is in `docs/week2/IMPLEMENTATION_STATUS.md`.
 
