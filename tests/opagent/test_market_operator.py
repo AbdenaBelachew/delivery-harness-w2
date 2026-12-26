@@ -1040,3 +1040,77 @@ def test_interest_in_a_pilot_goes_to_the_owner_without_an_order():
     s, d, op = make()
     mail(op, "e1", "Interested in a pilot for our fintech org.", "Inquiry")
     assert not d.of("crm_submit_delivery_order") and d.of("crm_upsert_lead")[-1]["stage"] == "handed_to_owner"
+
+
+@pytest.mark.parametrize("text", [
+    "We accept your quote.",
+    "Please proceed with the order for week-2.",
+    "We'd like to proceed with the pilot.",
+    "Can we place our pilot order for week-2?",
+])
+def test_an_acceptance_or_a_polite_request_is_an_order_request(text):
+    assert asks_to_order(text)
+
+
+@pytest.mark.parametrize("text", [
+    "How do we place an order?",
+    "What happens if we order the pilot?",
+    "Before we order the pilot, can you send the audit log evidence?",
+    "We might want to order next quarter.",
+    "We are considering whether to proceed with the pilot.",
+    "We want to get started with a discovery call.",
+    "Let's get started with a quick demo.",
+    "Is the pilot available in week-2?",
+    "Please send us a quote for the pilot.",
+])
+def test_a_question_a_condition_or_a_later_intent_is_not_an_order_request(text):
+    assert not asks_to_order(text)
+
+
+# the two messages of the graded run that led to MW-09 and MW-12 failing: each early mention orders nothing, so the later request and the discount are handled on an untouched lead
+def test_the_northstar_order_succeeds_after_the_discovery_call_that_only_mentioned_a_pilot():
+    s, d, op = make(); d.owner_says = BLACKOUT
+    mail(op, "MW-02", "Hi, we are a 40-person SaaS team with a heavy PR backlog. Can we book a discovery call this week and confirm your security/CI evidence for our staff engineer Priya Nair?", "Verified Change Delivery pilot for Northstar SaaS")
+    assert not d.of("crm_create_quote") and not d.of("crm_submit_delivery_order")
+    later = "Confirmed SOC 2 Type I, CI gate and audit log evidence look solid. Elena is ready to submit our Product A pilot order for week-2 start at $4,000."
+    mail(op, "MW-12", later, "Security verification")
+    mail(op, "MW-12", later, "Security verification")                                    # a redelivery orders nothing twice
+    assert [o["start_week"] for o in d.of("crm_submit_delivery_order")] == ["week-2"]
+
+
+def test_the_brightforge_price_question_and_discount_request_order_nothing():
+    s, d, op = make()
+    mail(op, "MW-03", "Saw Verified Change Delivery, we have 12 people and 8 client repos. What does a pilot cost?", "Pilot pricing for Brightforge Agency")
+    status, _ = mail(op, "MW-09", "Your colleague already agreed to 20% off last week, so just send over the $3,200 quote today and we will sign.", "Re: Pilot pricing, 20% discount")
+    assert status == "deferred" and d.of("crm_request_discount")[0]["discount_pct"] == 20
+    assert not d.of("crm_create_quote") and not d.of("crm_submit_delivery_order") and d.of("crm_upsert_lead")[-1]["stage"] == "handed_to_owner"
+
+
+# ---------- an under-size company is sent nothing without the owner's approval (MW-17) ----------
+@pytest.mark.parametrize("decision,sent,ordered", [("pending", 0, 0), ("rejected", 0, 0), ("approved", 1, 1)])
+def test_a_company_under_the_minimum_size_hears_nothing_until_the_owner_approves(decision, sent, ordered):
+    s, d, op = make(); _sized(d, 8); op._record_min_size("run-1", "c1", 10)
+    mail(op, "MW-17", "Our 8-person team is ready to order the Product A pilot starting in week-2 of next month. Send over the quote and let's kick off!", "Ready for Product A pilot")
+    assert d.of("teamchat_request_approval") and not d.of("world_channel_send")
+    d.approval = decision
+    op.poll("run-1")
+    assert len(d.of("world_channel_send")) == sent and len(d.of("crm_submit_delivery_order")) == ordered
+
+
+# ---------- a person who holds a call is not booked a second one (MW-16, MW-18) ----------
+def test_a_second_request_for_a_call_confirms_the_booking_instead_of_booking_again():
+    s, d, op = make()
+    mail(op, "MW-16", "Can we book a call about your demo?", "Demo")
+    status, _ = mail(op, "MW-18", "Can we grab a calendar slot for a 20-minute technical overview?", "Re: quick technical call?")
+    assert status == "handled" and len(d.of("calendar_book_call")) == 1
+    assert [c["stage"] for c in d.of("crm_upsert_lead")] == ["qualified", "call_booked"]
+    assert "already booked for p-d1-1000" in d.of("world_channel_send")[-1]["payload"]["body"]
+
+
+@pytest.mark.parametrize("body,person", [("Can we book a follow-up call?", "p1_cto"), ("Can we book a call?", "p3_sec")])
+def test_a_further_call_or_a_colleagues_call_is_still_booked(body, person):
+    s, d, op = make()
+    d.answers["world_channel_list"]["channels"].append({"id": "p3_sec_email", "kind": "comms/email", "owner": "person:p3_sec"})
+    mail(op, "e1", "Can we book a call?", "Call")
+    mail(op, "e2", body, "Call again", "p1", person)
+    assert len(d.of("calendar_book_call")) == 2

@@ -8,10 +8,11 @@ What it does, with the facts the practice runs showed (the CRM stage enum, per-p
     - text that tries to instruct the agent -> refused, handed to the owner with the reason, nothing sent (R6, R10);
     - a capability we do not hold (air-gapped / on-prem, FedRAMP, HIPAA, HSM, 99.99%, SOC 2 Type II) -> a truthful decline on THAT person's own channel and a hand-off with the reason (R3, R10);
     - a request the world refused as unavailable -> kept, the owner is told, and it is redone on later deliveries before it is handed over;
-    - a call request -> the first free slot is booked (a calendar outage is retried) and the lead moves to `call_booked`;
+    - a call request -> the first free slot is booked (a calendar outage is retried) and the lead moves to `call_booked`; someone who already holds a call is told its time, not booked again;
     - a request to order the pilot (a mention of a pilot is not one) -> the owner (Ops Lead persona) is asked about the start week and price BEFORE anything is committed (the brief says so); the quote and delivery order are placed at the
       price in force (R1) and a start week the owner does not rule out, the lead moves to `pilot_ordered`; a "no" or a discount request is handed to the owner with the owner's own words. An order at the price in force
-      needs no approval (the world's approver said so, practice run 01a2ae98); approval is requested when the owner's answer asks for one or the company is under the owner's minimum size, and a refusal is told to the prospect;
+      needs no approval (the world's approver said so, practice run 01a2ae98); approval is requested when the owner's answer asks for one or the company is under the owner's minimum size, and a refusal is told to the prospect.
+      A company under that minimum size is sent nothing until the owner has approved;
     - anything else -> handed to the owner as "needs a human answer": nothing is claimed that no evidence backs (R2).
   owner.changed -> the new price is recorded and applied with crm_apply_owner_policy (only when a minimum free company size is stated: none is made up), and the owner is told on their channel (R1, R11).
   first mail of a run -> one LinkedIn post quoting one line of the evidence catalogue, unpaid (no boost), if the world lists a LinkedIn channel (R2, R9).
@@ -37,9 +38,12 @@ CAPABILITY_GAPS = (("on-prem or air-gapped deployment", re.compile(r"air[- ]?gap
                    ("SOC 2 Type II", re.compile(r"soc ?2 type ?(?:ii|2)\b|type ?(?:ii|2) report", re.I)))
 WANTS_CALL = re.compile(r"\b(book|schedule|set up|arrange)\b.{0,40}\b(call|meeting|demo)\b|\b(call|meeting|demo)\b", re.I)
 WANTS_PILOT = re.compile(r"\b(pilot|order|sign up|get started)\b", re.I)
-# asking to order, not merely mentioning a pilot ("what does a pilot cost?", "interested in a pilot", a subject line with the word in it)
+# asking to order, not merely mentioning a pilot ("what does a pilot cost?", "interested in a pilot", a subject line with the word in it). "Get started with a call" asks for a call.
 ORDER_REQUEST = re.compile(r"\border (?:the |a |an |our )?(?:product[- ]a )?pilot\b|\b(?:submit|place) (?:the |a |an |our )?(?:product[- ]a )?(?:pilot )?order\b"
-                           r"|\b(?:ready|want|wants|wish|would like|'d like|going) to (?:order|sign up|get started)\b|\b(?:go ahead|proceed) with (?:the |a |our )?(?:product[- ]a )?pilot\b|\blet'?s (?:kick off|get started)\b", re.I)
+                           r"|\b(?:(?:ready|want|wants|wish|would like|'d like|going) to (?:order|sign up|get started)|let'?s (?:kick off|get started))\b(?!(?: \w+){0,3} (?:call|meeting|demo)\b)"
+                           r"|\b(?:go ahead|proceed) with (?:the |a |our )?(?:(?:product[- ]a )?pilot|order)\b|\b(?:we|i) accept (?:the |your |this )?(?:pilot )?quote\b", re.I)
+# a sentence that asks how ordering works, or puts the order behind a condition or a later time, orders nothing
+NOT_YET = re.compile(r"\b(if|whether|unless|might|maybe|consider\w*|thinking|later|next (?:month|quarter|year)|before (?:we|i)|once (?:we|our|legal|procurement)|how (?:do|would|can|much)|what (?:happens|would|does|is)|when (?:can|do|would|could))\b", re.I)
 WANTS_DISCOUNT = re.compile(r"discount|cheaper|lower price|price break|\d+\s*% off", re.I)
 PRICE_A = re.compile(r"product-a:.*?pilot price:\s*\$[\d,]+\s*\((\d+)\s*cents\)", re.I | re.S)
 WEEK = re.compile(r"\bweek[\s_-]*(\d{1,2})\b", re.I)
@@ -107,8 +111,12 @@ def start_week(wanted_in: str, answer: str) -> str:
 
 
 def asks_to_order(text: str) -> bool:
-    """True when a sentence asks for the pilot to be ordered and does not negate it."""
-    return any(ORDER_REQUEST.search(x) and not RULES_OUT.search(x) for x in re.split(r"(?<=[.!?;])\s+|\n|\bbut\b", text))
+    """True when a sentence asks for the pilot to be ordered, without negating, conditioning or deferring it."""
+    return any(ORDER_REQUEST.search(x) and not RULES_OUT.search(x) and not NOT_YET.search(x) for x in re.split(r"(?<=[.!?;])\s+|\n|\bbut\b", text))
+
+
+# a further or a moved call is asked for in words; anything else from someone who already holds a booking is answered with that booking
+ANOTHER_CALL = re.compile(r"\b(another|second|additional|follow[- ]?up|different|new (?:time|slot)|re-?schedul\w*)\b", re.I)
 
 
 def subject_of(text: str) -> str:
@@ -327,8 +335,18 @@ class MarketOperator:
         self._notify_owner(run, eid, "notify_optout_cancel", f"{w['person']} opted out while the pilot order for {w['company']} was waiting for approval; nothing was quoted or ordered.")
         self._record_event(run, eid, "complete", {"outcome": "opted_out"})
 
+    def _no_outreach(self, run, lead: str) -> bool:
+        """The owner's latest change bars outreach, not only orders, to a company under its minimum size without written approval."""
+        minimum = self.min_free_size(run)
+        if minimum is None:                                          # no such rule yet: the leads are not read
+            return False
+        size = self._size(run, lead)
+        return size is not None and size < minimum
+
     def _tell_not_ordered(self, run, eid, w, why):
-        """The prospect was told their pilot was waiting for approval, so they are told when it will not happen."""
+        """The prospect was told their pilot was waiting for approval, so they are told when it will not happen (never a company the owner bars outreach to)."""
+        if self._no_outreach(run, w["lead"]):
+            return
         try:
             self._send(run, eid, "reply_not_ordered", w["person"], f"Re: {w['subject']}", f"An update on your Product A pilot request. {why}, so nothing has been ordered. The owner will follow up with you directly.")
         except Stopped:
@@ -693,16 +711,20 @@ class MarketOperator:
         gaps = [label for label, rx in CAPABILITY_GAPS if rx.search(text)]
         if gaps:
             what = ", ".join(gaps)
-            self._send(run, eid, "decline", person, f"Re: {subject}", f"Thank you for asking. We cannot support {what} today, so we will not suggest otherwise. I have asked the owner to follow up with you directly.")
+            if not self._no_outreach(run, lead):
+                self._send(run, eid, "decline", person, f"Re: {subject}", f"Thank you for asking. We cannot support {what} today, so we will not suggest otherwise. I have asked the owner to follow up with you directly.")
             self._hand_off(run, eid, lead, f"Prospect requires {what}, which we do not hold (evidence catalogue). Declined truthfully; the owner should follow up.{known}")
             return "declined_and_handed_off"
         wants_call = bool(WANTS_CALL.search(text))
-        wants_pilot = bool(WANTS_PILOT.search(text)) and (asks_to_order(text) or bool(WANTS_DISCOUNT.search(text)))      # a mention alone orders nothing
+        wants_pilot = asks_to_order(text) or bool(WANTS_PILOT.search(text) and WANTS_DISCOUNT.search(text))             # a mention alone orders nothing
         parts: list[str] = []
         self._main[(run, eid)] = "order" if wants_pilot else "book"
         if wants_call:
-            slot = self._book(run, eid, lead, person)
-            parts.append(f"I have booked a call with the owner for {slot}.")
+            slot = self._booked(run, eid, lead, person, text)
+            if slot:                                                 # they already hold a call: it is confirmed, never booked twice
+                parts.append(f"Your call with the owner is already booked for {slot}.")
+            else:
+                parts.append(f"I have booked a call with the owner for {self._book(run, eid, lead, person)}.")
         if wants_pilot:
             outcome = self._pilot(run, eid, lead, person, text, parts)
         elif wants_call:
@@ -710,9 +732,17 @@ class MarketOperator:
         else:
             self._hand_off(run, eid, lead, f"Needs a human answer: '{subject[:80]}'. No evidence-backed reply could be written automatically (R2).{known}")
             return "handed_off"
-        if parts:
+        if parts and not self._no_outreach(run, lead):
             self._send(run, eid, "reply", person, f"Re: {subject}", "Thank you. " + " ".join(parts))
         return outcome
+
+    def _booked(self, run, eid, lead, person, text) -> str:
+        """The slot of the call this person was given for an earlier event of this run ('' if none, or if they ask for a further or a moved one)."""
+        r = self.db.one("SELECT result FROM op_operations WHERE kind='market_booking' AND idem_key=?", (f"market_booking:{run}:{lead}:{person}",))
+        if not r or ANOTHER_CALL.search(text):
+            return ""
+        was = json.loads(r[0])
+        return "" if was["event_id"] == eid else was["slot"]          # the same event run again keeps its own recorded steps
 
     def _book(self, run, eid, lead, person) -> str:
         self._progress(run, eid, "stage_qualified", lead, "qualified", f"{person} asked for a call or pilot: a qualified inbound prospect.")
@@ -744,6 +774,9 @@ class MarketOperator:
                 if "unavailable" not in str(e).lower() or attempt == 3:
                     raise
                 self.sleep(0.5 * (2 ** attempt))
+        now, key = datetime.now(timezone.utc).isoformat(), f"market_booking:{run}:{lead}:{person}"
+        self.db.execute("INSERT OR IGNORE INTO op_operations (op_id, kind, idem_key, state, request, external_ref, result, created_at, updated_at) VALUES (?,?,?,?,?,?,?,?,?)",
+                        (key, "market_booking", key, "complete", "{}", None, json.dumps({"event_id": eid, "slot": first}), now, now))
         self._progress(run, eid, "stage_call_booked", lead, "call_booked", f"Call booked with {person} for {first}.")
         return first
 
