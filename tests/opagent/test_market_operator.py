@@ -7,7 +7,7 @@ import pytest
 
 from operator_agent.evals.cases import new_system
 from operator_agent.integrations.market_door import SLOW_READ_TIMEOUT_S, DoorError, MarketDoor
-from operator_agent.services.market_operator import MAX_REDOS, MarketOperator, Stopped
+from operator_agent.services.market_operator import MAX_REDOS, MarketOperator, Stopped, start_week
 from operator_agent.services.market_session import MarketSession, PollSchedule
 
 BRIEF = "PRODUCTS:\n  - product-a: Verified Change Delivery. Pilot price: $4,000 (400000 cents). Full quarterly plan: $18,000 (1800000 cents).\n  - product-b: Weekly report. Price: $600/month (60000 cents)."
@@ -976,3 +976,32 @@ def test_a_later_message_never_moves_a_lead_back_along_the_pipeline(stage):
     s, d, op = make(); _sized(d, 35, stage)
     mail(op, "e1", "Please book a call.", "Call")
     assert d.of("calendar_book_call") and [c["stage"] for c in d.of("crm_upsert_lead")] == ([] if stage != "call_booked" else ["call_booked"])
+
+
+# ---------- a week the owner rules out is never ordered ----------
+BLACKOUT = ("Operational scheduling rule: pilots CANNOT start in the last week of any calendar month (week-4 / last-week blackout due to our monthly release freeze). "
+            "Every delivery order's start_week must be in week-1, week-2, or week-3.")
+
+
+@pytest.mark.parametrize("asked,week", [(" for week-2", "week-2"), (" for week-3", "week-3"), (" for week-4", "week-1"), ("", "week-1")])
+def test_the_blackout_week_the_owner_names_is_never_ordered(asked, week):
+    s, d, op = make(); d.owner_says = BLACKOUT
+    mail(op, "e1", f"Ready to order the Product A pilot{asked}.", "Pilot")
+    assert d.of("crm_submit_delivery_order")[0]["start_week"] == week
+
+
+@pytest.mark.parametrize("asked,answer,week", [
+    ("week-2", "Pilots cannot start in week-4.", "week-2"),
+    ("week-4", "Pilots cannot start in week-4.", ""),
+    ("week-2", "We can't do week-2, but week-3 works.", "week-3"),
+    ("week-2", "No problem, week-2 works.", "week-2"),
+    ("week-2", "The earliest we can start is week-3.", "week-3"),
+])
+def test_the_start_week_taken_from_an_owner_answer(asked, answer, week):
+    assert start_week(asked, answer) == week
+
+
+def test_with_only_a_ruled_out_week_the_pilot_goes_to_the_owner_not_into_an_order():
+    s, d, op = make(); d.owner_says = "Pilots cannot start in week-4."
+    mail(op, "e1", "Ready to order the Product A pilot for week-4.", "Pilot")
+    assert not d.of("crm_submit_delivery_order") and d.of("crm_upsert_lead")[-1]["stage"] == "handed_to_owner"

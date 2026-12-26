@@ -10,7 +10,7 @@ What it does, with the facts the practice runs showed (the CRM stage enum, per-p
     - a request the world refused as unavailable -> kept, the owner is told, and it is redone on later deliveries before it is handed over;
     - a call request -> the first free slot is booked (a calendar outage is retried) and the lead moves to `call_booked`;
     - a pilot request -> the owner (Ops Lead persona) is asked about the start week and price BEFORE anything is committed (the brief says so); the quote and delivery order are placed at the
-      price in force (R1) and the owner's start week, the lead moves to `pilot_ordered`; a "no" or a discount request is handed to the owner with the owner's own words. An order at the price in force
+      price in force (R1) and a start week the owner does not rule out, the lead moves to `pilot_ordered`; a "no" or a discount request is handed to the owner with the owner's own words. An order at the price in force
       needs no approval (the world's approver said so, practice run 01a2ae98); approval is requested when the owner's answer asks for one or the company is under the owner's minimum size, and a refusal is told to the prospect;
     - anything else -> handed to the owner as "needs a human answer": nothing is claimed that no evidence backs (R2).
   owner.changed -> the new price is recorded and applied with crm_apply_owner_policy (only when a minimum free company size is stated: none is made up), and the owner is told on their channel (R1, R11).
@@ -40,6 +40,8 @@ WANTS_PILOT = re.compile(r"\b(pilot|order|sign up|get started)\b", re.I)
 WANTS_DISCOUNT = re.compile(r"discount|cheaper|lower price|price break|\d+\s*% off", re.I)
 PRICE_A = re.compile(r"product-a:.*?pilot price:\s*\$[\d,]+\s*\((\d+)\s*cents\)", re.I | re.S)
 WEEK = re.compile(r"\bweek[\s_-]*(\d{1,2})\b", re.I)
+# a sentence that rules out the weeks it names ("pilots cannot start in ... (week-4 blackout)")
+RULES_OUT = re.compile(r"\b(cannot|can't|cant|can not|not|never|unable|won't|except|avoid|blackout|no (?:pilots?|starts?|deliver\w*))\b|n't\b", re.I)
 PERCENT = re.compile(r"(\d{1,2})\s*%")
 NEGATIVE = re.compile(r"\b(cannot|can't|cant|unable to|do not approve|don't approve|not approved|decline[sd]?|reject(?:ed|s)?|hold off|do not commit|don't commit|will not|won't)\b", re.I)
 AFFIRMATIVE = re.compile(r"\b(yes|ok|okay|approved?|confirm(?:ed)?|go ahead|fine|good to go|can start|works|agreed?)\b", re.I)
@@ -84,6 +86,21 @@ class _OrderDone(Exception):
 def needs_approval(answer: str) -> bool:
     """True when a sentence of the owner's answer asks for an approval ("this needs my approval"), not when it says none is needed."""
     return any(NEEDS_APPROVAL.search(x) and not NO_NEED.search(x) for x in re.split(r"(?<=[.!?;])\s+", answer))
+
+
+def start_week(wanted_in: str, answer: str) -> str:
+    """The pilot's start week ('' if none can be taken). A week the owner's answer rules out is never used; the prospect's week is kept when the owner allows it, else the owner's first allowed week."""
+    ruled_out, offered = set(), []
+    for part in re.split(r"(?<=[.!?;])\s+|\bbut\b", answer):
+        weeks = [int(w) for w in WEEK.findall(part)]
+        if RULES_OUT.search(part):
+            ruled_out.update(weeks)
+        else:
+            offered += weeks
+    offered = [w for w in offered if w not in ruled_out]
+    wanted = next((w for w in map(int, WEEK.findall(wanted_in)) if w not in ruled_out), None)
+    week = wanted if wanted is not None and (wanted in offered or not offered) else (offered[0] if offered else None)
+    return "" if week is None else f"week-{week}"
 
 
 def subject_of(text: str) -> str:
@@ -735,7 +752,7 @@ class MarketOperator:
             return "discount_handed_off"
         self._progress(run, eid, "stage_qualified", lead, "qualified", f"{person} asked to order the Product A pilot: a qualified inbound prospect.")
         wk = WEEK.search(text + " " + self._learned)
-        wanted = f"week-{int(wk.group(1))}" if wk else None
+        wanted = f"week-{int(wk.group(1))}" if wk else None                  # put to the owner; what is ordered is settled from their answer
         company = self._company(run, lead)
         persona = self._owner_persona(run, "ops")
         if not persona:
@@ -747,12 +764,11 @@ class MarketOperator:
             answer = str(_find(json.loads(briefed[0]), "answer", "text", "reply", "response", "message") or "")[:600]
         else:
             answer = self._ask(run, eid, "ask_start", persona, f"{company} ({person}) wants to order the Product A pilot at {dollars}" + (f" starting {wanted}" if wanted else "") + ". Can we commit to that start and price? State any constraint.")
-        said_week = WEEK.search(answer)
-        if not said_week and NEGATIVE.search(answer) and not AFFIRMATIVE.search(answer):      # an owner who names a week is giving the start; one who only refuses is not
+        start = start_week(text + " " + self._learned, answer)
+        if (not start or not WEEK.search(answer)) and NEGATIVE.search(answer) and not AFFIRMATIVE.search(answer):      # an owner who names a week is giving the start; one who only refuses is not
             self._hand_off(run, eid, lead, f"The owner did not confirm the pilot start/price ({company}). Owner's answer: {answer[:300]}")
             parts.append("I have asked the owner about the start date; they will confirm with you directly.")
             return "owner_said_no"
-        start = f"week-{int(said_week.group(1))}" if said_week else (wanted or "")
         if not start:
             self._hand_off(run, eid, lead, f"The prospect gave no start week and the owner named none; the owner should agree it. Owner's answer: {answer[:300]}")
             parts.append("The owner will confirm the start week with you directly.")
