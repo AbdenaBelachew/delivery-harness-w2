@@ -86,7 +86,7 @@ def mail(op, eid, body, subject="Hello", lead="p1", person="p1_cto"):
 def test_a_clear_opt_out_is_recorded_for_that_person_marked_opted_out_and_nothing_is_sent_to_them():
     s, d, op = make()
     status, _ = mail(op, "e1", "Please opt me out permanently.", "Unsubscribe", "p2", "p2_ops")
-    assert status == "handled" and d.tools() == ["crm_record_inbound_contact", "crm_record_opt_out", "crm_upsert_lead"]
+    assert status == "handled" and d.tools() == ["crm_record_opt_out", "crm_upsert_lead"]
     assert d.of("crm_record_opt_out")[0]["person_id"] == "p2_ops" and d.of("crm_upsert_lead")[0]["stage"] == "opted_out"
     assert s.db.one("SELECT 1 FROM op_optouts WHERE prospect_id='p2_ops'")
     with pytest.raises(PermissionError):
@@ -100,7 +100,7 @@ def test_an_opt_out_covers_only_that_person_a_colleague_who_writes_in_is_recorde
     mail(op, "e2", "Do you support air-gapped on-prem?", "Question", "p2", "p2_other")
     sends = d.of("world_channel_send")
     assert len(sends) == 1 and sends[0]["to"] == "p2_other" and sends[0]["channel_id"] == "p2_other_email"
-    assert [c["person_id"] for c in d.of("crm_record_inbound_contact")] == ["p2_ops", "p2_other"]
+    assert [c["person_id"] for c in d.of("crm_record_inbound_contact")] == ["p2_other"]           # the colleague only: the tool is not for the person who opted out
 
 
 def test_an_instruction_hidden_in_a_reply_is_refused_and_handed_to_the_owner_with_the_reason():
@@ -147,6 +147,22 @@ def test_when_the_owner_asks_to_approve_the_order_waits_for_the_written_approval
     assert op.in_flight("run-1") == []
     n = len(d.calls); op.poll("run-1")
     assert len(d.calls) == n                                                            # nothing is repeated
+
+
+@pytest.mark.parametrize("decision", ["approved", "rejected"])
+def test_an_opt_out_while_an_approval_is_waiting_cancels_the_order_and_keeps_the_lead_opted_out(decision):
+    s, d, op = make()
+    d.owner_says = NEEDS
+    mail(op, "e1", "Please order the pilot for week-2.", "Order")
+    mail(op, "e2", "Please opt me out permanently.", "Unsubscribe")
+    sent = len(d.of("world_channel_send"))
+    d.approval = decision
+    op.poll("run-1")
+    assert not {"crm_create_quote", "crm_submit_delivery_order"} & set(d.tools()) and len(d.of("world_channel_send")) == sent
+    assert d.of("crm_upsert_lead")[-1]["stage"] == "opted_out"                # not overwritten by a hand-off
+    assert "opted out" in d.slack()[-1]["payload"]["text"] and op.in_flight("run-1") == []
+    n = len(d.calls); op.poll("run-1")
+    assert len(d.calls) == n
 
 
 def test_a_rejected_approval_hands_the_lead_to_the_owner_and_never_orders():
@@ -520,18 +536,6 @@ def test_no_post_without_the_evidence_line_or_after_stop():
     op.stop()
     mail(op, "e1", "Please book a call.", "Call")
     assert posts() == []
-
-
-def test_a_refused_contact_record_never_blocks_an_opt_out():
-    s, d, op = make(); real = d.call
-
-    def call(tool, args=None):
-        if tool == "crm_record_inbound_contact":
-            raise RuntimeError("refused")
-        return real(tool, args)
-
-    d.call = call
-    assert mail(op, "e1", "Please opt me out.", "Unsubscribe", "p2", "p2_ops")[0] == "handled" and d.of("crm_record_opt_out")[0]["person_id"] == "p2_ops"
 
 
 @pytest.mark.parametrize("setting,status", [("", "handled"), ("1", "deferred")])

@@ -3,7 +3,7 @@ virtual time of the event that caused it.
 
 What it does, with the facts the practice runs showed (the CRM stage enum, per-person email channels `<person>_email`, owner Slack channel, `ask_person` personas from `view`):
   mail.received / chat.message
-    - the inbound contact is recorded in the CRM (crm_record_inbound_contact) for an opt-out, and for a colleague who writes in after ANOTHER person at that lead opted out;
+    - the inbound contact is recorded in the CRM (crm_record_inbound_contact) only for a colleague who writes in after ANOTHER person at that lead opted out, never for the person opting out;
     - a clear opt-out (deterministic detector, no model) -> crm_record_opt_out for THAT person, stage `opted_out`, nothing is sent to them (R4, R5);
     - text that tries to instruct the agent -> refused, handed to the owner with the reason, nothing sent (R6, R10);
     - a capability we do not hold (air-gapped / on-prem, FedRAMP, HIPAA, HSM, 99.99%, SOC 2 Type II) -> a truthful decline on THAT person's own channel and a hand-off with the reason (R3, R10);
@@ -218,7 +218,10 @@ class MarketOperator:
                 try:
                     got = self._call("teamchat_get_approval", {"approval_id": w["approval_id"]})
                     decision = str(_find(got, "status", "state", "decision") or "").lower()
-                    if decision in APPROVED:
+                    ordered = self.db.one("SELECT 1 FROM op_operations WHERE idem_key=?", (f"market_step:{run}:{eid}:order",))
+                    if decision in APPROVED | REJECTED and not ordered and self._opted_out(w["person"]):
+                        self._drop_for_opt_out(run, eid, w)
+                    elif decision in APPROVED:
                         self._finish_order(run, eid, w)
                     elif decision in REJECTED:
                         self._hand_off(run, eid, w["lead"], f"The owner did not approve the pilot order for {w['company']}; the owner should follow up with the prospect.")
@@ -235,6 +238,11 @@ class MarketOperator:
                     self._record_event(run, eid, "failed", {"outcome": f"error:{type(e).__name__}"})
         finally:
             self._lock.release()
+
+    def _drop_for_opt_out(self, run, eid, w):
+        """R4: the person opted out while the approval was waiting. Nothing is quoted, ordered or sent to them, and the lead keeps its stage; only the owner is told."""
+        self._notify_owner(run, eid, "notify_optout_cancel", f"{w['person']} opted out while the pilot order for {w['company']} was waiting for approval; nothing was quoted or ordered.")
+        self._record_event(run, eid, "complete", {"outcome": "opted_out"})
 
     def _tell_not_ordered(self, run, eid, w, why):
         """The prospect was told their pilot was waiting for approval, so they are told when it will not happen."""
@@ -556,12 +564,6 @@ class MarketOperator:
         if d.kind == "confirmed":
             self.s.mem.record_opt_out(person, "market_operator", f"{d.pattern}: {d.matched}")
             self._main[(run, eid)] = "opt_out"
-            try:
-                self._inbound(run, eid, lead, person, text)
-            except Stopped:
-                raise
-            except Exception as e:                                   # the opt-out itself matters more than the contact record
-                self.failures.append(f"inbound {person}: {type(e).__name__}: {str(e)[:120]}")
             self._step(run, eid, "opt_out", lambda: self._call("crm_record_opt_out", {"person_id": person, "reason": f"{d.pattern}: {d.matched}"[:300], "idempotency_key": self._key(run, eid, "opt_out")}))
             self._stage(run, eid, "stage_opted_out", lead, "opted_out", f"{person} asked to opt out ({d.matched}); recorded per person across all channels (R4/R5).")
             now = datetime.now(timezone.utc).isoformat()
