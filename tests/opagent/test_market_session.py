@@ -240,10 +240,26 @@ DELIVER_STATUSES = {"handled", "deferred", "ignored", "accepted"}
 STATE_VALUES = {"working", "idle", "stopped", "restarting"}
 
 
+def decimals(v):
+    """Every non-integer number in a reply. Sim Hours cannot store one: it saved our deliver replies as empty and graded them wrong_outcome (staff, 2026-12-26)."""
+    if isinstance(v, dict):
+        return [x for y in v.values() for x in decimals(y)]
+    if isinstance(v, list):
+        return [x for y in v for x in decimals(y)]
+    return [v] if isinstance(v, float) else []
+
+
+def test_no_session_tool_reply_carries_a_decimal_number(ms):
+    s, m = ms
+    replies = [m.start_session(envelope()), m.deliver({"event_id": "e1", "kind": "tick", "payload": {"day": 1}, "virtual_now": "t"}), m.status({}), m.stop({"stop_id": "s1", "reason": "end", "virtual_now": "t"})]
+    assert [decimals(r) for r in replies] == [[]] * 4
+
+
 def assert_deliver_schema(r, event_id):
     assert set(r) == {"event_id", "status", "ack", "summary", "usage"} and r["event_id"] == event_id and r["status"] in DELIVER_STATUSES and r["ack"] is True
     assert isinstance(r["summary"], str) and len(r["summary"]) <= 2000
-    assert set(r["usage"]) == {"prompt_tokens", "completion_tokens", "cost_usd"} and isinstance(r["usage"]["prompt_tokens"], int) and isinstance(r["usage"]["completion_tokens"], int) and isinstance(r["usage"]["cost_usd"], float)
+    assert set(r["usage"]) == {"prompt_tokens", "completion_tokens"} and all(type(v) is int for v in r["usage"].values())
+    assert decimals(r) == []
 
 
 def test_deliver_matches_the_staff_schema_for_every_kind_and_the_check_example(ms):

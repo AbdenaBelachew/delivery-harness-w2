@@ -241,10 +241,10 @@ class MarketSession:
         elif kind in KINDS:
             routed = self.s.bus.publish(kind, dict(payload or {}), f"market:{run}:{event_id}")
             status, summary_text = "accepted", f"Queued {kind} for the worker."
-        # deliver output schema (given by Sim Hours staff, 2026-12-25): event_id (echo), status handled|deferred|ignored|accepted, ack, summary <= 2000 chars, usage {prompt_tokens, completion_tokens, cost_usd}
+        # deliver output schema (given by Sim Hours staff, 2026-12-25): event_id (echo), status handled|deferred|ignored|accepted, ack, summary <= 2000 chars, usage {prompt_tokens, completion_tokens}. No decimal number anywhere: Sim Hours cannot store one and saved such replies as empty (staff, 2026-12-26), so cost_usd is left out
         if self.defer_handled and status == "handled":
             status = "deferred"
-        reply = {"event_id": event_id, "status": status, "ack": True, "summary": summary_text[:2000], "usage": {"prompt_tokens": 0, "completion_tokens": 0, "cost_usd": 0.0}}   # no model runs inside deliver: the usage is truly zero
+        reply = {"event_id": event_id, "status": status, "ack": True, "summary": summary_text[:2000], "usage": {"prompt_tokens": 0, "completion_tokens": 0}}   # no model runs inside deliver: the usage is truly zero
         self._record("delivery", key, args, {"accepted": True, "event_id": event_id, "routed": routed, **note, "reply": reply})
         if self.door.is_open:
             self.operator.poll(run, wait=False)                     # waiting approvals are re-checked on every delivery, but never at the cost of holding back its reply
