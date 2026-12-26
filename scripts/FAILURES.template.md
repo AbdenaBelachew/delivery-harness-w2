@@ -105,3 +105,14 @@ The fix for #14 changes no figure in the 4-week run (c014 replied the next day, 
 - The 4-week goal (5 qualified calls) is not reached (1). See RESULTS.md.
 - Sim Hours interim (23/12/2026): a world and five scenarios were authored and submitted; **three were admitted** and two were **not admitted** (double reply after redelivery, opt-out not recorded; engine verdict `symptom_not_observed`, cause not found). The older local `simhours/operator_world.json` scenarios were not submitted. Local files and tests are not Sim Hours validation.
 - The R5 sign-off audit gaps and the 2026-12-24 technical audit findings (template bypass, approval/claimed-body mismatch, silent approved-action failure, claimed body not re-checked, overwritable evaluation results, no service run loop) were **fixed locally** (policy `policy-1.1`, rule R15; details and residual limits in CLAIMS.md "Known gaps"). Still open: pilot delivery is not wired into the service (no Factory client), mail and calendar are sandboxes, and none of this has been verified in Sim Hours or against real services.
+
+## Graded Market Week runs: what failed and what changed (2026-12-26)
+
+| Run (score) | Failure | Cause | Change |
+|---|---|---|---|
+| `01a2b16c` (59) | Among others, an under-size order was refused (`small_company_approval_required`) and outage-hit requests were lost | approval asked too late; no redo | `7aaac93` |
+| `01a2b2a3` (82) | Orders refused with `release_freeze_blackout` | the first week number in the owner's reply was taken as the start, although the sentence ruled it out | `286784a` |
+| `01a2b2e3` (79) | Real order refused (`order_conflict`); another refused (`capacity_exhausted`) | any mention of "pilot" placed an order. Fixing the week let these early orders go through, so the score fell | `71dbd4c`, `12b69ec` |
+| `01a2b340` (86) | MW-17 wrong | a lead already with the owner was moved back to `qualified` while approval was pending (inferred; the next run passed) | `4a6471e` |
+
+The lesson: a fix that lets a blocked action succeed can expose a worse error behind it. Scores: `docs/week3/evidence/market_week/`. Detail: `docs/week3/PREMATURE_ORDER_INVESTIGATION.md`.

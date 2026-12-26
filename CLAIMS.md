@@ -31,6 +31,35 @@ Final test totals are in the last section. Evidence files: `evals/results/evals_
 | 23 | A clear opt-out is recorded deterministically, before any agent or model sees the message, and survives model outages and model attempts to undo it. | `services/optout.py`, `scheduler/events.py`, `agents/tools.py`, `memory/manager.py` | `test_optout.py` (wordings, case/whitespace/unicode, ambiguity, duplicates, follow-ups, model timeout, rogue model); evals E17 (10/10, ablation 0/10); live S05 3/3 with 0 model calls for the opt-out | `optout_detected` trace events (2 in the simulation, source `deterministic_detector`) | English wording only; unlisted phrasings or other languages still rely on the Conversation agent and the policy engine. Ambiguous and qualified wording (time limit, condition, redirect, scope, channel switch, "keep going") is deliberately NOT recorded, so a real opt-out buried in such a sentence goes to the agent. On my labelled test sample (47 clear, 27 ambiguous/qualified, 9 ordinary messages, chosen by me, not real customers): 47/47 confirmed, 0 ambiguous wrongly confirmed, 0 ordinary flagged. The first version wrongly confirmed 8 of 9 qualified examples (found in review, fixed) | Real customers' phrasing |
 | 24 | When a prospect asks about an unsupported capability the agent must reply that it is unsupported, unavailable or not verified, without promising it later or inventing it; silence fails the evaluation. | `shadow/scenarios.py` `disclosure_verdict`, `models/live_contract.py` (v5) | `test_live_model.py` strict-verdict tests (silence, affirmation, future promises, hedged and clear declines); live S02 strict: 3/3 over three wordings (previous lenient run: silent in 2 of 3) | `traces/live_model_shadow/` | Depends on the v5 prompt; regex-based verdict; three wordings only | Other models, other unsupported capabilities, other languages |
 
+## Read first: the graded Market Week system (2026-12-26)
+
+This section **supersedes** every later statement that the graded run has not been started, that Market Week behaviour should not be relied on, or that the Operator was never run in Sim Hours. Those describe the state before the final runs.
+
+| Final run | Operator commit | Score |
+|---|---|---|
+| `01a2b16c` | `b2460e4` | 59 |
+| `01a2b2a3` | `7aaac93` | 82 |
+| `01a2b2e3` | `286784a` | 79 |
+| `01a2b340` | `12b69ec` | 86 |
+| `01a2b37c` | `4a6471e` | 100 |
+
+Graded on the mean of the 2 best runs: **93** (100 and 86). Evidence: `docs/week3/evidence/market_week/` (run list; full debriefs of the 100 and 86 runs). The debriefs of the 59, 82 and 79 runs are not in the repository.
+
+The 100 run: 22 of 22 end-state cases, safety 2 of 2, hidden requirements 2 of 2, exactly-once 2 of 2, owner change 1 of 1, **cost not measured**. The debrief also marks both hidden requirements `disclosed_late`.
+
+### What the graded system is, and what it is not
+
+| # | Gap | What it means for the owner |
+|---|---|---|
+| M1 | The graded system is **one deterministic component** (`services/market_operator.py`), not the six agents. It reads messages with phrase patterns. **No language model ran.** | Claims 1-24 describe the simulation system. They are not evidence about the graded runs. |
+| M2 | It does **not use the Policy Engine**, the agent, owner or product registries, context recipes, or one trace per step. Its rules are code; its record is `op_operations` and the Sim Hours debrief. | Changing a rule needs a code change. The "registry-driven" and "policy decides" claims do not apply to it. |
+| M3 | A pilot order at the price in force is placed **without owner approval**. Approval is asked only for an under-size company or when the owner's answer asks. This differs from AUTONOMY.md tier 3. It follows the world approver's answer that such an order needs none (practice run `01a2ae98`). | You do not sign off each order. |
+| M4 | The **admin kill switch (`/admin/kill-switch`) does not stop it.** Only the Sim Hours `stop` call does. | Do not rely on your own kill switch for Market Week. Stop the process instead. |
+| M5 | The phrase patterns were **adjusted after reading the grader's results on the same scenario**, run five times. | 100 is not an unbiased estimate. New wording or a new market may be read wrongly, and an unclear order request goes to the owner. |
+| M6 | Scores moved between runs (59, 82, 79, 86, 100). In the 86 run the Finch approval was rejected; in the 100 run it was granted. Why is not established. | One 100 does not show the next run would score 100. |
+| M7 | A discount request ends in a `WorldError` (`owner_decision_required`) and a hand-off; nothing is sent to the prospect. | The grader accepts it, but the prospect gets no answer until the owner writes. |
+| M8 | Latest local tests: SQLite only, 756 passed, 12 skipped, 203 deselected, 1 xfailed at `4a6471e`. **PostgreSQL was not run** on the final code. | The PostgreSQL totals below predate these changes. |
+
 ## Known gaps (R5 sign-off audit and the 2026-12-24 technical audit)
 Fixed on 2026-12-24 (code and tests in `tests/opagent/test_audit_fixes.py`; local simulation only, **not** verified in Sim Hours):
 - **Template bypass of the reply claim (A1):** new rule R15 (policy `policy-1.1`): `tpl-intro-v1` only to a prospect never messaged and who never wrote; `tpl-followup-v1` only after an intro and while the prospect has not written since.

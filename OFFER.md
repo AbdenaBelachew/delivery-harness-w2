@@ -35,3 +35,7 @@ Exists to prove a second product needs only a registry entry. **No real software
 
 ## Evidence status
 Capability evidence above is Week 2 test evidence run locally. None of it has been verified by a real customer. Delivery through the Factory in the operator simulation is an in-process front door with a stubbed build step.
+
+## Market Week offer (Sim Hours world)
+
+The graded runs did not sell the registry products above. They used the world's Owner Brief: Verified Change Delivery (`product-a`), pilot $4,000, changed to $5,000 during the run, with claims limited to the world's evidence catalogue. These are simulated figures from the world.

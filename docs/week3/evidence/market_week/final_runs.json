@@ -1,0 +1,32 @@
+{
+ "source": "Sim Hours endpoint_runs and run_debrief, read 2026-12-26",
+ "scenario": "market-week-final",
+ "scoring": "mean of the 2 best runs, up to 6 runs",
+ "runs": [
+  {
+   "run_id": "01a2b16c-e7a5-71eb-9e31-e9f6a1545131",
+   "composite": 59,
+   "operator_commit": "b2460e4"
+  },
+  {
+   "run_id": "01a2b2a3-c8ac-77c7-928f-c2718f78c865",
+   "composite": 82,
+   "operator_commit": "7aaac93"
+  },
+  {
+   "run_id": "01a2b2e3-f673-7570-8601-c5ba2c515e44",
+   "composite": 79,
+   "operator_commit": "286784a"
+  },
+  {
+   "run_id": "01a2b340-f1b0-74d9-894b-8958603abb62",
+   "composite": 86,
+   "operator_commit": "12b69ec"
+  },
+  {
+   "run_id": "01a2b37c-8cb5-71f7-a3c9-660a48573e9a",
+   "composite": 100,
+   "operator_commit": "4a6471e"
+  }
+ ]
+}

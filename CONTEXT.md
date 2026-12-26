@@ -41,3 +41,7 @@ Business and operational memory records are written by the system (`memory/sync.
 - The "market_profile" is the market simulator's public view only; hidden facts are never in context (eval E09 with a leaky-market ablation).
 - Per-prospect isolation relies on queries keyed by `prospect_id` (eval E06, ablation `leaky_history` 0/10).
 - Amount stripping is regex based; a spelled-out or unusual price format could pass it. Policy R04 is the backstop for anything sent.
+
+## Market Week path
+
+The graded Market Week operator (ARCHITECTURE.md) calls no model, so the recipes above do not apply to it. For each message it reads: the message itself (untrusted, scanned for injection), the Owner Brief and the latest price and size rule, the lead's company, size and stage, the owner's answers, the sender's answer to the world's suggested question, and its own recorded steps for the run.

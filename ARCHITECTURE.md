@@ -33,3 +33,12 @@ One redacted trace per agent step (context manifest, tokens, cost basis, policy 
 - **Product:** add `market/registries/product_<name>.json`; `seed_registries` or `Registry.publish("product", ...)` validates it. No code change (proved by the second product).
 - **Rule:** edit the owner entry (limits, templates, permissions) and publish a new version. A genuinely new rule type needs an engine function plus a test and a RULES.md row.
 - **Agent:** add an entry to `agents.json` (tools, tiers, scopes, recipe, unique triggers), add a recipe in `context_recipes.json`, and a brain or live model config. A test forbids two specialists sharing a trigger.
+
+## Market Week path (the graded system)
+
+In Sim Hours the Operator does not run the six agents above. Sim Hours calls a relay endpoint (`start_session`, `deliver`, `status`, `stop`; `services/market_session.py`), and one deterministic component (`services/market_operator.py`) acts in the world through its CRM, calendar, channel, approval and persona tools (`integrations/market_door.py`). No model is called.
+
+- **Why:** each delivery had to be acted on before its reply, within a deadline, and every run had to be explainable from the record.
+- **Trade-off:** predictable and cheap to test, but it reads only the wording its patterns cover, and none of the registry, policy, context or trace design above applies to it (CLAIMS.md M1-M4).
+- **Restart and repeats:** each step is recorded once in `op_operations`, keyed by run and event, and every world write carries a deterministic idempotency key. An interrupted or outage-hit request is redone without repeating recorded steps (`tests/opagent/test_market_operator.py`, `test_market_session.py`).
+- **Next:** put its writes behind the Policy Engine, make the admin kill switch stop it, and move its rules into the registries.
