@@ -563,3 +563,30 @@ def test_a_failed_delivery_claims_a_hand_off_only_when_the_world_took_it_and_kee
     assert mail(op, "p3-airgap", "Do you support air-gapped on-prem?", "Air-gapped?", "p3", "p3_sec") == first        # a redelivery says the same thing
     kept = json.loads(s.db.one("SELECT result FROM op_operations WHERE kind='market_event' AND idem_key='market_event:run-1:p3-airgap'")[0])
     assert kept["handed_off"] is handed and kept["error"] == "world_channel_send refused"
+
+
+class _SlowOnce(FakeDoor):
+    """ask_person times out `fails` times, then answers."""
+    def __init__(self, fails):
+        super().__init__(); self.fails = fails
+
+    def call(self, tool, args=None):
+        if tool == "ask_person" and self.fails > 0:
+            self.fails -= 1; self.calls.append((tool, dict(args or {})))
+            raise RuntimeError("world unavailable: ReadTimeout")
+        return super().call(tool, args)
+
+
+def test_an_ask_that_times_out_is_asked_once_more_and_the_second_answer_is_used():
+    s = new_system(); d = _SlowOnce(1); d.answers["policy_read"] = {"page": {"text": BRIEF}}
+    op = MarketOperator(s, d, sleep=lambda x: None)
+    assert op._ask("run-1", "e1", "ask_x", "p_owner", "q?") == d.owner_says
+    assert [c[0] for c in d.calls].count("ask_person") == 2
+
+
+def test_a_second_timeout_hands_the_lead_over_with_a_business_reason_not_the_exception_text():
+    s = new_system(); d = _SlowOnce(5); d.answers["policy_read"] = {"page": {"text": BRIEF}}
+    op = MarketOperator(s, d, sleep=lambda x: None)
+    status, summary = mail(op, "e1", "Ready to book a call and order the Product A pilot for week-2.", "Pilot ready")
+    up = [c for c in d.of("crm_upsert_lead") if c["stage"] == "handed_to_owner"]
+    assert up and "ReadTimeout" not in up[0]["reason"] and "confirm the request with the prospect" in up[0]["reason"]

@@ -140,7 +140,11 @@ class MarketOperator:
                 if self.db.one("SELECT 1 FROM op_operations WHERE idem_key=?", (f"market_step:{run}:{event_id}:order",)):
                     outcome = "pilot_ordered"
                     raise _OrderDone()
-                self._hand_off(run, event_id, lead, f"Automation could not finish this request ({type(e).__name__}: {str(e)[:120]}); needs a human.")
+                if "unavailable" in str(e).lower():                  # a timeout is not a business reason: say what the owner must do
+                    why = "The world did not answer in time while the request was being checked with the owner, so nothing was ordered or promised; the owner should confirm the request with the prospect."
+                else:
+                    why = f"Automation could not finish this request ({type(e).__name__}: {str(e)[:120]}); needs a human."
+                self._hand_off(run, event_id, lead, why)
                 detail["handed_off"] = True
             except _OrderDone:
                 pass
@@ -357,7 +361,15 @@ class MarketOperator:
         return lead
 
     def _ask(self, run, eid, name, persona, question) -> str:
-        ans = self._step(run, eid, name, lambda: self._call("ask_person", {"persona_id": persona, "question": question[:500]}))
+        def ask():
+            try:
+                return self._call("ask_person", {"persona_id": persona, "question": question[:500]})
+            except Exception as e:                                   # an ask only reads a simulated person: one repeat after a world timeout is safe
+                if isinstance(e, (Stopped, ValueError)) or "unavailable" not in str(e).lower():
+                    raise
+                self.failures.append(f"ask {persona}: {type(e).__name__}: {str(e)[:100]}; asked once more")
+                return self._call("ask_person", {"persona_id": persona, "question": question[:500]})
+        ans = self._step(run, eid, name, ask)
         return str(_find(ans, "answer", "text", "reply", "response", "message") or json.dumps(ans, sort_keys=True))[:600]
 
     def _learn(self, run, eid, person) -> str:

@@ -130,3 +130,27 @@ def test_deliver_translates_market_kinds_into_operator_events_and_records_why_wh
     assert record(s, "e3")["owner_refresh_pending"] is True and record(s, "e3")["operator_kind"] == "policy_change"
     m.deliver({"event_id": "e4", "kind": "tick", "payload": {}, "virtual_now": "t"})
     assert record(s, "e4")["operator_kind"] == "heartbeat"
+
+
+def test_ask_person_gets_a_longer_read_timeout_only_when_the_client_accepts_one_and_other_tools_keep_the_default():
+    seen = []
+
+    class Slow:
+        def call_tool(self, name, args=None, *, read_timeout=None, idempotent=False):
+            seen.append((name, read_timeout)); return {"ok": True}
+
+    d = MarketDoor(lambda u, t, e: Slow()); d.open("run-1", WORLD)
+    d.call("ask_person", {"persona_id": "p_owner", "question": "q"}); d.call("crm_list_leads", {})
+    assert seen == [("ask_person", 90.0), ("crm_list_leads", None)]
+    d2, made = door(); d2.open("run-1", WORLD)                                    # a client without the argument is still called
+    d2.call("ask_person", {"persona_id": "p_owner", "question": "q"})
+    assert made[0].calls[0][0] == "ask_person"
+
+
+def test_every_world_call_is_logged_with_its_duration_and_outcome_and_never_its_arguments(caplog):
+    import logging
+    d, _ = door(); d.open("run-1", WORLD)
+    with caplog.at_level(logging.INFO, logger="operator_agent.market_door"):
+        d.call("ask_person", {"persona_id": "p_owner", "question": "SECRET-QUESTION"})
+    text = " ".join(r.getMessage() for r in caplog.records)
+    assert "tool=ask_person outcome=ok dur_ms=" in text and "SECRET-QUESTION" not in text and TOKEN not in text

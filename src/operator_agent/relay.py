@@ -159,6 +159,9 @@ class OperatorRelay:
     def _handle(self, it: dict):
         mid = str(it["message_id"]); self.last_message_at = _now(); self.stats["items"] += 1
         log.info("relay.message.received message_id=%s kind=%s tool=%s keys=%s at=%s", mid[:24], it.get("kind"), str(it.get("tool") or it.get("name") or "-")[:60], ",".join(sorted(str(k) for k in it))[:200], self.last_message_at)   # field NAMES only, never values
+        dl = it.get("deadline_ms")
+        if isinstance(dl, int) and not isinstance(dl, bool):
+            log.info("relay.message.deadline message_id=%s deadline_ms=%d", mid[:24], dl)         # an integer budget, not content
         log.info("relay.message.shape message_id=%s shape=%s", mid[:24], json.dumps(shape({k: v for k, v in it.items() if k not in ("message_id",)}), sort_keys=True)[:1500])   # structure only
         reply = self.replied.get(mid) or self.pending.get(mid)
         if reply is None:

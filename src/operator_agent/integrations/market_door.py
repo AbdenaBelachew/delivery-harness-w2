@@ -8,8 +8,11 @@ UNVERIFIED; the owner-change policy refresh (policy_list / policy_read) is NOT i
 outbound mail and calendar still use the sandbox services, not these world tools.
 """
 import hashlib
+import inspect
 import json
+import logging
 import threading
+import time
 
 READ_TOOLS = frozenset({"view", "policy_list", "policy_read", "ask_person", "crm_list_leads", "crm_get_lead", "crm_get_delivery_order", "calendar_list_slots", "calendar_list_bookings",
                         "teamchat_get_approval", "world_channel_list", "world_channel_inbox", "world_channel_metrics"})
@@ -37,6 +40,10 @@ def extract_door(world: dict) -> tuple[str, str, str | None] | None:
     return world["mcp_url"], token, exp if isinstance(exp, str) else None
 
 
+log = logging.getLogger("operator_agent.market_door")
+SLOW_READ_TIMEOUT_S = {"ask_person": 90.0}      # a simulated person takes about 20 s per answer and the world answers one call at a time: two asks queued exceed the 30 s default
+
+
 def idempotency_key(run_id: str, tool: str, args: dict) -> str:
     """Deterministic: the same run, tool and arguments always give the same key, so a retried write is never a second write."""
     body = json.dumps({k: v for k, v in args.items() if k != "idempotency_key"}, sort_keys=True, default=str, separators=(",", ":"))
@@ -46,6 +53,13 @@ def idempotency_key(run_id: str, tool: str, args: dict) -> str:
 def _default_client(url: str, token: str, expires_at: str | None):
     from harness.world.client import McpWorld            # the existing Week 2 MCP client (unchanged); the token stays inside it
     return McpWorld(url, token, timeout=30, expires_at=expires_at)
+
+
+def _takes_read_timeout(client) -> bool:
+    try:
+        return "read_timeout" in inspect.signature(client.call_tool).parameters
+    except (TypeError, ValueError):
+        return False
 
 
 class MarketDoor:
@@ -96,7 +110,17 @@ class MarketDoor:
         if write and not args.get("idempotency_key"):
             args["idempotency_key"] = idempotency_key(run_id or "", tool, args)
         self.calls += 1
-        return c.call_tool(tool, args, idempotent=not write)
+        kw: dict = {"idempotent": not write}
+        if tool in SLOW_READ_TIMEOUT_S and _takes_read_timeout(c):
+            kw["read_timeout"] = SLOW_READ_TIMEOUT_S[tool]
+        t0 = time.monotonic()
+        try:
+            out = c.call_tool(tool, args, **kw)
+        except Exception as e:                           # names and durations only, never arguments or tokens
+            log.info("world.call tool=%s outcome=error:%s dur_ms=%d", tool, type(e).__name__, int((time.monotonic() - t0) * 1000))
+            raise
+        log.info("world.call tool=%s outcome=ok dur_ms=%d", tool, int((time.monotonic() - t0) * 1000))
+        return out
 
     def list_tools(self) -> list[dict]:
         """tools/list on the open door (read-only): the real tool names and input schemas this token can call."""
