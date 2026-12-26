@@ -1115,3 +1115,27 @@ def test_a_further_call_or_a_colleagues_call_is_still_booked(body, person):
     mail(op, "e1", "Can we book a call?", "Call")
     mail(op, "e2", body, "Call again", "p1", person)
     assert len(d.of("calendar_book_call")) == 2
+
+
+# ---------- the owner's kill switch stops the Market Week operator too ----------
+def test_the_owners_kill_switch_stops_every_world_write_and_still_remembers_an_opt_out():
+    s, d, op = make()
+    s.policy.set_kill(True, "owner")
+    assert mail(op, "e1", "Ready to book a call and order Product A pilot for week-2.", "Pilot")[0] == "ignored"
+    mail(op, "e2", "Please opt me out permanently.", "Unsubscribe", "p2", "p2_ops")
+    op.owner_changed("run-1", "oc", SMALL_CHANGE)
+    op.tick("run-1", "t1", {"day": 2})
+    assert d.tools() == [] and not d.slack()
+    assert s.db.one("SELECT 1 FROM op_optouts WHERE prospect_id='p2_ops'")
+    s.policy.set_kill(False, "owner")
+    mail(op, "e3", "Can we book a call?", "Call")
+    assert d.of("calendar_book_call")
+
+
+def test_a_waiting_approval_is_not_acted_on_while_the_kill_switch_is_engaged():
+    s, d, op = make(); d.owner_says = NEEDS
+    mail(op, "e1", "Ready to order the Product A pilot for week-2.", "Pilot")
+    s.policy.set_kill(True, "owner"); approve(op, d)
+    assert not d.of("crm_submit_delivery_order") and op.in_flight("run-1") == ["e1"]
+    s.policy.set_kill(False, "owner"); op.poll("run-1")
+    assert len(d.of("crm_submit_delivery_order")) == 1

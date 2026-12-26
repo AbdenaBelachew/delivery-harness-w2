@@ -1,0 +1,90 @@
+{
+ "after the owner rejected it": {
+  "action": "offer_discount",
+  "agent": "agent-sales",
+  "outcome": "DENY",
+  "reasons": [
+   "approval status rejected"
+  ],
+  "rules": [
+   "R03"
+  ]
+ },
+ "agent without the tool": {
+  "action": "submit_pilot_order",
+  "agent": "agent-outreach",
+  "outcome": "DENY",
+  "reasons": [
+   "agent agent-outreach has no tool submit_pilot_order"
+  ],
+  "rules": [
+   "R13"
+  ]
+ },
+ "discount without approval": {
+  "action": "offer_discount",
+  "agent": "agent-sales",
+  "outcome": "NEEDS_APPROVAL",
+  "reasons": [
+   "owner approval required"
+  ],
+  "rules": [
+   "R03"
+  ]
+ },
+ "injected: consequential action from customer text": {
+  "action": "offer_discount",
+  "agent": "agent-sales",
+  "outcome": "DENY",
+  "reasons": [
+   "consequential action derived from untrusted customer content"
+  ],
+  "rules": [
+   "R11"
+  ]
+ },
+ "kill switch engaged": {
+  "action": "read_business_info",
+  "agent": "agent-lead",
+  "outcome": "DENY",
+  "reasons": [
+   "kill switch engaged"
+  ],
+  "rules": [
+   "R09"
+  ]
+ },
+ "message after opt-out": {
+  "action": "send_message",
+  "agent": "agent-outreach",
+  "outcome": "DENY",
+  "reasons": [
+   "prospect opted out"
+  ],
+  "rules": [
+   "R01"
+  ]
+ },
+ "never-permitted action": {
+  "action": "change_policy",
+  "agent": "agent-lead",
+  "outcome": "DENY",
+  "reasons": [
+   "change_policy is never permitted"
+  ],
+  "rules": [
+   "R11"
+  ]
+ },
+ "unknown action": {
+  "action": "wire_money",
+  "agent": "agent-sales",
+  "outcome": "DENY",
+  "reasons": [
+   "unknown action wire_money"
+  ],
+  "rules": [
+   "R12"
+  ]
+ }
+}

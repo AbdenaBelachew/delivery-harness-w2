@@ -1,3 +1,6 @@
 # Snapshot files are verified by SHA-256 of their exact bytes (memory/week_*/MANIFEST.json, scripts/verify_manifest.py).
 # "-text" stops Git converting line endings on checkout (core.autocrlf on Windows), which would change the bytes and break the hashes.
 memory/**/*.json -text
+
+# generated report compared byte for byte by test_docs: kept LF on every checkout
+docs/week3/LIVE_MODEL_SHADOW_RUN.md text eol=lf

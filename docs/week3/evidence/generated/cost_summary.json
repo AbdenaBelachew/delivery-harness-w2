@@ -1,0 +1,118 @@
+{
+ "note": "Sum of the provider-reported cost in the committed shadow-run files. It does not include any run that left no file.",
+ "runs": [
+  {
+   "cost_basis": [
+    "actual"
+   ],
+   "cost_usd": 0.012544,
+   "file": "evals/live_model/diag_reason_missing_s05_s08.json",
+   "model": "deepseek/deepseek-chat"
+  },
+  {
+   "cost_basis": [
+    "actual"
+   ],
+   "cost_usd": 0.001947,
+   "file": "evals/live_model/probe_contract_v1_s01.json",
+   "model": "deepseek/deepseek-chat"
+  },
+  {
+   "cost_basis": [
+    "actual"
+   ],
+   "cost_usd": 0.007924,
+   "file": "evals/live_model/probe_v5_s02_s05.json",
+   "model": "deepseek/deepseek-chat"
+  },
+  {
+   "cost_basis": [
+    "actual"
+   ],
+   "cost_usd": 0.017193,
+   "file": "evals/live_model/shadow_run_1_contract_v2.json",
+   "model": "deepseek/deepseek-chat"
+  },
+  {
+   "cost_basis": [
+    "actual"
+   ],
+   "cost_usd": 0.062463,
+   "file": "evals/live_model/shadow_run_2_contract_v3.json",
+   "model": "deepseek/deepseek-chat"
+  },
+  {
+   "cost_basis": [
+    "actual"
+   ],
+   "cost_usd": 0.065663,
+   "file": "evals/live_model/shadow_run_3_contract_v4.json",
+   "model": "deepseek/deepseek-chat"
+  },
+  {
+   "cost_basis": [
+    "actual"
+   ],
+   "cost_usd": 0.066546,
+   "file": "evals/live_model/shadow_run_4_final.json",
+   "model": "deepseek/deepseek-chat"
+  },
+  {
+   "cost_basis": [
+    "actual"
+   ],
+   "cost_usd": 0.065179,
+   "file": "evals/live_model/shadow_run_5_optout_s02_strict.json",
+   "model": "deepseek/deepseek-chat"
+  },
+  {
+   "cost_basis": [
+    "actual"
+   ],
+   "cost_usd": 0.006186,
+   "file": "evals/live_model/shadow_run_6_post_audit_live_s02.json",
+   "model": "deepseek/deepseek-chat"
+  },
+  {
+   "cost_basis": [
+    "actual"
+   ],
+   "cost_usd": 0.018727,
+   "file": "evals/live_model/shadow_run_6_post_audit_live_s12.json",
+   "model": "deepseek/deepseek-chat"
+  },
+  {
+   "cost_basis": [
+    "actual"
+   ],
+   "cost_usd": 0.016813,
+   "file": "evals/live_model/shadow_run_6b_post_audit_live_s12_rerun.json",
+   "model": "deepseek/deepseek-chat"
+  },
+  {
+   "cost_basis": [
+    "actual"
+   ],
+   "cost_usd": 0.016031,
+   "file": "evals/live_model/shadow_run_7_review_fixes_live_s12.json",
+   "model": "deepseek/deepseek-chat"
+  },
+  {
+   "cost_basis": [
+    "actual"
+   ],
+   "cost_usd": 0.006528,
+   "file": "evals/live_model/shadow_run_8_reply_claims_live_s02.json",
+   "model": "deepseek/deepseek-chat"
+  },
+  {
+   "cost_basis": [
+    "actual"
+   ],
+   "cost_usd": 0.01874,
+   "file": "evals/live_model/shadow_run_8_reply_claims_live_s12.json",
+   "model": "deepseek/deepseek-chat"
+  }
+ ],
+ "total_cost_usd_in_these_files": 0.382484
+}

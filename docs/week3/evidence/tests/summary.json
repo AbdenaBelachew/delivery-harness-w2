@@ -1,0 +1,17 @@
+{
+  "date": "2026-12-26",
+  "tested": "4a3b1a4 plus the kill-switch change",
+  "services": "test doubles only",
+  "pytest_sqlite": {
+    "passed": 758,
+    "skipped": 12,
+    "deselected": 203,
+    "xfailed": 1,
+    "failed": 0
+  },
+  "pytest_postgresql": "not completed: the run was stopped partway, no result",
+  "evals": {
+    "runs_per_case": 10,
+    "all_as_expected": true
+  }
+}

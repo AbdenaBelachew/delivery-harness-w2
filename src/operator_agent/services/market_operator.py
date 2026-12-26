@@ -198,6 +198,11 @@ class MarketOperator:
         p = payload or {}
         lead, person = str(p.get("lead_id") or ""), str(p.get("from_person") or p.get("person_id") or "")
         subject, body = str(p.get("subject") or ""), str(p.get("body") or p.get("text") or "")
+        if self._killed():                                           # nothing goes to the world; an opt-out is still remembered here, so no later contact follows it
+            d = classify(body)
+            if person and d.kind == "confirmed":
+                self.s.mem.record_opt_out(person, "market_operator", f"{d.pattern}: {d.matched}")
+            return "ignored", SUMMARY["stopped"]
         self._record_event(run, event_id, "queued", {"kind": kind})
         detail: dict = {}                                            # why it failed and whether the owner really got it: kept with the outcome, so a later reader can tell
         try:
@@ -442,13 +447,17 @@ class MarketOperator:
                         (key, "market_step", key, "complete", "{}", None, json.dumps(out, sort_keys=True, default=str), now, now))
         return out
 
+    def _killed(self) -> bool:
+        """The owner's kill switch (/admin/kill-switch, rule R09), read on every call so engaging it takes effect at once."""
+        return bool(self.db.one("SELECT engaged FROM op_kill_switch WHERE id=1")[0])
+
     def _call(self, tool: str, args: dict, **kw) -> dict:
         missing = [k for k in REQUIRED.get(tool, ()) if args.get(k) in (None, "")]
         if missing:
             raise ValueError(f"{tool}: missing {missing}")
         if tool == "crm_create_quote" and args.get("discount_pct") and not args.get("approval_id"):
             raise ValueError("crm_create_quote: a discount needs an approval_id")
-        if self.stopped:
+        if self.stopped or self._killed():
             raise Stopped(tool)
         return self.door.call(tool, args, **kw)
 

@@ -1,0 +1,13 @@
+{
+ "command": "python scripts/make_week3_evidence.py",
+ "database": "SQLite",
+ "generated_at_utc": "2026-12-26T19:55:48+00:00",
+ "head_commit": "4a3b1a47840db7d775d1c0dd1ad991a9d816b5e0",
+ "modified_code_files": [
+  "M src/operator_agent/services/market_operator.py",
+  "?? scripts/make_week3_evidence.py"
+ ],
+ "os": "Windows",
+ "python": "3.14.10",
+ "services": "TEST DOUBLES ONLY: scripted brains, sandbox mail and calendar, in-process Factory, fake world door. No language model and no Sim Hours."
+}

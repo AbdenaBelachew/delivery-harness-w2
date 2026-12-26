@@ -1,0 +1,62 @@
+{
+ "factory_crash": {
+  "after_restart": {
+   "factory_orders": 1,
+   "factory_submit_calls": 1,
+   "operations": [
+    {
+     "idem_key": "factory:pilot-p1-prod-delivery-harness",
+     "kind": "factory_submit",
+     "state": "complete"
+    }
+   ],
+   "pilots": [
+    {
+     "pilot_id": "pilot-p1-prod-delivery-harness",
+     "status": "submitted"
+    }
+   ]
+  },
+  "before_restart": {
+   "factory_orders": 1,
+   "factory_submit_calls": 1,
+   "operations": [
+    {
+     "idem_key": "factory:pilot-p1-prod-delivery-harness",
+     "kind": "factory_submit",
+     "state": "intent"
+    }
+   ],
+   "pilots": [
+    {
+     "pilot_id": "pilot-p1-prod-delivery-harness",
+     "status": "intent"
+    }
+   ]
+  }
+ },
+ "market_week_waiting_approval": {
+  "after_restart_and_redelivery": {
+   "in_flight": [],
+   "world_writes": [
+    "crm_upsert_lead",
+    "teamchat_request_approval",
+    "world_channel_send",
+    "crm_create_quote",
+    "crm_upsert_lead",
+    "crm_submit_delivery_order",
+    "world_channel_send"
+   ]
+  },
+  "before_restart": {
+   "in_flight": [
+    "e1"
+   ],
+   "world_writes": [
+    "crm_upsert_lead",
+    "teamchat_request_approval",
+    "world_channel_send"
+   ]
+  }
+ }
+}

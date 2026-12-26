@@ -41,4 +41,4 @@ In Sim Hours the Operator does not run the six agents above. Sim Hours calls a r
 - **Why:** each delivery had to be acted on before its reply, within a deadline, and every run had to be explainable from the record.
 - **Trade-off:** predictable and cheap to test, but it reads only the wording its patterns cover, and none of the registry, policy, context or trace design above applies to it (CLAIMS.md M1-M4).
 - **Restart and repeats:** each step is recorded once in `op_operations`, keyed by run and event, and every world write carries a deterministic idempotency key. An interrupted or outage-hit request is redone without repeating recorded steps (`tests/opagent/test_market_operator.py`, `test_market_session.py`).
-- **Next:** put its writes behind the Policy Engine, make the admin kill switch stop it, and move its rules into the registries.
+- **Next:** put its writes behind the Policy Engine (the admin kill switch now stops them after the graded runs, tested locally only, CLAIMS.md M4) and move its rules into the registries.

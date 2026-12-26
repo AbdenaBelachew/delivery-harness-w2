@@ -126,3 +126,12 @@ The fix for #14 changes no figure in the 4-week run (c014 replied the next day, 
 | `01a2b340` (86) | MW-17 wrong | a lead already with the owner was moved back to `qualified` while approval was pending (inferred; the next run passed) | `4a6471e` |
 
 The lesson: a fix that lets a blocked action succeed can expose a worse error behind it. Scores: `docs/week3/evidence/market_week/`. Detail: `docs/week3/PREMATURE_ORDER_INVESTIGATION.md`.
+
+## Found after the graded commit (2026-12-26, local only)
+
+| Failure | Cause | Change | Regression test |
+|---|---|---|---|
+| The admin kill switch did not stop the Market Week operator | it never read `op_kill_switch` | read before every world write; a confirmed opt-out is still recorded. Not deployed, not run in Sim Hours | two `kill_switch` tests in `tests/opagent/test_market_operator.py` |
+| Windows CI failed on the live shadow run document test | checkout converted the file to CRLF | `.gitattributes` pins it to LF. Not yet run in CI (nothing pushed) | `tests/opagent/test_docs.py` |
+
+Not fixed: `tests/test_relay_reliability.py::test_reply_is_not_marked_sent_until_endpoint_reply_succeeds` (Week 2) also failed in the same Windows CI run; it looks timing dependent and was left unchanged.

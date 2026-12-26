@@ -1,6 +1,6 @@
 # Week 3 Operator Agent: reviewer guide
 
-All evidence in one file: [docs/week3/evidence/submission_evidence.pdf](docs/week3/evidence/submission_evidence.pdf).
+Start at [docs/week3/FINAL_SUBMISSION_GUIDE.md](docs/week3/FINAL_SUBMISSION_GUIDE.md). The same documents as one file: [submission_evidence.pdf](docs/week3/evidence/submission_evidence.pdf).
 
 | Rubric row | Start here |
 |---|---|

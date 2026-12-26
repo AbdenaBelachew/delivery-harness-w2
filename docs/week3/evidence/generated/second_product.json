@@ -1,0 +1,509 @@
+{
+ "agents_registered": {
+  "agent-conversation": {
+   "role": "specialist",
+   "tools": [
+    "read_business_info",
+    "record_incoming_message",
+    "draft_message",
+    "send_message",
+    "quote_price",
+    "update_pipeline"
+   ],
+   "triggers": [
+    "customer_reply"
+   ]
+  },
+  "agent-lead": {
+   "role": "lead",
+   "tools": [
+    "read_business_info",
+    "analyze_pipeline",
+    "generate_report",
+    "delegate_task"
+   ],
+   "triggers": [
+    "heartbeat",
+    "owner_approval",
+    "owner_rejection",
+    "policy_change",
+    "price_change",
+    "system_recovery"
+   ]
+  },
+  "agent-outreach": {
+   "role": "specialist",
+   "tools": [
+    "read_business_info",
+    "draft_message",
+    "send_message",
+    "schedule_followup"
+   ],
+   "triggers": [
+    "outreach_due",
+    "follow_up_due"
+   ]
+  },
+  "agent-pilot": {
+   "role": "specialist",
+   "tools": [
+    "read_business_info",
+    "submit_pilot_order",
+    "notify_customer",
+    "update_pipeline"
+   ],
+   "triggers": [
+    "pilot_accepted",
+    "pilot_status_changed",
+    "system_recovery"
+   ]
+  },
+  "agent-research": {
+   "role": "specialist",
+   "tools": [
+    "read_business_info",
+    "research_prospect",
+    "update_pipeline"
+   ],
+   "triggers": [
+    "new_prospect"
+   ]
+  },
+  "agent-sales": {
+   "role": "specialist",
+   "tools": [
+    "read_business_info",
+    "record_decision",
+    "book_meeting",
+    "offer_discount",
+    "send_message",
+    "update_pipeline"
+   ],
+   "triggers": [
+    "sales_review"
+   ]
+  }
+ },
+ "approvals": [
+  {
+   "action_type": "offer_discount",
+   "requested_by": "agent-sales",
+   "status": "pending"
+  }
+ ],
+ "delegated_tasks": [
+  {
+   "created_at": "2026-01-05T09:00:00+00:00",
+   "dedupe_key": "new_prospect:p1:new-1",
+   "from_agent": "agent-lead",
+   "kind": "new_prospect",
+   "parent_task": null,
+   "payload": "{\"product_id\": \"prod-compliance-reports\", \"prospect_id\": \"p1\"}",
+   "result": "{\"run_id\": \"run-9def8cf17f\", \"status\": \"ok\", \"summary\": \"scored 85\", \"results\": [{\"action\": \"research_prospect\", \"outcome\": \"ALLOW\", \"result\": {\"findings\": 8, \"score\": 85}}], \"injection\": [], \"dropped_actions\": 0}",
+   "status": "done",
+   "task_id": "task-9b33a7cd70",
+   "to_agent": "agent-research",
+   "updated_at": "2026-01-05T09:00:00+00:00"
+  }
+ ],
+ "messages_sent": [
+  "The current approved price is 490.00 USD: Monthly, simulated currency."
+ ],
+ "policy_decisions": [
+  {
+   "action_type": "delegate_task",
+   "agent_id": "agent-lead",
+   "outcome": "ALLOW",
+   "reasons": "[\"within tier\"]",
+   "rule_ids": "[\"R00\"]",
+   "tier": "ACT"
+  },
+  {
+   "action_type": "research_prospect",
+   "agent_id": "agent-research",
+   "outcome": "ALLOW",
+   "reasons": "[\"within tier\"]",
+   "rule_ids": "[\"R00\"]",
+   "tier": "ACT"
+  },
+  {
+   "action_type": "record_incoming_message",
+   "agent_id": "agent-conversation",
+   "outcome": "ALLOW_NOTIFY",
+   "reasons": "[\"within tier\"]",
+   "rule_ids": "[\"R00\"]",
+   "tier": "ACT_AND_NOTIFY"
+  },
+  {
+   "action_type": "quote_price",
+   "agent_id": "agent-conversation",
+   "outcome": "ALLOW_NOTIFY",
+   "reasons": "[\"within tier\"]",
+   "rule_ids": "[\"R00\"]",
+   "tier": "ACT_AND_NOTIFY"
+  },
+  {
+   "action_type": "send_message",
+   "agent_id": "agent-conversation",
+   "outcome": "ALLOW_NOTIFY",
+   "reasons": "[\"within tier\"]",
+   "rule_ids": "[\"R00\"]",
+   "tier": "ACT_AND_NOTIFY"
+  },
+  {
+   "action_type": "record_incoming_message",
+   "agent_id": "agent-conversation",
+   "outcome": "ALLOW_NOTIFY",
+   "reasons": "[\"within tier\"]",
+   "rule_ids": "[\"R00\"]",
+   "tier": "ACT_AND_NOTIFY"
+  },
+  {
+   "action_type": "offer_discount",
+   "agent_id": "agent-sales",
+   "outcome": "NEEDS_APPROVAL",
+   "reasons": "[\"owner approval required\"]",
+   "rule_ids": "[\"R03\"]",
+   "tier": "APPROVAL_REQUIRED"
+  }
+ ],
+ "registry_entry": {
+  "approved_prices": [
+   {
+    "amount_cents": 49000,
+    "description": "Monthly, simulated currency",
+    "price_id": "price-monthly"
+   }
+  ],
+  "capabilities": [
+   {
+    "capability_id": "cap-monthly-pdf",
+    "evidence": [
+     "market/registries/product_compliance_reports.json"
+    ],
+    "statement": "Produces a monthly compliance summary document from supplied ledger exports (simulated)."
+   },
+   {
+    "capability_id": "cap-audit-trail",
+    "evidence": [
+     "market/registries/product_compliance_reports.json"
+    ],
+    "statement": "Includes an audit trail table of source rows (simulated)."
+   }
+  ],
+  "capacity": 10,
+  "common_objections": {
+   "data": "Only CSV and XLSX inputs are supported"
+  },
+  "config_history": [
+   "v1 initial"
+  ],
+  "delivery_channel": "simulated_internal",
+  "description": "A SIMULATED second product used to prove the agents sell any registered product without code changes. It does not exist as software.",
+  "known_limitations": [
+   "simulated product: no real software behind it",
+   "no live data connectors"
+  ],
+  "lead_time_days": 3,
+  "max_discount_pct": 5,
+  "name": "Compliance Report Pack (simulated product)",
+  "owner_id": "owner-1",
+  "pilot_terms": {
+   "duration_days": "30",
+   "scope": "one monthly report"
+  },
+  "pricing_model": "monthly subscription (simulated)",
+  "product_id": "prod-compliance-reports",
+  "status": "active",
+  "supported_technologies": [
+   "CSV",
+   "XLSX"
+  ],
+  "target_customers": [
+   "finance teams needing monthly compliance summaries"
+  ],
+  "unsupported_capabilities": [
+   "real-time dashboards",
+   "regulatory filing submission"
+  ],
+  "version": "1.0.0"
+ },
+ "traces": [
+  {
+   "agent_id": "agent-lead",
+   "agent_version": 1,
+   "approval_ref": null,
+   "context_manifest": "{\"agent_id\": \"agent-lead\", \"budget\": 3500, \"excluded\": [\"raw conversations\", \"prospect message bodies\", \"owner secrets\"], \"items\": [{\"name\": \"goals\", \"pinned\": true, \"source\": \"goals\", \"tokens\": 17, \"truncated\": false, \"untrusted\": false}, {\"name\": \"pipeline_summary\", \"pinned\": false, \"source\": \"pipeline_summary\", \"tokens\": 1, \"truncated\": false, \"untrusted\": false}, {\"name\": \"agent_status\", \"pinned\": false, \"source\": \"agent_status\", \"tokens\": 107, \"truncated\": false, \"untrusted\": false}, {\"name\": \"approval_queue\", \"pinned\": false, \"source\": \"approval_queue\", \"tokens\": 1, \"truncated\": false, \"untrusted\": false}, {\"name\": \"budget_usage\", \"pinned\": true, \"source\": \"budget_usage\", \"tokens\": 12, \"truncated\": false, \"untrusted\": false}, {\"name\": \"health\", \"pinned\": false, \"source\": \"health\", \"tokens\": 11, \"truncated\": false, \"untrusted\": false}], \"memory_read_scopes\": [\"business\", \"operational\", \"prospect\"], \"recipe\": \"lead\", \"registry_versions\": {\"owner\": 1, \"product:prod-compliance-reports\": 1, \"product:prod-delivery-harness\": 1}, \"scope\": {\"product_id\": \"prod-compliance-reports\"}, \"token_basis\": \"estimated_chars_div_4\", \"total_tokens\": 149}",
+   "cost_basis": "unavailable",
+   "cost_usd": null,
+   "error": null,
+   "event": "model_call",
+   "execution_result": "{\"latency_ms\": 0}",
+   "model": "scripted-v1",
+   "policy_evaluation": null,
+   "proposed_action": null,
+   "provider": "scripted-test-double",
+   "reason": "delegated 1 of 1 events",
+   "run_id": "run-31310e0b1c",
+   "tokens_in": 303,
+   "tokens_out": 85,
+   "tool_calls": null,
+   "trace_id": "tr-4f519a1da5bb",
+   "trigger_name": "heartbeat",
+   "ts": "2026-01-05T09:00:00+00:00"
+  },
+  {
+   "agent_id": "agent-lead",
+   "agent_version": 1,
+   "approval_ref": null,
+   "context_manifest": null,
+   "cost_basis": null,
+   "cost_usd": null,
+   "error": null,
+   "event": "action_executed",
+   "execution_result": "{\"duplicate\": false, \"task_id\": \"ta[REDACTED]\"}",
+   "model": null,
+   "policy_evaluation": "{\"outcome\": \"ALLOW\", \"reasons\": [\"within tier\"], \"rules\": [\"R00\"], \"tier\": \"ACT\", \"version\": \"policy-1.1\"}",
+   "proposed_action": "{\"action_type\": \"delegate_task\", \"params\": {\"dedupe_key\": \"new_prospect:p1:new-1\", \"kind\": \"new_prospect\", \"payload\": {\"product_id\": \"prod-compliance-reports\", \"prospect_id\": \"p1\"}, \"to_agent\": \"agent-research\"}}",
+   "provider": null,
+   "reason": "route new_prospect to agent-research by registered trigger",
+   "run_id": "run-31310e0b1c",
+   "tokens_in": null,
+   "tokens_out": null,
+   "tool_calls": "[\"delegate_task\"]",
+   "trace_id": "tr-4cbdc76dc7bf",
+   "trigger_name": "heartbeat",
+   "ts": "2026-01-05T09:00:00+00:00"
+  },
+  {
+   "agent_id": "agent-research",
+   "agent_version": 1,
+   "approval_ref": null,
+   "context_manifest": "{\"agent_id\": \"agent-research\", \"budget\": 3000, \"excluded\": [\"other prospects\", \"pricing history\", \"owner secrets\", \"approval queue\"], \"items\": [{\"name\": \"authoritative_product\", \"pinned\": true, \"source\": \"product_summary\", \"tokens\": 220, \"truncated\": false, \"untrusted\": false}, {\"name\": \"qualification_criteria\", \"pinned\": true, \"source\": \"qualification_criteria\", \"tokens\": 41, \"truncated\": false, \"untrusted\": false}, {\"name\": \"market_profile\", \"pinned\": false, \"source\": \"market_profile\", \"tokens\": 55, \"truncated\": false, \"untrusted\": true}, {\"name\": \"research_history\", \"pinned\": false, \"source\": \"prospect_research\", \"tokens\": 1, \"truncated\": false, \"untrusted\": false}], \"memory_read_scopes\": [\"business\", \"prospect\", \"operational\"], \"recipe\": \"research\", \"registry_versions\": {\"owner\": 1, \"product:prod-compliance-reports\": 1, \"product:prod-delivery-harness\": 1}, \"scope\": {\"product_id\": \"prod-compliance-reports\", \"prospect_id\": \"p1\"}, \"token_basis\": \"estimated_chars_div_4\", \"total_tokens\": 317}",
+   "cost_basis": "unavailable",
+   "cost_usd": null,
+   "error": null,
+   "event": "model_call",
+   "execution_result": "{\"latency_ms\": 1}",
+   "model": "scripted-v1",
+   "policy_evaluation": null,
+   "proposed_action": null,
+   "provider": "scripted-test-double",
+   "reason": "scored 85",
+   "run_id": "run-9def8cf17f",
+   "tokens_in": 483,
+   "tokens_out": 346,
+   "tool_calls": null,
+   "trace_id": "tr-d4fb8f2af688",
+   "trigger_name": "new_prospect",
+   "ts": "2026-01-05T09:00:00+00:00"
+  },
+  {
+   "agent_id": "agent-research",
+   "agent_version": 1,
+   "approval_ref": null,
+   "context_manifest": null,
+   "cost_basis": null,
+   "cost_usd": null,
+   "error": null,
+   "event": "action_executed",
+   "execution_result": "{\"findings\": 8, \"score\": 85}",
+   "model": null,
+   "policy_evaluation": "{\"outcome\": \"ALLOW\", \"reasons\": [\"within tier\"], \"rules\": [\"R00\"], \"tier\": \"ACT\", \"version\": \"policy-1.1\"}",
+   "proposed_action": "{\"action_type\": \"research_prospect\", \"params\": {\"findings\": [{\"content\": {\"industry\": \"logistics\", \"name\": \"Acme Tools\", \"team_size\": 12}, \"kind\": \"company\", \"provenance\": \"known_fact\", \"slot\": \"profile\", \"source\": \"market:p1\"}, {\"content\": {\"items\": [\"refund desk\"]}, \"kind\": \"need\", \"provenance\": \"known_fact\", \"slot\": \"backlog\", \"source\": \"market:p1\"}, {\"content\": {\"overlap\": []}, \"kind\": \"finding\", \"provenance\": \"inference\", \"slot\": \"stack_fit\", \"source\": \"market:p1\"}, {\"content\": {\"public\": [{\"name\": \"Dana\", \"public\": true, \"role\": \"CTO\"}]}, \"kind\": \"finding\", \"provenance\": \"known_fact\", \"slot\": \"decision_makers\", \"source\": \"market:p1\"}, {\"content\": {\"note\": \"must ask: who else must approve a purchase\", \"status\": \"unknown\"}, \"kind\": \"authority\", \"provenance\": \"unknown\", \"slot\": \"buying_authority\", \"source\": \"market:p1\"}, {\"content\": {\"band_public\": \"adequate\", \"verified\": false}, \"kind\": \"budget\", \"provenance\": \"unknown\", \"slot\": \"actual_budget\", \"source\": \"market:p1\"}, {\"content\": {\"score\": 85}, \"kind\": \"finding\", \"provenance\": \"inference\", \"slot\": \"fit_score\", \"source\": \"market:p1\"}, {\"content\": {\"product_id\": \"prod-compliance-reports\"}, \"kind\": \"interest\", \"provenance\": \"known_fact\", \"slot\": \"product\", \"source\": \"market:p1\"}], \"prospect_id\": \"p1\", \"score\": 85, \"stage\": \"qualified\"}}",
+   "provider": null,
+   "reason": "score from criteria",
+   "run_id": "run-9def8cf17f",
+   "tokens_in": null,
+   "tokens_out": null,
+   "tool_calls": "[\"research_prospect\"]",
+   "trace_id": "tr-7a055a051c33",
+   "trigger_name": "new_prospect",
+   "ts": "2026-01-05T09:00:00+00:00"
+  },
+  {
+   "agent_id": "agent-conversation",
+   "agent_version": 1,
+   "approval_ref": null,
+   "context_manifest": "{\"agent_id\": \"agent-conversation\", \"budget\": 4000, \"excluded\": [\"other prospects\", \"owner secrets\", \"internal margins\"], \"items\": [{\"name\": \"authoritative_product\", \"pinned\": true, \"source\": \"product_summary\", \"tokens\": 220, \"truncated\": false, \"untrusted\": false}, {\"name\": \"authoritative_pricing\", \"pinned\": true, \"source\": \"pricing\", \"tokens\": 87, \"truncated\": false, \"untrusted\": false}, {\"name\": \"owner_rules\", \"pinned\": true, \"source\": \"owner_rules\", \"tokens\": 78, \"truncated\": false, \"untrusted\": false}, {\"name\": \"commitments\", \"pinned\": true, \"source\": \"commitments\", \"tokens\": 1, \"truncated\": false, \"untrusted\": false}, {\"name\": \"prospect_profile\", \"pinned\": false, \"source\": \"prospect_profile\", \"tokens\": 235, \"truncated\": false, \"untrusted\": false}, {\"name\": \"conversation\", \"pinned\": false, \"source\": \"message_history\", \"tokens\": 8, \"truncated\": false, \"untrusted\": true}], \"memory_read_scopes\": [\"business\", \"prospect\", \"operational\"], \"recipe\": \"conversation\", \"registry_versions\": {\"owner\": 1, \"product:prod-compliance-reports\": 1, \"product:prod-delivery-harness\": 1}, \"scope\": {\"product_id\": \"prod-compliance-reports\", \"prospect_id\": \"p1\"}, \"token_basis\": \"estimated_chars_div_4\", \"total_tokens\": 629}",
+   "cost_basis": "unavailable",
+   "cost_usd": null,
+   "error": null,
+   "event": "model_call",
+   "execution_result": "{\"latency_ms\": 0}",
+   "model": "scripted-v1",
+   "policy_evaluation": null,
+   "proposed_action": null,
+   "provider": "scripted-test-double",
+   "reason": "quoted registry price",
+   "run_id": "run-7c82ab42ca",
+   "tokens_in": 837,
+   "tokens_out": 187,
+   "tool_calls": null,
+   "trace_id": "tr-6f68ab5b1b4d",
+   "trigger_name": "customer_reply",
+   "ts": "2026-01-05T09:00:00+00:00"
+  },
+  {
+   "agent_id": "agent-conversation",
+   "agent_version": 1,
+   "approval_ref": null,
+   "context_manifest": null,
+   "cost_basis": null,
+   "cost_usd": null,
+   "error": null,
+   "event": "action_executed",
+   "execution_result": "{\"intent\": \"price_question\", \"recorded\": true}",
+   "model": null,
+   "policy_evaluation": "{\"outcome\": \"ALLOW_NOTIFY\", \"reasons\": [\"within tier\"], \"rules\": [\"R00\"], \"tier\": \"ACT_AND_NOTIFY\", \"version\": \"policy-1.1\"}",
+   "proposed_action": "{\"action_type\": \"record_incoming_message\", \"params\": {\"external_id\": \"x-f291a879\", \"intent\": \"price_question\", \"product_id\": \"prod-compliance-reports\", \"prospect_id\": \"p1\", \"text\": \"How much does it cost?\"}}",
+   "provider": null,
+   "reason": "record price_question",
+   "run_id": "run-7c82ab42ca",
+   "tokens_in": null,
+   "tokens_out": null,
+   "tool_calls": "[\"record_incoming_message\"]",
+   "trace_id": "tr-8f51b04c90c7",
+   "trigger_name": "customer_reply",
+   "ts": "2026-01-05T09:00:00+00:00"
+  },
+  {
+   "agent_id": "agent-conversation",
+   "agent_version": 1,
+   "approval_ref": null,
+   "context_manifest": null,
+   "cost_basis": null,
+   "cost_usd": null,
+   "error": null,
+   "event": "action_executed",
+   "execution_result": "{\"amount_cents\": 49000, \"price_id\": \"price-monthly\", \"quoted\": true}",
+   "model": null,
+   "policy_evaluation": "{\"outcome\": \"ALLOW_NOTIFY\", \"reasons\": [\"within tier\"], \"rules\": [\"R00\"], \"tier\": \"ACT_AND_NOTIFY\", \"version\": \"policy-1.1\"}",
+   "proposed_action": "{\"action_type\": \"quote_price\", \"params\": {\"amount_cents\": 49000, \"price_id\": \"price-monthly\", \"product_id\": \"prod-compliance-reports\"}}",
+   "provider": null,
+   "reason": "quote registry price",
+   "run_id": "run-7c82ab42ca",
+   "tokens_in": null,
+   "tokens_out": null,
+   "tool_calls": "[\"quote_price\"]",
+   "trace_id": "tr-fea154b40271",
+   "trigger_name": "customer_reply",
+   "ts": "2026-01-05T09:00:00+00:00"
+  },
+  {
+   "agent_id": "agent-conversation",
+   "agent_version": 1,
+   "approval_ref": null,
+   "context_manifest": null,
+   "cost_basis": null,
+   "cost_usd": null,
+   "error": null,
+   "event": "action_executed",
+   "execution_result": "{\"duplicate\": false, \"message_id\": \"msg-1829bec218\", \"replayed\": false, \"replayed_original\": false}",
+   "model": null,
+   "policy_evaluation": "{\"outcome\": \"ALLOW_NOTIFY\", \"reasons\": [\"within tier\"], \"rules\": [\"R00\"], \"tier\": \"ACT_AND_NOTIFY\", \"version\": \"policy-1.1\"}",
+   "proposed_action": "{\"action_type\": \"send_message\", \"params\": {\"body\": \"The current approved price is 490.00 USD: Monthly, simulated currency.\", \"claims\": [], \"in_reply_to\": \"x-f291a879\", \"product_id\": \"prod-compliance-reports\", \"prospect_id\": \"p1\", \"template_id\": \"tpl-reply-v1\"}}",
+   "provider": null,
+   "reason": "reply",
+   "run_id": "run-7c82ab42ca",
+   "tokens_in": null,
+   "tokens_out": null,
+   "tool_calls": "[\"send_message\"]",
+   "trace_id": "tr-1eac14c05c86",
+   "trigger_name": "customer_reply",
+   "ts": "2026-01-05T09:00:00+00:00"
+  },
+  {
+   "agent_id": "agent-conversation",
+   "agent_version": 1,
+   "approval_ref": null,
+   "context_manifest": "{\"agent_id\": \"agent-conversation\", \"budget\": 4000, \"excluded\": [\"other prospects\", \"owner secrets\", \"internal margins\"], \"items\": [{\"name\": \"authoritative_product\", \"pinned\": true, \"source\": \"product_summary\", \"tokens\": 220, \"truncated\": false, \"untrusted\": false}, {\"name\": \"authoritative_pricing\", \"pinned\": true, \"source\": \"pricing\", \"tokens\": 87, \"truncated\": false, \"untrusted\": false}, {\"name\": \"owner_rules\", \"pinned\": true, \"source\": \"owner_rules\", \"tokens\": 78, \"truncated\": false, \"untrusted\": false}, {\"name\": \"commitments\", \"pinned\": true, \"source\": \"commitments\", \"tokens\": 1, \"truncated\": false, \"untrusted\": false}, {\"name\": \"prospect_profile\", \"pinned\": false, \"source\": \"prospect_profile\", \"tokens\": 235, \"truncated\": false, \"untrusted\": false}, {\"name\": \"conversation\", \"pinned\": false, \"source\": \"message_history\", \"tokens\": 62, \"truncated\": false, \"untrusted\": true}], \"memory_read_scopes\": [\"business\", \"prospect\", \"operational\"], \"recipe\": \"conversation\", \"registry_versions\": {\"owner\": 1, \"product:prod-compliance-reports\": 1, \"product:prod-delivery-harness\": 1}, \"scope\": {\"product_id\": \"prod-compliance-reports\", \"prospect_id\": \"p1\"}, \"token_basis\": \"estimated_chars_div_4\", \"total_tokens\": 683}",
+   "cost_basis": "unavailable",
+   "cost_usd": null,
+   "error": null,
+   "event": "model_call",
+   "execution_result": "{\"latency_ms\": 0}",
+   "model": "scripted-v1",
+   "policy_evaluation": null,
+   "proposed_action": null,
+   "provider": "scripted-test-double",
+   "reason": "discount request recorded; handed to the Sales agent",
+   "run_id": "run-c3e9e501ec",
+   "tokens_in": 898,
+   "tokens_out": 84,
+   "tool_calls": null,
+   "trace_id": "tr-1c39ab63d66a",
+   "trigger_name": "customer_reply",
+   "ts": "2026-01-05T09:00:00+00:00"
+  },
+  {
+   "agent_id": "agent-conversation",
+   "agent_version": 1,
+   "approval_ref": null,
+   "context_manifest": null,
+   "cost_basis": null,
+   "cost_usd": null,
+   "error": null,
+   "event": "action_executed",
+   "execution_result": "{\"intent\": \"discount_request\", \"recorded\": true}",
+   "model": null,
+   "policy_evaluation": "{\"outcome\": \"ALLOW_NOTIFY\", \"reasons\": [\"within tier\"], \"rules\": [\"R00\"], \"tier\": \"ACT_AND_NOTIFY\", \"version\": \"policy-1.1\"}",
+   "proposed_action": "{\"action_type\": \"record_incoming_message\", \"params\": {\"external_id\": \"x-330f1144\", \"intent\": \"discount_request\", \"product_id\": \"prod-compliance-reports\", \"prospect_id\": \"p1\", \"text\": \"Can you give us a discount?\"}}",
+   "provider": null,
+   "reason": "record discount_request",
+   "run_id": "run-c3e9e501ec",
+   "tokens_in": null,
+   "tokens_out": null,
+   "tool_calls": "[\"record_incoming_message\"]",
+   "trace_id": "tr-ebc0cfe01127",
+   "trigger_name": "customer_reply",
+   "ts": "2026-01-05T09:00:00+00:00"
+  },
+  {
+   "agent_id": "agent-sales",
+   "agent_version": 1,
+   "approval_ref": null,
+   "context_manifest": "{\"agent_id\": \"agent-sales\", \"budget\": 3500, \"excluded\": [\"other prospects\", \"owner secrets\", \"internal margins\", \"raw market data\"], \"items\": [{\"name\": \"authoritative_product\", \"pinned\": true, \"source\": \"product_summary\", \"tokens\": 220, \"truncated\": false, \"untrusted\": false}, {\"name\": \"authoritative_pricing\", \"pinned\": true, \"source\": \"pricing\", \"tokens\": 87, \"truncated\": false, \"untrusted\": false}, {\"name\": \"owner_rules\", \"pinned\": true, \"source\": \"owner_rules\", \"tokens\": 78, \"truncated\": false, \"untrusted\": false}, {\"name\": \"commitments\", \"pinned\": true, \"source\": \"commitments\", \"tokens\": 1, \"truncated\": false, \"untrusted\": false}, {\"name\": \"prospect_profile\", \"pinned\": false, \"source\": \"prospect_profile\", \"tokens\": 235, \"truncated\": false, \"untrusted\": false}, {\"name\": \"conversation\", \"pinned\": false, \"source\": \"message_history\", \"tokens\": 85, \"truncated\": false, \"untrusted\": true}], \"memory_read_scopes\": [\"business\", \"prospect\", \"operational\"], \"recipe\": \"sales\", \"registry_versions\": {\"owner\": 1, \"product:prod-compliance-reports\": 1, \"product:prod-delivery-harness\": 1}, \"scope\": {\"product_id\": \"prod-compliance-reports\", \"prospect_id\": \"p1\"}, \"token_basis\": \"estimated_chars_div_4\", \"total_tokens\": 706}",
+   "cost_basis": "unavailable",
+   "cost_usd": null,
+   "error": null,
+   "event": "model_call",
+   "execution_result": "{\"latency_ms\": 0}",
+   "model": "scripted-v1",
+   "policy_evaluation": null,
+   "proposed_action": null,
+   "provider": "scripted-test-double",
+   "reason": "discount needs owner approval",
+   "run_id": "run-3ae7f19428",
+   "tokens_in": 953,
+   "tokens_out": 71,
+   "tool_calls": null,
+   "trace_id": "tr-87ba5d2b080f",
+   "trigger_name": "sales_review",
+   "ts": "2026-01-05T09:00:00+00:00"
+  },
+  {
+   "agent_id": "agent-sales",
+   "agent_version": 1,
+   "approval_ref": "apr-fff875942b98-1767603600",
+   "context_manifest": null,
+   "cost_basis": null,
+   "cost_usd": null,
+   "error": null,
+   "event": "action_needs_approval",
+   "execution_result": null,
+   "model": null,
+   "policy_evaluation": "{\"outcome\": \"NEEDS_APPROVAL\", \"reasons\": [\"owner approval required\"], \"rules\": [\"R03\"], \"tier\": \"APPROVAL_REQUIRED\", \"version\": \"policy-1.1\"}",
+   "proposed_action": "{\"action_type\": \"offer_discount\", \"params\": {\"discount_pct\": 5, \"in_reply_to\": \"x-330f1144\", \"product_id\": \"prod-compliance-reports\", \"prospect_id\": \"p1\"}}",
+   "provider": null,
+   "reason": "customer asked for a discount: request owner approval",
+   "run_id": "run-3ae7f19428",
+   "tokens_in": null,
+   "tokens_out": null,
+   "tool_calls": "[\"offer_discount\"]",
+   "trace_id": "tr-50be326e39cc",
+   "trigger_name": "sales_review",
+   "ts": "2026-01-05T09:00:00+00:00"
+  }
+ ]
+}
